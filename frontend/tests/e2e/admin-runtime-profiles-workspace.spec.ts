@@ -65,7 +65,7 @@ const initialProfiles = [
     label: 'Short text suggestions',
     description: 'Shared hosted route for short text suggestions.',
     execution_kind: 'text',
-    tasks: ['title_generation', 'excerpt_generation'],
+    tasks: ['text_generation', 'workspace_readonly'],
     candidate_instance_ids: ['text.primary'],
     timeout_ms: 30000,
     max_timeout_ms: 60000,
@@ -84,7 +84,7 @@ const initialProfiles = [
     label: 'Content classification',
     description: 'Shared hosted route for classification.',
     execution_kind: 'text',
-    tasks: ['content_classification'],
+    tasks: ['editorial_notes'],
     candidate_instance_ids: ['text.primary'],
     timeout_ms: 25000,
     max_timeout_ms: 60000,
@@ -125,7 +125,6 @@ function projection(profiles: typeof initialProfiles, receipt?: Record<string, u
       text: [primaryInstance, fallbackInstance, unavailableInstance],
       vision: [],
       image_generation: [],
-      audio_generation: [],
     },
     profiles,
     read_only_profiles: [{ profile_id: 'text.ai', selection_mode: 'automatic', candidates: [primaryInstance, fallbackInstance] }],
@@ -1178,7 +1177,7 @@ test('runtime profile table and workbench keep the accepted PC density', async (
   await page.setViewportSize({ width: 1440, height: 1050 });
   const densityProfiles = structuredClone(initialProfiles);
   densityProfiles[0].candidate_instance_ids = ['text.primary', 'text.backup'];
-  densityProfiles[0].tasks = ['content_translation', 'excerpt_generation', 'image_prompt_generation', 'meta_description', 'slug_generation', 'title_generation', 'audio_summary_script'];
+  densityProfiles[0].tasks = ['text_generation', 'workspace_readonly', 'editorial_notes', 'alt_text_suggest', 'image_generation', 'image_editing'];
   await installRuntimeProfilesHarness(page, { profiles: densityProfiles });
   await page.goto('/admin/runtime-profiles?profile=route.classification');
 
@@ -1265,10 +1264,10 @@ test('runtime profile table and workbench keep the accepted PC density', async (
   const tasks = page.locator('[data-ui="runtime-profile-tasks"]');
   await expect(tasks).toBeVisible();
   await expect(tasks.locator('summary')).toHaveCount(0);
-  for (const name of [/Translate content|翻译正文内容/, /Generate an article excerpt|生成文章摘要/, /Generate an image prompt|生成图片提示词/, /Generate a search description|生成搜索摘要/, /Suggest an article URL slug|生成文章网址别名/, /Generate an article title|生成文章标题/, /Write an audio summary script|生成音频摘要文稿/]) {
+  for (const name of [/Generate text|生成文本/, /AI Workspace|AI 工作区/, /Suggest editorial improvements|内容审校建议/, /Suggest image alternative text|生成图片替代文字/, /Generate an image|生成图片/, /Edit an image with a reference|使用参考图编辑图片/]) {
     await expect(tasks).toContainText(name);
   }
-  await expect(tasks).not.toContainText('audio_summary_script');
+  await expect(tasks).not.toContainText(/text_generation|workspace_readonly|audio_summary_script/);
   for (const width of [900, 1440]) {
     await page.setViewportSize({ width, height: 1050 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -1858,14 +1857,14 @@ for (const locale of ['en', 'zh']) {
     const browserEvidence = observeAdminBrowserEvidence(page);
     await page.addInitScript(value => localStorage.setItem('locale', value), locale);
     const profiles = structuredClone(initialProfiles);
-    profiles[0].tasks = ['content_translation', 'excerpt_generation', 'image_prompt_generation', 'meta_description', 'slug_generation', 'title_generation', 'audio_summary_script'];
     await installRuntimeProfilesHarness(page, { profiles });
     await page.goto('/admin/runtime-profiles');
     await profileRow(page, 'route.short_text').getByRole('button', { name: /^Configure$|^配置$/i }).click();
     const scope = page.locator('[data-ui="runtime-profile-tasks"]');
     await expect(scope.locator('summary')).toHaveCount(0);
-    await expect(scope).toContainText(/Generate an article title|生成文章标题/);
-    await expect(scope).not.toContainText('title_generation');
+    await expect(scope).toContainText(/Generate text|生成文本/);
+    await expect(scope).toContainText(/AI Workspace|AI 工作区/);
+    await expect(scope).not.toContainText(/title_generation|生成文章标题|Generate an article title|audio_summary_script/);
     for (const width of [1440, 1056]) {
       await page.setViewportSize({ width, height: width === 1440 ? 1050 : 900 });
       await expect(scope).toBeInViewport();
@@ -1877,7 +1876,7 @@ for (const locale of ['en', 'zh']) {
       route: '/admin/runtime-profiles', page_model: 'configuration', scope: 'task scope visibility only',
       source_revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), source_dirty: true,
       environment: process.env.NPCINK_CLOUD_FRONTEND_BASE_URL || 'local', data_mode: 'mocked', viewports: [{ width: 1440, height: 1050 }, { width: 1056, height: 900 }],
-      tested_states: ['ready', 'dialog', 'seven localized task names', 'pc-narrow'],
+      tested_states: ['ready', 'dialog', 'generic text and read-only workspace', 'pc-narrow'],
       results: { visible_scope: 'pass', no_toggle: 'pass', no_horizontal_overflow: 'pass', technical_update_time_retained: 'pass', human_visual_review: 'review_required' },
       screenshot_paths: [`task-scope-${locale}-1440.png`, `task-scope-${locale}-1056.png`],
       console_errors: browserEvidence.consoleErrors, network_failures: browserEvidence.networkFailures, human_acceptance: 'pending',
@@ -2085,7 +2084,7 @@ test('an incompatible saved model never becomes selectable and offers a route ba
         blocked_candidates: [{ ...primaryInstance, reason: 'incompatible_use' }],
       });
       result.available_instances.text = [fallbackInstance];
-      result.available_instances.audio_generation = [{ ...primaryInstance, model_feature: 'audio_generation' }];
+      result.available_instances.image_generation = [{ ...primaryInstance, model_feature: 'image_generation' }];
     },
   });
   await page.goto('/admin/runtime-profiles');

@@ -1337,8 +1337,6 @@ function AiResourcesContent() {
     switch (kind) {
       case 'text_provider':
         return aiText('kind_text_provider', 'Text provider');
-      case 'audio_provider':
-        return aiText('kind_audio_provider', 'Audio provider');
       case 'web_search_provider':
         return aiText('kind_web_search_provider', 'Web search provider');
       case 'image_source_provider':
@@ -1358,7 +1356,6 @@ function AiResourcesContent() {
       case 'siliconflow':
         return aiText('kind_siliconflow', 'SiliconFlow');
       case 'minimax':
-      case 'minimax_audio':
         return aiText('kind_minimax', 'MiniMax');
       case 'litellm':
       case 'litellm_gateway':
@@ -1415,9 +1412,6 @@ function AiResourcesContent() {
     if (normalized === 'text_generation' || normalized === 'text_generations' || normalized === 'text') {
       return aiText('model_feature_text_generation', 'Text generation');
     }
-    if (normalized === 'audio_generation' || normalized === 'audio_generations' || normalized === 'audio') {
-      return aiText('model_feature_audio_generation', 'Audio');
-    }
     if (normalized === 'video_generation' || normalized === 'video_generations' || normalized === 'video') {
       return aiText('model_feature_video_generation', 'Video generation');
     }
@@ -1461,7 +1455,7 @@ function AiResourcesContent() {
   const usageLabelKeys: Record<string, string> = {
       'wp-ai.short-text': 'profile_short_text', 'wp-ai.editorial': 'profile_editorial',
       'wp-ai.classification': 'profile_classification', 'vision.ai': 'profile_vision_understanding',
-      'wp-ai.image-generation': 'profile_image_generation', 'wp-ai.image-editing': 'profile_image_editing', 'wp-ai.audio-generation': 'profile_audio_generation',
+      'wp-ai.image-generation': 'profile_image_generation', 'wp-ai.image-editing': 'profile_image_editing',
       'text.ai': 'automatic_title',
   };
   const usageName = (profileId: string) => usageLabelKeys[profileId]
@@ -2131,7 +2125,6 @@ function AiResourcesContent() {
                         <option value="all">{aiText('filter_all_features', 'All capabilities')}</option>
                         <option value="text">{aiText('model_feature_text_generation', 'Text generation')}</option>
                         <option value="image">{aiText('model_feature_image_generation', 'Image generation')}</option>
-                        <option value="audio">{aiText('model_feature_audio_generation', 'Audio')}</option>
                         <option value="video">{aiText('model_feature_video_generation', 'Video generation')}</option>
                         <option value="embedding">{aiText('model_feature_embedding', 'Embedding')}</option>
                       </select>

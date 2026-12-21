@@ -15,22 +15,13 @@ The signed endpoints are:
 - `POST /v1/customer-journey/events`
 - `GET /v1/customer-journey/summary`
 
-The authenticated Portal producer endpoint is:
-
-- `POST /portal/v1/sites/{site_id}/customer-journey/events`
-
 Both require the existing site HMAC contract and `stats:read`. Writes also
 require `Idempotency-Key`. The authenticated site is authoritative; no client
 site identifier is accepted.
 
-The Portal endpoint uses the existing Portal session/bearer authentication,
-same-origin and write guards, idempotency replay, and site-membership
-authorization. It accepts only `surface=portal` and the Portal-owned `login`,
-`site_connect`, and `support` journeys; the path site is authoritative.
-The initial browser producer records one site-scoped authenticated
-`login/succeeded` event per browser session and `site_connect/succeeded` after
-the addon connection is issued. Delivery is best-effort and cannot block the
-Portal action or redirect.
+Portal login and site connection no longer submit journey events. See the
+[retirement record](paused-capabilities/feedback-slimming.md). Historical rows
+remain subject to retention and may appear in an overlapping summary window.
 
 ## Event contract
 
@@ -40,8 +31,8 @@ events. Every event contains only allowlisted scalar metadata:
 - stable `event_id`;
 - optional trial `cohort_id`;
 - rotating opaque `anonymous_session_id`;
-- `surface`: `portal` or `wordpress_editor`;
-- bounded `journey` and `step` enums;
+- `surface`: `wordpress_editor` only;
+- `journey`: `title_generation`, `summary_generation`, `rewrite` or `save`; bounded `step` enum;
 - optional bounded error category/code and duration;
 - optional Cloud `run_id`, accepted only when it belongs to the authenticated site;
 - optional coarse browser family and desktop/mobile viewport class;
@@ -91,10 +82,6 @@ prompts, account identity, or free-form error messages. The data must not be
 used for advertising, individual employee scoring, automatic approval, or an
 automatic WordPress write.
 
-Portal events use authenticated site membership and the existing Portal
-privacy notice. They remain bounded product-operation metadata; authentication
-does not widen the event schema.
-
 ## Initial operating model
 
 The initial observation surface is the existing read-only summary. Do not add
@@ -113,7 +100,7 @@ Keep these evidence states separate:
 4. Addon package release and the revision actually installed by a site;
 5. consenting non-author user behavior and bounded human observations.
 
-## Implementation and release evidence
+## Historical implementation and release evidence (before retirement)
 
 The initial Cloud implementation reached `master` through PR `#750`, merge
 commit `95db18f8`. Site-scoped Portal producers reached `master` through PR

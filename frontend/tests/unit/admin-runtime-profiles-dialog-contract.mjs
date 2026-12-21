@@ -98,7 +98,7 @@ for (const contractLiteral of [
 
 assert.match(
   pageSource,
-  /available_instances: \{[\s\S]*text: RuntimeInstance\[\][\s\S]*vision: RuntimeInstance\[\][\s\S]*image_generation: RuntimeInstance\[\][\s\S]*audio_generation: RuntimeInstance\[\]/,
+  /available_instances: \{[\s\S]*text: RuntimeInstance\[\][\s\S]*vision: RuntimeInstance\[\][\s\S]*image_generation: RuntimeInstance\[\]/,
   'hosted runtime profiles must consume the bounded cross-media instance projection'
 );
 
@@ -128,7 +128,7 @@ assert.match(
 
 assert.match(
   pageSource,
-  /const requiredInstanceKinds = \['text', 'vision', 'image_generation', 'audio_generation'\] as const;[\s\S]*for \(const kind of requiredInstanceKinds\)[\s\S]*if \(!Array\.isArray\(available\[kind\]\)\)[\s\S]*throw new TypeError\(`Hosted runtime profile contract requires available_instances\.\$\{kind\} array\./,
+  /const requiredInstanceKinds = \['text', 'vision', 'image_generation'\] as const;[\s\S]*for \(const kind of requiredInstanceKinds\)[\s\S]*if \(!Array\.isArray\(available\[kind\]\)\)[\s\S]*throw new TypeError\(`Hosted runtime profile contract requires available_instances\.\$\{kind\} array\./,
   'all four available instance kinds must be required arrays'
 );
 

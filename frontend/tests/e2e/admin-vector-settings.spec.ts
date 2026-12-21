@@ -356,3 +356,37 @@ test('failed background reads retain a labelled snapshot and disable writes unti
   await expect(page.getByRole('button', { name: /Save configuration|保存配置/ })).toBeEnabled();
   await expect(page.getByLabel('Zilliz Endpoint')).toHaveValue('https://draft.example.zilliz.com');
 });
+
+test('article draft saves only an inactive Zilliz connection', async ({ page }, testInfo) => {
+  await installAdminMocks(page);
+  const writes: unknown[] = [];
+  const endpoint = 'https://example.zillizcloud.com';
+  const profile = { ...baseVectorProfile, article_draft: { endpoint: '', token_configured: false } };
+  await page.route('**/api/admin/site-knowledge-vector-profile**', async route => {
+    const request = route.request();
+    if (request.method() !== 'GET') {
+      writes.push([new URL(request.url()).pathname, request.postDataJSON()]);
+      profile.article_draft = { endpoint, token_configured: true };
+    }
+    await route.fulfill({ json: buildAdminApiEnvelope(profile) });
+  });
+  await page.goto('/admin/vector-settings');
+  await expect(page.getByLabel('Zilliz Endpoint')).toBeVisible();
+  await expect(page.getByText(/SiliconFlow API Key|BAAI\/bge-m3|site_knowledge_zh_v1/i)).toHaveCount(0);
+  await expect(page.locator('a[href="/admin/ai-resources"]').first()).toBeAttached();
+  await page.screenshot({ animations: 'disabled', path: testInfo.outputPath('article-draft-1440.png') });
+  await page.getByLabel('Zilliz Endpoint').fill(endpoint);
+  await page.getByLabel('Zilliz Token').fill('mock-article');
+  const save = page.getByRole('button', { name: /Save configuration|保存配置/i });
+  await save.click();
+  await expect(page.getByText(/尚未验证或启用|Not verified or enabled/)).toBeVisible();
+  await expect(page.getByLabel('Zilliz Token')).toHaveCount(0);
+  await page.setViewportSize({width: 1024, height: 900});
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ animations: 'disabled', path: testInfo.outputPath('article-draft-saved-1024.png') });
+  await page.getByLabel('Zilliz Endpoint').fill('https://other.zillizcloud.com');
+  await save.click();
+  await expect(page.getByText(/请填写 Zilliz Token|Enter the Zilliz token/i)).toBeVisible();
+  expect(writes).toEqual([['/api/admin/site-knowledge-vector-profile/vector-store',
+    { mode: 'article_draft', endpoint, token: 'mock-article' }]]);
+});

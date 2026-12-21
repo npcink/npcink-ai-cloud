@@ -36,7 +36,7 @@ def login(*, base_url: str, transport: Transport, environ: Mapping[str, str]) ->
     token = validate_token(_read_token())
     try:
         client = ApiClient(base_url, token, transport, timeout=10)
-        client.get("/internal/service/admin/overview", {})
+        client.get("/internal/admin/v1/overview", {})
     except CliError as error:
         if error.exit_code == EXIT_AUTH:
             code = "cli.login_rejected"

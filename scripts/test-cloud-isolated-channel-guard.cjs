@@ -41,7 +41,7 @@ const { responseFor } = require('./lib/isolated-channel-mock.cjs');
     assert.throws(() => tls.connect({ host: 'example.invalid', port: 443 }), /denied TLS/);
     assert.equal(responseFor('pending-install', 'POST', '/setup/v1/install'), null);
     assert.equal(responseFor('complete-install', 'POST', '/admin/auth/login'), null);
-    assert.equal(responseFor('metadata', 'POST', '/internal/service/admin/provider-connections'), null);
+    assert.equal(responseFor('metadata', 'POST', '/internal/admin/v1/provider-connections'), null);
     assert.equal(responseFor('metadata', 'GET', '/unknown'), null);
     const events = fs.readFileSync(networkLog, 'utf8').trim().split('\n').map(JSON.parse);
     assert.equal(events.filter((row) => row.kind === 'denied-connect').length, 3);

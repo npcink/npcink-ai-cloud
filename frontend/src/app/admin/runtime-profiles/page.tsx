@@ -27,7 +27,7 @@ import { formatDate } from '@/lib/utils';
 
 const runtimeProfilesClient = createApiClient({ idempotencyPrefix: 'runtime_profiles' });
 const MAX_VISIBLE_CANDIDATES = 80;
-const SUPPORTED_EXECUTION_KINDS = new Set(['text', 'vision', 'image_generation', 'audio_generation']);
+const SUPPORTED_EXECUTION_KINDS = new Set(['text', 'vision', 'image_generation']);
 const SUPERSEDED_CONNECTOR_CONTRACT_FIELD = ['connector', 'contract', 'version'].join('_');
 const MEDIA_RECOGNITION_PROFILE_UNAVAILABLE_ERROR = 'service_settings.media_recognition_profile_unavailable';
 const DEFAULT_TEXT_PROFILE_ID = 'wp-ai.short-text';
@@ -126,7 +126,6 @@ type RuntimeProfilesData = {
     text: RuntimeInstance[];
     vision: RuntimeInstance[];
     image_generation: RuntimeInstance[];
-    audio_generation: RuntimeInstance[];
   };
   profiles: RuntimeProfile[];
   unavailable_models: ModelDiagnostic[];
@@ -285,7 +284,6 @@ function instanceModelMatches(instance: Pick<RuntimeInstance, 'provider_id' | 'm
 
 function profileCandidatePool(data: RuntimeProfilesData, profile: RuntimeProfile) {
   const available = profile.execution_kind === 'image_generation' ? data.available_instances.image_generation
-    : profile.execution_kind === 'audio_generation' ? data.available_instances.audio_generation
     : profile.execution_kind === 'vision' ? [...data.available_instances.vision, ...data.available_instances.text]
     : [...data.available_instances.text, ...data.available_instances.vision];
   return available.filter((instance) => profile.profile_id === 'wp-ai.image-editing' ? instance.endpoint_variant === 'image_edits'
@@ -389,7 +387,7 @@ function normalizeRuntimeProfilesData(value: unknown): RuntimeProfilesData {
     throw new TypeError('Hosted runtime profile contract requires available_instances object.');
   }
   const available = data.available_instances as Record<string, unknown>;
-  const requiredInstanceKinds = ['text', 'vision', 'image_generation', 'audio_generation'] as const;
+  const requiredInstanceKinds = ['text', 'vision', 'image_generation'] as const;
   for (const kind of requiredInstanceKinds) {
     if (!Array.isArray(available[kind])) {
       throw new TypeError(`Hosted runtime profile contract requires available_instances.${kind} array.`);
@@ -434,7 +432,6 @@ function normalizeRuntimeProfilesData(value: unknown): RuntimeProfilesData {
       text: list('text'),
       vision: list('vision'),
       image_generation: list('image_generation'),
-      audio_generation: list('audio_generation'),
     },
     profiles,
     unavailable_models: normalizeDiagnostics(data.unavailable_models),
@@ -616,7 +613,6 @@ function profileLabelKey(profile: RuntimeProfile): string {
     'vision.ai': 'profile_vision_understanding',
     'wp-ai.image-generation': 'profile_default_image',
     'wp-ai.image-editing': 'profile_image_editing',
-    'wp-ai.audio-generation': 'profile_audio_generation',
   };
   return keys[profile.profile_id] || '';
 }
@@ -635,13 +631,13 @@ function isTextModelUseDetail(profile: Pick<RuntimeProfile, 'profile_id'>): bool
 }
 
 function isTechnicalProfile(profile: RuntimeProfile): boolean {
-  return isTextModelUseDetail(profile) || ['wp-ai.image-editing', 'wp-ai.audio-generation'].includes(profile.profile_id);
+  return isTextModelUseDetail(profile) || profile.profile_id === 'wp-ai.image-editing';
 }
 
 function requiredProbe(profile: RuntimeProfile): string {
   if (profile.profile_id === 'vision.ai') return 'vision';
   if (isTextModelUse(profile)) return 'text';
-  return ['vision', 'image_generation', 'audio_generation'].includes(profile.execution_kind) ? profile.execution_kind : '';
+  return ['vision', 'image_generation'].includes(profile.execution_kind) ? profile.execution_kind : '';
 }
 
 function requiresCapabilityVerification(profile: RuntimeProfile): boolean {
@@ -1130,7 +1126,6 @@ export default function RuntimeProfilesPage() {
           text: update(current.available_instances.text),
           vision: update(current.available_instances.vision),
           image_generation: update(current.available_instances.image_generation),
-          audio_generation: update(current.available_instances.audio_generation),
         },
       };
     });
@@ -1483,25 +1478,10 @@ export default function RuntimeProfilesPage() {
     const labels: Record<string, string> = {
       text_generation: copy('task_text_generation', 'Generate text'),
       workspace_readonly: copy('task_workspace_readonly', 'AI Workspace (read-only)'),
-      content_translation: copy('task_content_translation', 'Translate content'),
-      excerpt_generation: copy('task_excerpt_generation', 'Generate an article excerpt'),
-      image_prompt_generation: copy('task_image_prompt_generation', 'Generate an image prompt'),
-      meta_description: copy('task_meta_description', 'Generate a search description'),
-      slug_generation: copy('task_slug_generation', 'Suggest an article URL slug'),
-      title_generation: copy('task_title_generation', 'Generate an article title'),
-      audio_summary_script: copy('task_audio_summary_script', 'Write an audio summary script'),
-      comment_reply_suggest: copy('task_comment_reply_suggest', 'Suggest a comment reply'),
-      content_rewrite: copy('task_content_rewrite', 'Rewrite content'),
-      content_summary: copy('task_content_summary', 'Summarize content'),
-      editorial_updates: copy('task_editorial_updates', 'Revise content using review notes'),
-      comment_moderation: copy('task_comment_moderation', 'Suggest comment moderation'),
-      content_classification: copy('task_content_classification', 'Suggest content categories and tags'),
       editorial_notes: copy('task_editorial_notes', 'Suggest editorial improvements'),
       alt_text_suggest: copy('task_alt_text_suggest', 'Suggest image alternative text'),
       image_generation: copy('task_image_generation', 'Generate an image'),
       image_editing: copy('task_image_editing', 'Edit an image with a reference'),
-      article_narration: copy('task_article_narration', 'Generate article narration audio'),
-      article_audio_summary: copy('task_article_audio_summary', 'Generate article summary audio'),
     };
     return Object.hasOwn(labels, task) ? labels[task] : copy('task_unknown', 'Unrecognized task: {{task}}', { task });
   }

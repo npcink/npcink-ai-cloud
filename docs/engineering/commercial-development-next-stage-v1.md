@@ -95,7 +95,7 @@ remain paused.
   never retargeted or reactivated by catalog reads, checkout or trial bootstrap.
   Publishing price/rights preserves an existing Offer's sales status.
 - Admin plan detail returns the canonical sales Offer even when withdrawn.
-  `PATCH /internal/service/admin/plans/{plan_id}/sales` accepts exactly
+  `PATCH /internal/admin/v1/plans/{plan_id}/sales` accepts exactly
   `{"status":"active"}` or `{"status":"retired"}`, requires internal/admin
   authentication and an idempotency key, and records a service audit event.
   The browser proxy requires `can_manage_catalog` for this route.

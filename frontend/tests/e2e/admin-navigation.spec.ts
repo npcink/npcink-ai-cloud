@@ -11,16 +11,7 @@ async function navigationMocks(page: Page) {
   await installRouteAcceptanceMocks(page, '/admin/media-observability');
   await installRouteAcceptanceMocks(page, '/admin/vector-observability');
   await page.route('**/api/admin/agent-feedback?*', route => route.fulfill({ json: buildAdminApiEnvelope({ generated_at: '2026-10-07T06:00:00Z', totals: { events_total: 0 }, timeline: [], sites: [], workflows: [], steps: [], recent_events: [] }) }));
-  const branch = {
-    scope: 'operations_analysis', headline: 'Operations diagnosis', operator_summary: 'Review failed runs', status: 'attention', severity: 'warning',
-    source_context: { advisor: {
-      scope: 'operations_analysis', confidence: 'high', summary: 'Review failed runs',
-      recommended_actions: [{ action: 'inspect_failed_runs_by_site_and_ability', requires_operator: true }],
-      evidence: [{ kind: 'runtime', label: 'runtime-evidence-' + 'x'.repeat(160), ref: 'request-' + 'a'.repeat(180) }],
-      signals: [{ code: 'ops.runtime_quality', failed_runs: 3, total_runs: 100 }],
-    } },
-  };
-  await page.route('**/api/admin/advisor/ops-summary-preview?*', route => route.fulfill({ json: buildAdminApiEnvelope({ baseline: branch, ai: branch, comparison: { ai_used: false, ai_called: false } }) }));
+
 }
 
 async function expectParent(page: Page, href: string) {
@@ -284,7 +275,6 @@ test('audit navigation translates supported site scope and exposes a return entr
   await expect(page).toHaveURL(/\/admin\/audit\?site_id=site_mvp$/);
   await expect(page.locator('input[name="site_id"]')).toHaveValue('site_mvp');
   await expect(nav.locator('a[href^="/admin/agent-feedback"]')).toHaveAttribute('href', '/admin/agent-feedback?window=24&site=site_mvp');
-  await expect(nav.locator('a[href^="/admin/ai-advisor"]')).toHaveCount(0);
 });
 
 test('plugin navigation stays available on a load error and explains short-window transitions', async ({ page }) => {
@@ -324,23 +314,20 @@ async function expectWholePageFits(page: Page) {
 test('every observation and diagnostic page fits the whole narrow viewport', async ({ page }, testInfo) => {
   await navigationMocks(page);
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const route of ['/admin/ai-advisor', '/admin/usage-statistics', '/admin/plugin-observability', '/admin/media-observability', '/admin/vector-observability', '/admin/usage-statistics?view=quality', '/admin/audit', '/admin/agent-feedback', '/admin/troubleshooting']) {
-    const endpoint = route === '/admin/ai-advisor' ? '/api/admin/advisor/ops-summary-preview'
-      : route === '/admin/audit' ? '/api/admin/audit-events'
+  for (const route of ['/admin/usage-statistics', '/admin/plugin-observability', '/admin/media-observability', '/admin/vector-observability', '/admin/usage-statistics?view=quality', '/admin/audit', '/admin/agent-feedback', '/admin/troubleshooting']) {
+    const endpoint = route === '/admin/audit' ? '/api/admin/audit-events'
         : route.includes('view=quality') ? '/api/admin/editor-assist-quality'
           : route.includes('usage-statistics') || route === '/admin/troubleshooting' ? '/api/admin/runtime-telemetry'
             : `/api${route}`;
-    const loaded = route === '/admin/ai-advisor' ? Promise.resolve() : page.waitForResponse(response => new URL(response.url()).pathname === endpoint);
+    const loaded = page.waitForResponse(response => new URL(response.url()).pathname === endpoint);
     await page.goto(route);
     await loaded;
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await expectParent(page, route.includes('observability') || route.includes('usage-statistics') ? '/admin/usage-statistics' : '/admin/troubleshooting');
-    if (route === '/admin/ai-advisor') await expect(page.locator('[data-ui="ai-advisor-paused"]')).toBeVisible();
     await expectWholePageFits(page);
     await page.screenshot({ path: testInfo.outputPath(`${route.split('/').at(-1)!.replace('?', '-')}-390.png`), fullPage: true });
   }
 });
-
 
 test('summary windows match controls, URL and requests while runtime keeps 90 days', async ({ page }) => {
   await navigationMocks(page);
@@ -368,17 +355,6 @@ test('summary windows match controls, URL and requests while runtime keeps 90 da
   await expect(nav.locator('a[href^="/admin/media-observability"]')).toHaveAttribute('title', /近 30 天|last 30 days/);
 });
 
-test('paused advisor stays readable on narrow screens without any advisor calls', async ({ page }) => {
-  await navigationMocks(page);
-  await page.setViewportSize({ width: 390, height: 844 });
-  const requests: string[] = [];
-  page.on('request', request => { if (request.url().includes('/api/admin/advisor/')) requests.push(request.url()); });
-  await page.goto('/admin/ai-advisor');
-  await expect(page.locator('[data-ui="ai-advisor-paused"]')).toBeVisible();
-  await expectWholePageFits(page);
-  expect(requests).toEqual([]);
-});
-
 test('diagnostics returns to runtime observation without dropping the supported scope', async ({ page }) => {
   await navigationMocks(page);
   await page.goto('/admin/troubleshooting?window=2160&site=site_mvp&function=text');
@@ -392,7 +368,6 @@ test('diagnostics returns to runtime observation without dropping the supported 
   }
   await expect(nav.locator('a[href*="view=quality"]')).toHaveAttribute('href', '/admin/usage-statistics?view=quality&window=720&site=site_mvp');
 });
-
 
 test('all six Admin families use one centered PC header navigation without utility overlap', async ({ page }, testInfo) => {
   await navigationMocks(page);

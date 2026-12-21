@@ -1,14 +1,84 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 
-from app.core.db import get_session
+from app.adapters.queue.in_memory import InMemoryRuntimeQueue
+from app.api.main import create_app
+from app.core.config import Settings
+from app.core.db import get_session, init_schema
 from app.core.models import RunRecord
-from tests.api.test_media_batch_plan_runtime import _build_client, _execute
+from app.core.services import CloudServices
+from tests.conftest import (
+    TEST_ADMIN_SESSION_SECRET,
+    TEST_INTERNAL_AUTH_TOKEN,
+    TEST_PORTAL_JWT_SECRET,
+    build_auth_headers,
+    merge_json_headers,
+    seed_site_auth,
+)
+
+
+def _sqlite_url(tmp_path: Path) -> str:
+    return f"sqlite+pysqlite:///{tmp_path / 'content-format.sqlite3'}"
+
+
+def _build_client(tmp_path: Path) -> tuple[str, TestClient]:
+    database_url = _sqlite_url(tmp_path)
+    init_schema(database_url)
+    seed_site_auth(
+        database_url,
+        site_id="site_alpha",
+        scopes=["runtime:execute", "runtime:read"],
+    )
+    settings = Settings(
+        _env_file=None,
+        project_name="Npcink AI Cloud Content Format Test",
+        environment="test",
+        database_url=database_url,
+        redis_url="redis://localhost:6379/0",
+        internal_auth_token=TEST_INTERNAL_AUTH_TOKEN,
+        admin_session_secret=TEST_ADMIN_SESSION_SECRET,
+        portal_jwt_secret=TEST_PORTAL_JWT_SECRET,
+    )
+    client = TestClient(
+        create_app(
+            CloudServices(
+                settings=settings,
+                providers={},
+                runtime_queue=InMemoryRuntimeQueue(),
+            )
+        )
+    )
+    return database_url, client
+
+
+def _execute(
+    client: TestClient,
+    payload: dict[str, Any],
+    *,
+    idempotency_key: str = "content-format-idem",
+    nonce: str | None = None,
+) -> Any:
+    body = json.dumps(payload).encode("utf-8")
+    headers = merge_json_headers(
+        build_auth_headers(
+            "POST",
+            "/v1/runtime/execute",
+            site_id="site_alpha",
+            key_id="key_default",
+            idempotency_key=idempotency_key,
+            nonce=nonce or f"nonce-{idempotency_key}",
+            trace_id="contentformat0000000000000000",
+            body=body,
+        )
+    )
+    return client.post("/v1/runtime/execute", content=body, headers=headers)
 
 
 def _payload() -> dict[str, Any]:

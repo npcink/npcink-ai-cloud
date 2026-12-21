@@ -27,7 +27,8 @@ Details: [phase-1-scope.md](docs/engineering/phase-1-scope.md),
 [early-product-validation-and-minimal-telemetry-standard-v1.md](docs/early-product-validation-and-minimal-telemetry-standard-v1.md),
 [wordpress-ai-loop-verification-checklist-2026-09-22.md](docs/wordpress-ai-loop-verification-checklist-2026-09-22.md).
 
-Paused product entrypoints (retain code; do not re-enable via settings):
+For operator-approved removals follow the [batch record](docs/paused-capabilities/README.md).
+Remaining paused product entrypoints (do not re-enable via settings):
 [reversible-feature-pauses-v1.md](docs/reversible-feature-pauses-v1.md),
 [seo-specialist-pause-v1.md](docs/seo-specialist-pause-v1.md).
 

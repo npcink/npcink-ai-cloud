@@ -46,7 +46,7 @@ function result(intent: SupportIntent, sequence = 1) {
   const suffix = intent.action === 'status' ? '' : intent.action === 'message' ? '/messages' : '/attachments';
   const kind = { message: 'message_created', attachment: 'attachment_created', status: 'updated' }[intent.action];
   return { request, operation_receipt: { request_id: intent.request_id, operation_id: intent.operation_id, action: intent.action, digest: intent.digest,
-    actor_ref: actor, actor_kind: 'platform_admin', method: intent.method, path: `/internal/service/admin/support-requests/${intent.request_id}${suffix}`,
+    actor_ref: actor, actor_kind: 'platform_admin', method: intent.method, path: `/internal/admin/v1/support-requests/${intent.request_id}${suffix}`,
     event_kind: `support_request.${kind}`, event_id: 1, created_at: intent.created_at,
     message_id: intent.action === 'message' ? `message_synthetic_${sequence}` : null, attachment_id: intent.action === 'attachment' ? `attachment_synthetic_${sequence}` : null },
     ...(intent.action === 'message' ? { message: { ...supportMessage(intent.request_id), ...intent.values, message_id: `message_synthetic_${sequence}` } } : {}),

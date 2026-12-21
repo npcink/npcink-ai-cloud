@@ -23,6 +23,19 @@ def test_removed_public_control_plane_surfaces_are_absent_from_openapi(tmp_path)
     paths = set(openapi_paths)
 
     removed_prefixes = (
+        "/v1/router/",
+        "/v1/stats/instances/",
+        "/v1/alerts/provider-degradation",
+        "/v1/logs/analytics/",
+        "/v1/router/recommendation",
+        "/v1/stats/hosted/",
+        "/v1/runs/nightly-inspection/recent",
+        "/internal/service/admin/",
+        "/v1/catalog/platform-models",
+        "/internal/service/advisor/",
+        "/internal/admin/v1/audio-jobs",
+        "/internal/service/runtime/diagnostics/nightly-inspection",
+        "/portal/v1/sites/{site_id}/ai-insights/",
         "/v1/orchestration",
         "/v1/task-packs",
         "/v1/addon",
@@ -34,18 +47,19 @@ def test_removed_public_control_plane_surfaces_are_absent_from_openapi(tmp_path)
         "/portal/v1/topup-packs",
         "/portal/v1/auth/qq/callback",
         "/internal/service/sites/{site_id}/user-grants",
-        "/internal/service/admin/topup-packs",
-        "/internal/service/admin/portal-action-requests",
-        "/internal/service/admin/impersonations",
-        "/internal/service/admin/commercial-shadow-pricing/summary",
+        "/internal/admin/v1/topup-packs",
+        "/internal/admin/v1/portal-action-requests",
+        "/internal/admin/v1/impersonations",
+        "/internal/admin/v1/commercial-shadow-pricing/summary",
         "/v1/catalog/recognition",
         "/v1/catalog/recognition-intelligence",
         "/internal/catalog/recognition/evidence",
         "/internal/catalog/intelligence/publisher",
-        "/internal/service/admin/providers",
-        "/internal/service/admin/models",
-        "/internal/service/admin/recognition",
-        "/internal/service/admin/wordpress-ai-routing",
+        "/internal/admin/v1/providers",
+        "/internal/admin/v1/models",
+        "/internal/admin/v1/recognition",
+        "/internal/admin/v1/wordpress-ai-routing",
+        "/v1/runtime/media/batches",
         "/v1/runtime/audio-assets",
         "/v1/runtime/artifacts",
         "/v1/runtime/callbacks",
@@ -55,6 +69,9 @@ def test_removed_public_control_plane_surfaces_are_absent_from_openapi(tmp_path)
         assert not path.startswith(removed_prefixes), path
 
     assert {
+        "/internal/admin/v1/image-source-metrics",
+        "/portal/v1/sites/{site_id}/plugin-observability",
+        "/portal/v1/sites/{site_id}/media-observability",
         "/portal/v1/sites",
         "/portal/v1/sites/{site_id}/activate",
         "/portal/v1/sites/{site_id}/deactivate",
@@ -68,6 +85,11 @@ def test_removed_urls_return_404(tmp_path) -> None:
     client = _client(tmp_path)
 
     removed_urls = (
+        "/internal/admin/v1/image-source-metrics",
+        "/portal/v1/sites/site_alpha/plugin-observability",
+        "/portal/v1/sites/site_alpha/media-observability",
+        "/internal/service/advisor/ops-summary-history",
+        "/portal/v1/sites/site_alpha/ai-insights/history",
         "/v1/orchestration/runs",
         "/v1/task-packs/woocommerce-growth/analyze",
         "/v1/addon/dashboard",
@@ -84,10 +106,10 @@ def test_removed_urls_return_404(tmp_path) -> None:
         "/portal/v1/sites/site_alpha/delete-requests",
         "/portal/v1/sites/site_alpha/usage-alert-settings",
         "/portal/v1/sites/site_alpha/api-keys",
-        "/internal/service/admin/topup-packs",
-        "/internal/service/admin/portal-action-requests",
-        "/internal/service/admin/impersonations",
-        "/internal/service/admin/commercial-shadow-pricing/summary",
+        "/internal/admin/v1/topup-packs",
+        "/internal/admin/v1/portal-action-requests",
+        "/internal/admin/v1/impersonations",
+        "/internal/admin/v1/commercial-shadow-pricing/summary",
         "/v1/catalog/recognition/revision",
         "/v1/catalog/recognition-intelligence/revision",
         "/v1/catalog/recognition/bundle",
@@ -96,10 +118,10 @@ def test_removed_urls_return_404(tmp_path) -> None:
         "/internal/catalog/recognition/evidence/refresh",
         "/internal/catalog/intelligence/publisher",
         "/internal/catalog/intelligence/publisher/refresh",
-        "/internal/service/admin/providers",
-        "/internal/service/admin/models",
-        "/internal/service/admin/recognition",
-        "/internal/service/admin/wordpress-ai-routing",
+        "/internal/admin/v1/providers",
+        "/internal/admin/v1/models",
+        "/internal/admin/v1/recognition",
+        "/internal/admin/v1/wordpress-ai-routing",
         "/internal/service/sites/site_alpha/user-grants",
         "/v1/runtime/artifacts/art_00000000000000000000000000000000/download",
         (
@@ -132,6 +154,22 @@ def test_removed_urls_return_404(tmp_path) -> None:
         assert client.post(url, json={}).status_code == 404, url
 
 
+def test_retired_read_paths_have_no_hidden_aliases(tmp_path) -> None:
+    with _client(tmp_path) as client:
+        for path in (
+            "/v1/router/diagnostics", "/v1/router/diagnostics-summary",
+            "/v1/router/performance-snapshot", "/v1/alerts/provider-degradation",
+            "/v1/stats/instances/fixture",
+            "/v1/runs/nightly-inspection/recent",
+            "/v1/logs/analytics/summary", "/v1/logs/analytics/tool-latency",
+            "/v1/logs/analytics/mcp-zone", "/v1/logs/analytics/recommendations",
+            "/v1/router/recommendation", "/v1/stats/hosted/discovery",
+            "/v1/stats/hosted/profiles/text.ai/metadata",
+            "/v1/stats/hosted/instances/fixture/metadata",
+        ):
+            assert client.get(path).status_code == 404, path
+
+
 def test_minimal_surfaces_remain_in_openapi(tmp_path) -> None:
     client = _client(tmp_path)
     paths = set(client.get("/openapi.json").json()["paths"])
@@ -144,17 +182,20 @@ def test_minimal_surfaces_remain_in_openapi(tmp_path) -> None:
         "/v1/runtime/media/artifacts/{artifact_id}/download",
         "/v1/runtime/media/artifacts/{artifact_id}/delivery-ack",
         "/v1/runs/{run_id}",
-        "/v1/router/recommendation",
+        "/v1/usage/summary",
+        "/v1/stats/profiles/{profile_id}",
         "/portal/v1/session",
         "/portal/v1/sites/{site_id}/summary",
+        "/portal/v1/sites/{site_id}/monitoring-overview",
+        "/portal/v1/sites/{site_id}/diagnostics",
         "/portal/v1/sites/{site_id}/usage-summary",
         "/portal/v1/sites/{site_id}/entitlements",
         "/portal/v1/sites/{site_id}/billing-snapshots",
         "/portal/v1/sites/{site_id}/audit-events",
-        "/internal/service/admin/overview",
-        "/internal/service/admin/accounts",
-        "/internal/service/admin/sites",
-        "/internal/service/admin/plans",
+        "/internal/admin/v1/overview",
+        "/internal/admin/v1/accounts",
+        "/internal/admin/v1/sites",
+        "/internal/admin/v1/plans",
         "/internal/service/runtime/diagnostics/summary",
     }
 

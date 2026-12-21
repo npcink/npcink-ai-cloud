@@ -199,9 +199,6 @@ def test_operational_ready_endpoint_requires_fresh_workers_and_cadence(tmp_path)
             "plugin_observability.retention_cleanup.cadence",
         ),
         ("usage_rollup", "usage.rollup_cadence"),
-        ("router_diagnostics_summary", "router.diagnostics_summary_cadence"),
-        ("latency_probe_summary", "latency.probe_summary_cadence"),
-        ("alert_provider_degradation", "alert.provider_degradation_cadence"),
         ("provider_health_scan", "provider.health_scan_cadence"),
     ):
         commercial.record_service_audit_event(
@@ -247,9 +244,6 @@ def test_operational_ready_endpoint_allows_degraded_provider_health(monkeypatch)
                         "retention_cleanup",
                         "plugin_observability_cleanup",
                         "usage_rollup",
-                        "router_diagnostics_summary",
-                        "latency_probe_summary",
-                        "alert_provider_degradation",
                         "provider_health_scan",
                     )
                 ]
@@ -308,9 +302,6 @@ def test_operational_ready_endpoint_rejects_unhealthy_provider_health(monkeypatc
                         "retention_cleanup",
                         "plugin_observability_cleanup",
                         "usage_rollup",
-                        "router_diagnostics_summary",
-                        "latency_probe_summary",
-                        "alert_provider_degradation",
                         "provider_health_scan",
                     )
                 ]
@@ -369,9 +360,6 @@ def test_operational_ready_ignores_degraded_unrouted_provider_health(monkeypatch
                         "retention_cleanup",
                         "plugin_observability_cleanup",
                         "usage_rollup",
-                        "router_diagnostics_summary",
-                        "latency_probe_summary",
-                        "alert_provider_degradation",
                         "provider_health_scan",
                     )
                 ]

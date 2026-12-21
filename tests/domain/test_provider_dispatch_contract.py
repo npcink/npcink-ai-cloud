@@ -47,7 +47,6 @@ CLAIMED_DISPATCH_FILES: dict[str, str] = {
     "app/domain/runtime/provider_execution.py": (
         "candidate chain, image prompt and embedding segment claims"
     ),
-    "app/domain/advisor/service.py": "internal advisor only runs offline samples",
     "app/domain/image_context_evidence/service.py": (
         "image context evidence only runs offline samples"
     ),

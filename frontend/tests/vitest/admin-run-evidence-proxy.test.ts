@@ -24,7 +24,7 @@ it('forwards an authorized bounded run read with exact time and object filters',
   const response = await GET(new NextRequest(`https://cloud.test/api/admin/runtime-telemetry/runs${query}`), { params: Promise.resolve({ path: ['runtime-telemetry', 'runs'] }) });
   expect(response.status).toBe(200);
   expect(backend).toHaveBeenCalledTimes(2);
-  expect(backend).toHaveBeenLastCalledWith(`http://api:8000/internal/service/admin/runtime-telemetry/runs${query}`, expect.objectContaining({ method: 'GET', cache: 'no-store' }));
+  expect(backend).toHaveBeenLastCalledWith(`http://api:8000/internal/admin/v1/runtime-telemetry/runs${query}`, expect.objectContaining({ method: 'GET', cache: 'no-store' }));
   expect(await response.json()).toMatchObject({ data: { items: [{ run_id: 'bounded-run' }] } });
 });
 
@@ -50,7 +50,7 @@ it('forwards authorized history pagination and rejects raw paths and writes', as
   const context = { params: Promise.resolve({ path: ['plugin-observability', 'history'] }) };
   const response = await GET(new NextRequest(`https://cloud.test/api/admin/plugin-observability/history${query}`), context);
   expect(response.status).toBe(200);
-  expect(backend).toHaveBeenLastCalledWith(`http://api:8000/internal/service/admin/plugin-observability/history${query}`, expect.objectContaining({ method: 'GET' }));
+  expect(backend).toHaveBeenLastCalledWith(`http://api:8000/internal/admin/v1/plugin-observability/history${query}`, expect.objectContaining({ method: 'GET' }));
   expect((await POST(new NextRequest('https://cloud.test/api/admin/plugin-observability/history', { method: 'POST' }), context)).status).toBe(404);
   expect((await GET(new NextRequest('https://cloud.test/api/admin/plugin-observability/history/raw'), { params: Promise.resolve({ path: ['plugin-observability', 'history', 'raw'] }) })).status).toBe(404);
 });

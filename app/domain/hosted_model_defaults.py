@@ -7,10 +7,6 @@ RETIRED_TEXT_PROFILES = frozenset({
 })
 TEXT_AI_PROFILE_ID = "text.ai"
 VISION_AI_PROFILE_ID = "vision.ai"
-AUDIO_NARRATION_MODEL_ID = "speech-2.8-turbo"
-AUDIO_NARRATION_QUALITY_MODEL_ID = "speech-2.8-hd"
-AUDIO_NARRATION_PROFILE_ID = "audio.narration.default"
-AUDIO_NARRATION_QUALITY_PROFILE_ID = "audio.narration.quality"
 # Catalog seed, not a live route. The old profile ID is still a client contract.
 CATALOG_IMAGE_GENERATION_MODEL_ID = "Tongyi-MAI/Z-Image-Turbo"
 LEGACY_IMAGE_GENERATION_PROFILE_ID = "grok-imagine-image-quality"

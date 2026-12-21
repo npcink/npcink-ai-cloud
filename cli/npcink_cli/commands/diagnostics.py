@@ -30,7 +30,7 @@ _TELEMETRY_ARGS = (
 SPECS: tuple[CommandSpec, ...] = (
     CommandSpec(
         "runtime",
-        "/admin/runtime-telemetry",
+        "/internal/admin/v1/runtime-telemetry",
         "Runtime telemetry diagnostics",
         (
             *_TELEMETRY_ARGS,
@@ -46,7 +46,7 @@ SPECS: tuple[CommandSpec, ...] = (
     ),
     CommandSpec(
         "runs",
-        "/admin/runtime-telemetry/runs",
+        "/internal/admin/v1/runtime-telemetry/runs",
         "Runtime telemetry runs",
         (
             *_TELEMETRY_ARGS,
@@ -71,7 +71,7 @@ SPECS: tuple[CommandSpec, ...] = (
     ),
     CommandSpec(
         "events",
-        "/admin/diagnostic-events",
+        "/internal/admin/v1/diagnostic-events",
         "Retained operational rows, newest ID first; repeat same filters with next_after_id",
         (
             ArgSpec(
@@ -108,7 +108,7 @@ SPECS: tuple[CommandSpec, ...] = (
     ),
     CommandSpec(
         "adoption",
-        "/admin/editor-adoption",
+        "/internal/admin/v1/editor-adoption",
         "Reported editor session outcomes by task; missing reports are unknown",
         (
             ArgSpec(
@@ -119,7 +119,7 @@ SPECS: tuple[CommandSpec, ...] = (
     ),
     CommandSpec(
         "feedback",
-        "/admin/agent-feedback",
+        "/internal/admin/v1/agent-feedback",
         "Aggregated Agent feedback quality evidence",
         (
             ArgSpec(

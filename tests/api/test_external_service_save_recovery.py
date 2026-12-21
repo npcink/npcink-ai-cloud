@@ -37,7 +37,7 @@ def _payload(provider_id: str, **updates: Any) -> dict[str, Any]:
 )
 def test_retired_search_only_allows_exit(tmp_path: Path, source: str, monkeypatch: Any) -> None:
     db, client = _build_client(tmp_path, providers={})
-    path = "/internal/service/admin/provider-connections"
+    path = "/internal/admin/v1/provider-connections"
     payload = _payload(source, secretless=source == "jina_reader")
     key = payload["connection_id"]
     def headers(action: str) -> dict[str, str]:
@@ -90,7 +90,7 @@ def test_blank_replacement_never_stores_or_disables_the_primary(
     tmp_path: Path, blank: str, field: str,
 ) -> None:
     _, client = _build_client(tmp_path, providers={})
-    path = "/internal/service/admin/provider-connections"
+    path = "/internal/admin/v1/provider-connections"
     assert client.post(
         path, headers=build_internal_headers(idempotency_key="primary-create"),
         json=_payload("zhihu", credential="  test-primary-key  "),
@@ -122,7 +122,7 @@ def test_blank_replacement_never_stores_or_disables_the_primary(
 
 def test_absent_null_and_explicit_empty_credential_keep_distinct_meanings(tmp_path: Path) -> None:
     _, client = _build_client(tmp_path, providers={})
-    path = "/internal/service/admin/provider-connections"
+    path = "/internal/admin/v1/provider-connections"
     payload = _payload("zhihu")
     assert client.post(path, headers=build_internal_headers(idempotency_key="keep-create"),
                        json={**payload, "credential": "test-saved-key"}).status_code == 200
@@ -150,7 +150,7 @@ def test_search_projection_distinguishes_zero_from_missing(
     _, client = _build_client(tmp_path, providers={})
     seed_search(client.app.state.services.settings, mode)
     response = client.get(
-        "/internal/service/admin/provider-connections", headers=build_internal_headers()
+        "/internal/admin/v1/provider-connections", headers=build_internal_headers()
     )
     rows = {r["provider_id"]: r for r in response.json()["data"]["connections"]}
     assert rows["deepseek_search"]["priced_search_sources"] == expected
@@ -173,7 +173,7 @@ def test_deepseek_rotates_once_and_never_uses_the_old_search_key(
     settings = client.app.state.services.settings
     seed_search(settings, "page_free")
     service = WebSearchService(settings)
-    path = "/internal/service/admin/provider-connections/search_deepseek_search"
+    path = "/internal/admin/v1/provider-connections/search_deepseek_search"
     payload = _payload(
         "deepseek_search",
         connection_id="search_deepseek_search",
@@ -221,7 +221,7 @@ def test_deepseek_rotates_once_and_never_uses_the_old_search_key(
         with pytest.raises(WebSearchProviderError):
             service._connection(session, "deepseek_search", source, None)
     rows = client.get(
-        "/internal/service/admin/provider-connections", headers=build_internal_headers()
+        "/internal/admin/v1/provider-connections", headers=build_internal_headers()
     ).json()["data"]["connections"]
     projected = next(row for row in rows if row["provider_id"] == "deepseek_search")
     assert not projected["configured"] and not projected["runtime_effective"]

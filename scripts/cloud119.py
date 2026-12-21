@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
 import subprocess
 import sys
@@ -47,14 +48,51 @@ FIXED = [
 ]
 
 
-def check_source(head, current):
+PROXY = "deploy/nginx.m4-preview.conf"
+PROXY_TEMPLATE_SHA = "8c8a536e3eabd1f2214c2da6728a09fbd8f8d6f6955bc8b1b3e5d1a2d03a086b"
+
+
+def require_paired_templates(*revisions):
+    for rev in set(revisions):
+        if (
+            not ops.valid(rev)
+            or hashlib.sha256(git("show", rev + ":" + PROXY)).hexdigest() != PROXY_TEMPLATE_SHA
+        ):
+            raise ValueError("代理版本不匹配，需单独处理，不能只切换应用")
+
+
+def proxy_delta(head, current):
+    if current != ops.PRE_CUTOVER:
+        raise ValueError("119 运行版本变化，请重新审查")
+    old, new = (git("show", rev + ":" + PROXY) for rev in (ops.BASE, head))
+    if [hashlib.sha256(data).hexdigest() for data in (old, new)] != [
+        "d61d27877ea7475d8c8e0d7bd4ceedfde21cf2929099f155f348aafd013d6f67",
+        PROXY_TEMPLATE_SHA,
+    ]:
+        raise ValueError("代理模板不是已审查的版本")
+    [(before, after)] = [
+        (a, b) for a, b in zip(old.splitlines(True), new.splitlines(True), strict=True) if a != b
+    ]
+    return before, after
+
+
+def check_source(head, current, *, preparing=False):
     if git("status", "--porcelain", "-uall"):
         raise ValueError("当前工作树不干净；先在独立工作树提交本次改动")
     for prev in set(current.values()) | {ops.BASE}:
         if not ops.valid(prev):
             raise ValueError("版本格式不符")
         git("merge-base", "--is-ancestor", prev, head)
-    if git("diff", "--name-only", ops.BASE, head, "--", *FIXED):
+    fixed = git("diff", "--name-only", ops.BASE, head, "--", *FIXED)
+    if preparing:
+        if fixed != (PROXY + "\n").encode():
+            raise ValueError("专项准备只允许代理模板这一项固定配置变化")
+        if git("diff", "--name-only", current["api"], head, "--", "deploy/Dockerfile.119-sync-*"):
+            raise ValueError("专项准备不允许更改构建配方")
+        proxy_delta(head, current)
+    elif fixed == (PROXY + "\n").encode():
+        require_paired_templates(head, *current.values())
+    else:
         raise ValueError("依赖、迁移或运行配置变化，需单独处理，不执行局部同步")
 
     def package(rev):
@@ -89,6 +127,9 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     sub = p.add_subparsers(dest="action", required=True)
     sub.add_parser("status").add_argument("--live", action="store_true", help="兼容参数；始终只读")
+    prep = sub.add_parser("prepare-proxy", allow_abbrev=False)
+    prep.add_argument("--build-only", action="store_true", help="仅保存恢复点和构建，不切换")
+    prep.set_defaults(apply=False)
     for name in ("sync", "rollback"):
         a = sub.add_parser(name, allow_abbrev=False)
         group = a.add_mutually_exclusive_group()
@@ -108,12 +149,19 @@ def main(argv=None):
     if args.action == "rollback":
         if not status["previous"]:
             raise ValueError("没有上一个已验证版本")
+        require_paired_templates(*current.values(), *status["previous"].values())
         print("rollback →", status["previous"])
     else:
-        change = check_source(head, current)
+        preparing = args.action == "prepare-proxy"
+        change = check_source(head, current, preparing=preparing)
+        if preparing:
+            req["delta"] = proxy_delta(head, current)
+            if not args.build_only:
+                print("仅计划：保存代理恢复点并构建两端，不切换；获准后加 --build-only")
+                return
         if args.build_only:
             change = list(PATHS)
-            req["action"] = "build"
+            req["action"] = "prepare-proxy" if preparing else "build"
         if not change:
             print("运行源码一致，未构建、未重启")
             return
@@ -125,7 +173,7 @@ def main(argv=None):
                 k: git("show", head + ":deploy/Dockerfile.119-sync-" + k).decode() for k in change
             },
         )
-    if not args.apply and req["action"] != "build":
+    if not args.apply and req["action"] not in ("build", "prepare-proxy"):
         print("只读计划；确认后加 --apply")
         return
     for f in [Path(__file__), Path(ops.__file__), Path(__file__).with_name("dev119.py")]:

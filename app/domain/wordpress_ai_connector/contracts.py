@@ -73,6 +73,7 @@ WP_AI_CONNECTOR_ALLOWED_TASKS = frozenset(
         "workspace_readonly",
     }
 )
+EDITORIAL_REVIEW_TYPES = frozenset({"readability", "grammar", "accessibility"})
 WORKSPACE_ALLOWED_TOOLS = frozenset(
     {
         "wpab__ai__search-content",
@@ -88,6 +89,16 @@ WORKSPACE_ALLOWED_TOOLS = frozenset(
 # A projected Ability must not reopen any of the old native editor routes.
 RETIRED_NATIVE_TEXT_TASKS = frozenset(
     {
+        "meta_description",
+        "seo_title",
+        "seo_headline",
+        "seo_description",
+        "seo_metadata",
+        "aeo_summary",
+        "answer_summary",
+        "geo_summary",
+        "structured_data_hints",
+        "content_discoverability",
         "audio_summary_script",
         "block_container_label_generation",
         "comment_moderation",
@@ -206,23 +217,6 @@ class WordPressOperationContractViolation(ValueError):
         self.message = message
 
 
-# Runtime availability only; local Ability truth and historical results are retained.
-PAUSED_DISCOVERABILITY_TASKS = frozenset(
-    {
-        "meta_description",
-        "seo_title",
-        "seo_headline",
-        "seo_description",
-        "seo_metadata",
-        "aeo_summary",
-        "answer_summary",
-        "geo_summary",
-        "structured_data_hints",
-        "content_discoverability",
-    }
-)
-
-
 def validate_wordpress_operation_contract(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise WordPressOperationContractViolation(
@@ -247,32 +241,21 @@ def validate_wordpress_operation_contract(value: Any) -> dict[str, Any]:
             "wordpress_operation.request_required",
             "WordPress operation contract requires a scene request object",
         )
-    if task in PAUSED_DISCOVERABILITY_TASKS:
-        raise WordPressOperationContractViolation(
-            "wordpress_operation.feature_paused",
-            "SEO/AEO/GEO specialist assistance is paused",
-        )
     if task in RETIRED_NATIVE_TEXT_TASKS:
         raise WordPressOperationContractViolation(
             "wordpress_operation.task_not_allowed",
             "This WordPress editor task uses text_generation",
         )
     if task == "editorial_notes" and isinstance(request.get("review_types"), list):
-        review_types = request["review_types"]
-        if review_types and all(
-            str(item).strip().lower() in {"seo", "aeo", "geo"} for item in review_types
-        ):
+        types = request["review_types"]
+        supported = [
+            item for item in types if str(item).strip().lower() in EDITORIAL_REVIEW_TYPES
+        ]
+        if types and not supported:
             raise WordPressOperationContractViolation(
-                "wordpress_operation.feature_paused", "SEO editorial review is paused"
+                "wordpress_operation.task_not_allowed", "Unsupported editorial review types"
             )
-        request = {
-            **request,
-            "review_types": [
-                item
-                for item in review_types
-                if str(item).strip().lower() not in {"seo", "aeo", "geo"}
-            ],
-        }
+        request = {**request, "review_types": supported}
     if task == "alt_text_suggest":
         request = validate_alt_text_suggest_request(request)
     elif task == "image_editing":

@@ -42,7 +42,7 @@ class CommercialServiceAuditRepository:
             ServiceAuditEvent.event_kind == "site.relink_cooldown.update",
             ServiceAuditEvent.outcome == "succeeded",
             ServiceAuditEvent.method == "PATCH",
-            ServiceAuditEvent.path == f"/internal/service/admin/sites/{site_id}/relink-cooldown",
+            ServiceAuditEvent.path == f"/internal/admin/v1/sites/{site_id}/relink-cooldown",
             ServiceAuditEvent.site_id == site_id,
             ServiceAuditEvent.scope_kind == "site",
             ServiceAuditEvent.scope_id == site_id,
@@ -58,7 +58,7 @@ class CommercialServiceAuditRepository:
             ServiceAuditEvent.event_kind == "plan_version.publish",
             ServiceAuditEvent.outcome == "succeeded",
             ServiceAuditEvent.method == "PATCH",
-            ServiceAuditEvent.path == f"/internal/service/admin/plans/{plan_id}",
+            ServiceAuditEvent.path == f"/internal/admin/v1/plans/{plan_id}",
             ServiceAuditEvent.plan_id == plan_id,
             ServiceAuditEvent.scope_kind == "plan_version",
         ).limit(2)))

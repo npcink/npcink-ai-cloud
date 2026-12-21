@@ -40,10 +40,10 @@ def test_active_plan_drilldown_matches_count_before_pagination(tmp_path: Path) -
             )
         session.commit()
     headers = build_internal_headers()
-    plans = client.get("/internal/service/admin/plans", headers=headers).json()["data"]
+    plans = client.get("/internal/admin/v1/plans", headers=headers).json()["data"]
     plan = next(item for item in plans["items"] if item["plan"]["plan_id"] == "exact-plan")
     assert plan["subscription_counts"] == {"active": 4, "total": 6}
-    path = "/internal/service/admin/subscriptions"
+    path = "/internal/admin/v1/subscriptions"
     params = {"plan_id": "exact-plan", "risk": "all", "status_group": "active", "limit": 2}
     first = client.get(path, params=params, headers=headers).json()["data"]
     second = client.get(path, params={**params, "offset": 2}, headers=headers).json()["data"]

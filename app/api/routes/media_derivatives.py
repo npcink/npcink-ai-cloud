@@ -13,7 +13,6 @@ from app.api.auth import authorize_public_request, get_cloud_services
 from app.api.envelope import build_envelope
 from app.api.media_ingress import (
     MediaIngressError,
-    SealedRequestBodyCapture,
     receive_media_ingress,
 )
 from app.api.runtime_route_support import runtime_service_for_request
@@ -34,7 +33,6 @@ from app.domain.media_artifacts.delivery import (
     revalidate_committed_media_artifact_delivery,
 )
 from app.domain.media_derivatives.artifacts import validate_image_upload_stream
-from app.domain.media_derivatives.batch_contract import MediaDerivativeBatchRequest
 from app.domain.media_derivatives.contracts import (
     MAX_UPLOAD_BYTES_IMAGE,
     MediaJobRequest,
@@ -355,94 +353,6 @@ async def create_media_job(request: Request) -> Any:
             trace_id=auth.trace_id,
         )
     return _execution_response(result, message="media job queued")
-
-
-def _media_batch_paused(trace_id: str) -> JSONResponse:
-    return _media_error_response(
-        status_code=409, error_code="runtime.feature_paused",
-        message="media batch pilot is disabled", trace_id=trace_id,
-    )
-
-
-@router.post("/media/batches")
-async def create_media_batch(request: Request) -> Any:
-    settings = get_cloud_services(request).settings
-    large_pilot = (
-        settings.media_derivative_batch_pilot_enabled
-        and settings.environment in {"local", "development", "test"}
-        and settings.media_derivative_batch_pilot_max_items > 100
-    )
-    max_manifest_bytes = (160 if large_pilot else 16) * 1024
-    capture = SealedRequestBodyCapture(request, max_body_bytes=max_manifest_bytes)
-    try:
-        auth = await authorize_public_request(
-            request,
-            require_idempotency=True,
-            required_scope="runtime:execute",
-            max_body_bytes=max_manifest_bytes,
-            body_evidence_loader=capture.load_evidence,
-        )
-        if isinstance(auth, JSONResponse):
-            return auth
-        service = runtime_service_for_request(request, resolve_providers=True)
-        if not service.media_batch_pilot_enabled:
-            return _media_batch_paused(auth.trace_id)
-        raw_manifest = await capture.read_once(max_manifest_bytes)
-    except MediaIngressError as error:
-        return _media_error_response(
-            status_code=error.status_code,
-            error_code=error.error_code,
-            message=error.message,
-            trace_id=extract_trace_id(request.headers.get("traceparent", "")),
-        )
-    finally:
-        capture.close()
-    try:
-        payload = MediaDerivativeBatchRequest.model_validate_json(raw_manifest)
-    except ValueError:
-        return _media_error_response(
-            status_code=422, error_code="media_batch.validation_error",
-            message="invalid media batch request", trace_id=auth.trace_id,
-        )
-    try:
-        receipt = await run_in_threadpool(
-            service.media_derivative_batch.submit, site_id=auth.site_id, request=payload,
-            idempotency_key=auth.idempotency_key, trace_id=auth.trace_id,
-        )
-    except (MediaDerivativeErrorBase, RuntimeErrorBase) as error:
-        return _media_error_response(
-            status_code=error.status_code, error_code=error.error_code,
-            message=error.message, trace_id=auth.trace_id,
-        )
-    return build_envelope(
-        status="ok", message="media batch receipt", data=receipt, revision="md1",
-        trace_id=auth.trace_id,
-    )
-
-
-@router.get("/media/batches/{run_id}")
-async def get_media_batch(request: Request, run_id: str) -> Any:
-    auth = await authorize_public_request(
-        request, require_idempotency=False, required_scope="runtime:read",
-    )
-    if isinstance(auth, JSONResponse):
-        return auth
-    service = runtime_service_for_request(request, resolve_providers=True)
-    if not service.media_batch_pilot_enabled:
-        return _media_batch_paused(auth.trace_id)
-    try:
-        receipt = await run_in_threadpool(
-            service.media_derivative_batch.read, site_id=auth.site_id, run_id=run_id,
-        )
-    except RuntimeErrorBase as error:
-        return _media_error_response(
-            status_code=error.status_code, error_code=error.error_code,
-            message=error.message, trace_id=auth.trace_id,
-        )
-    return build_envelope(
-        status="ok", message="media batch status", data=receipt, revision="md1",
-        trace_id=auth.trace_id,
-    )
 
 
 @router.get("/media/artifacts/{artifact_id}/download")

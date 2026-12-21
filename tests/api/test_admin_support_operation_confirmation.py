@@ -36,7 +36,7 @@ def test_support_confirmation_real_auth_chain_is_select_only_and_retains_replay_
             )
         )
         session.commit()
-    path = "/internal/service/admin/support-requests/sr_support"
+    path = "/internal/admin/v1/support-requests/sr_support"
     headers = build_internal_headers(idempotency_key="same-support-intent")
     response = client.post(
         path + "/messages",

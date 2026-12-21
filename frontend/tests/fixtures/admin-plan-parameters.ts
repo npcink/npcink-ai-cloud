@@ -30,6 +30,6 @@ export function planWrite(intent: PlanIntent) {
 export function planConfirmation(intent: PlanIntent, state = 'confirmed') {
   return { plan_id: intent.plan_id, operation_id: intent.operation_id, action: 'parameters.update', source_revision: intent.revision, state,
     current: state === 'confirmed' ? { revision: planRevision('b'), parameters: intent.values, plan_version_id: `${intent.plan_id}_v1` } : null,
-    receipt: state === 'confirmed' ? { audit_event_id: 1, plan_id: intent.plan_id, plan_version_id: intent.plan_version_id, actor_kind: 'platform_admin', actor_ref: 'fixture-admin', method: 'PATCH', path: `/internal/service/admin/plans/${intent.plan_id}`, event_kind: 'plan_version.publish', operation_id: intent.operation_id, action: 'parameters.update', source_revision: intent.revision, parameters: intent.values } : null,
+    receipt: state === 'confirmed' ? { audit_event_id: 1, plan_id: intent.plan_id, plan_version_id: intent.plan_version_id, actor_kind: 'platform_admin', actor_ref: 'fixture-admin', method: 'PATCH', path: `/internal/admin/v1/plans/${intent.plan_id}`, event_kind: 'plan_version.publish', operation_id: intent.operation_id, action: 'parameters.update', source_revision: intent.revision, parameters: intent.values } : null,
   };
 }

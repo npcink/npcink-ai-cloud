@@ -13,6 +13,7 @@ from app.core.models import (
 )
 from app.core.services import CloudServices
 from app.domain.commercial.service import CommercialService
+from app.domain.observability.plugin_events import PluginObservabilityService
 from tests.conftest import (
     TEST_ADMIN_SESSION_SECRET,
     TEST_INTERNAL_AUTH_TOKEN,
@@ -119,12 +120,12 @@ def _seed_plugin_events(database_url: str) -> None:
         session.commit()
 
 
-def test_portal_plugin_observability_returns_current_site_summary(tmp_path: Path) -> None:
+def test_portal_overview_plugin_returns_current_site_summary(tmp_path: Path) -> None:
     database_url, client = _build_client(tmp_path)
     _seed_plugin_events(database_url)
 
     response = client.get(
-        "/portal/v1/sites/site-portal-001/plugin-observability?window_hours=24",
+        "/portal/v1/sites/site-portal-001/monitoring-overview?window_hours=24",
         headers=build_portal_headers(),
     )
 
@@ -132,7 +133,6 @@ def test_portal_plugin_observability_returns_current_site_summary(tmp_path: Path
     envelope = response.json()
     assert envelope["status"] == "ok"
     data = envelope["data"]
-    assert data["contract_version"] == "magick-plugin-observability-summary-v1"
     assert data["site_id"] == "site-portal-001"
     assert {
         "account_id",
@@ -143,6 +143,10 @@ def test_portal_plugin_observability_returns_current_site_summary(tmp_path: Path
         "site_admin_ref",
         "member_ref",
     }.isdisjoint(data)
+    assert data["activity"]["plugin_events_total"] == 2
+    assert "sites" not in data
+    data = PluginObservabilityService(database_url).get_summary(site_id=data["site_id"])
+    assert data["contract_version"] == "magick-plugin-observability-summary-v1"
     assert data["totals"]["events_total"] == 2
     assert data["totals"]["error_total"] == 1
     assert data["health"]["status"] == "error"
@@ -160,18 +164,17 @@ def test_portal_plugin_observability_returns_current_site_summary(tmp_path: Path
     assert isinstance(data["timeline"], list)
     assert sum(item["events_total"] for item in data["timeline"]) == 2
     assert sum(item["error_total"] for item in data["timeline"]) == 1
-    assert "sites" not in data
     assert data["errors"][0]["error_code"] == "adapter.dispatch_failed"
     assert "payload_json" not in data["recent_errors"][0]
     assert "payload" not in data["recent_errors"][0]
 
 
-def test_portal_plugin_observability_rejects_other_site(tmp_path: Path) -> None:
+def test_portal_overview_plugin_rejects_other_site(tmp_path: Path) -> None:
     database_url, client = _build_client(tmp_path)
     _seed_plugin_events(database_url)
 
     response = client.get(
-        "/portal/v1/sites/site-portal-002/plugin-observability?window_hours=24",
+        "/portal/v1/sites/site-portal-002/monitoring-overview?window_hours=24",
         headers=build_portal_headers(),
     )
 
@@ -179,17 +182,12 @@ def test_portal_plugin_observability_rejects_other_site(tmp_path: Path) -> None:
     assert response.json()["status"] == "error"
 
 
-def test_portal_plugin_observability_filters_plugin(tmp_path: Path) -> None:
-    database_url, client = _build_client(tmp_path)
+def test_shared_summary_filters_plugin(tmp_path: Path) -> None:
+    database_url = f"sqlite+pysqlite:///{tmp_path / 'plugin-filter.db'}"
+    init_schema(database_url)
     _seed_plugin_events(database_url)
-
-    response = client.get(
-        "/portal/v1/sites/site-portal-001/plugin-observability"
-        "?window_hours=24&plugin_slug=npcink-governance-core",
-        headers=build_portal_headers(),
+    data = PluginObservabilityService(database_url).get_summary(
+        site_id="site-portal-001", plugin_slug="npcink-governance-core",
     )
-
-    assert response.status_code == 200
-    data = response.json()["data"]
     assert data["totals"]["events_total"] == 1
     assert [item["plugin_slug"] for item in data["plugins"]] == ["npcink-governance-core"]

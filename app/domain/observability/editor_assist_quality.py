@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.orm import load_only
 
 from app.core.db import get_session
 from app.core.models import (
@@ -427,12 +428,23 @@ class EditorAssistQualityService:
                 chunk = ordered[start : start + RUN_ID_LOOKUP_CHUNK]
                 runs.extend(
                     session.scalars(
-                        select(RunRecord).where(RunRecord.run_id.in_(chunk))
+                        select(RunRecord)
+                        .options(load_only(
+                            RunRecord.run_id, RunRecord.ability_name, RunRecord.profile_id,
+                            RunRecord.status, RunRecord.fallback_used, raiseload=True,
+                        ))
+                        .where(RunRecord.run_id.in_(chunk))
                     )
                 )
                 calls.extend(
                     session.scalars(
                         select(ProviderCallRecord)
+                        .options(load_only(
+                            ProviderCallRecord.run_id, ProviderCallRecord.error_code,
+                            ProviderCallRecord.latency_ms, ProviderCallRecord.model_id,
+                            ProviderCallRecord.provider_id, ProviderCallRecord.instance_id,
+                            raiseload=True,
+                        ))
                         .where(ProviderCallRecord.run_id.in_(chunk))
                         .order_by(
                             ProviderCallRecord.run_id.asc(),
@@ -448,8 +460,6 @@ class EditorAssistQualityService:
                 "runtime_profile": run.profile_id or "",
                 "run_status": run.status or "",
                 "fallback_used": bool(run.fallback_used),
-                "router_version": "",
-                "routing_revision": "",
                 "model_id": "",
                 "provider_id": "",
                 "instance_id": "",
@@ -459,21 +469,6 @@ class EditorAssistQualityService:
                 }
             for run in runs
         }
-        for run in runs:
-            entry = index.get(run.run_id)
-            if entry is None:
-                continue
-            policy = run.policy_json if isinstance(run.policy_json, dict) else {}
-            explainability = policy.get("routing_explainability")
-            if isinstance(explainability, dict):
-                entry["router_version"] = str(
-                    explainability.get("router_version") or ""
-                )
-                entry["routing_revision"] = str(
-                    explainability.get("profile_revision") or ""
-                )
-            if not entry["routing_revision"]:
-                entry["routing_revision"] = str(policy.get("routing_revision") or "")
         producing_call: dict[str, ProviderCallRecord] = {}
         for call in calls:
             entry = index.get(call.run_id)
@@ -637,35 +632,8 @@ class EditorAssistQualityService:
                 annotations=profile_abilities,
                 annotation_key="ability_names",
             ),
-            "by_router": self._router_buckets(sessions, index),
             "_run_index": index,
         }
-
-    def _router_buckets(
-        self,
-        sessions: dict[str, dict[str, Any]],
-        index: dict[str, dict[str, object]],
-    ) -> list[dict[str, object]]:
-        groups: dict[str, list[dict[str, Any]]] = {}
-        for item in sessions.values():
-            run_id = str(item.get("attribution_run_id") or "")
-            entry = index.get(run_id)
-            if entry is None:
-                continue
-            router_version = str(entry.get("router_version") or "unknown_router")
-            revision = str(entry.get("routing_revision") or "unknown_revision")
-            label = f"{router_version}@{revision}"
-            groups.setdefault(label, []).append(item)
-        return [
-            {
-                "router": label,
-                **self._rate_bundle(items),
-            }
-            for label, items in sorted(
-                groups.items(),
-                key=lambda item: (-len(item[1]), item[0]),
-            )[:ATTRIBUTION_BUCKET_LIMIT]
-        ]
 
     def _attribution_buckets(
         self,

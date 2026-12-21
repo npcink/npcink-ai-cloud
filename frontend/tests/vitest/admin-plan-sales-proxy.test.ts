@@ -36,7 +36,7 @@ it('forwards an authorized sales change to the exact internal Admin route', asyn
   const fetchMock = backend(true);
   expect((await PATCH(request(), context)).status).toBe(200);
   expect(fetchMock).toHaveBeenLastCalledWith(
-    'http://api:8000/internal/service/admin/plans/plus/sales',
+    'http://api:8000/internal/admin/v1/plans/plus/sales',
     expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ status: 'retired' }) }),
   );
 });
@@ -66,7 +66,7 @@ it('requires catalog management before forwarding parameter writes and preserves
   const allowed = backend(true);
   expect((await PATCH(planRequest(), planContext)).status).toBe(200);
   expect(allowed).toHaveBeenLastCalledWith(
-    'http://api:8000/internal/service/admin/plans/plus', expect.objectContaining({
+    'http://api:8000/internal/admin/v1/plans/plus', expect.objectContaining({
       method: 'PATCH', body, headers: expect.objectContaining({ 'Idempotency-Key': 'plan-original-key' }),
     })
   );
@@ -84,7 +84,7 @@ it('restricts exact read-only parameter confirmation to catalog capability', asy
   const allowed = backend(true);
   expect((await GET(request(), context)).status).toBe(200);
   expect(allowed).toHaveBeenLastCalledWith(
-    'http://api:8000/internal/service/admin/plans/plus/parameter-operations/original-key?source_revision=plan-v1%3Aa',
+    'http://api:8000/internal/admin/v1/plans/plus/parameter-operations/original-key?source_revision=plan-v1%3Aa',
     expect.objectContaining({ method: 'GET' }),
   );
   expect((await GET(request(), { params: Promise.resolve({ path: [...path, 'raw'] }) })).status).toBe(404);

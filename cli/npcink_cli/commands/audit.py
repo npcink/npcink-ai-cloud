@@ -31,13 +31,13 @@ _EVENT_ARGS = (
 SPECS: tuple[CommandSpec, ...] = (
     CommandSpec(
         "events",
-        "/audit-events",
+        "/internal/service/audit-events",
         "List exact service audit events",
         _EVENT_ARGS,
     ),
     CommandSpec(
         "summary",
-        "/audit-events/summary",
+        "/internal/service/audit-events/summary",
         "Aggregated audit event counts",
         (
             ArgSpec("site_id", help="site id filter"),

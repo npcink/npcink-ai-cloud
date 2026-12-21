@@ -2,14 +2,6 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any
-from urllib.parse import unquote_plus
-
-
-def _average_latency(latencies: list[int]) -> int:
-        if not latencies:
-            return 0
-        return int(round(sum(latencies) / len(latencies)))
 
 
 def _safe_rate(numerator: int, denominator: int) -> float:
@@ -39,24 +31,6 @@ def _format_datetime_or_empty(value: datetime | None) -> str:
     if normalized is None:
         return ""
     return normalized.strftime("%Y-%m-%d %H:%M:%S")
-
-
-def _parse_logs_analytics_datetime(value: str) -> datetime | None:
-        normalized_value = str(value or "").strip()
-        normalized_value = normalized_value.replace("%%20", " ").replace("%20", " ")
-        normalized_value = normalized_value.replace("% ", " ")
-        normalized_value = unquote_plus(normalized_value).strip()
-        normalized_value = normalized_value.replace("T", " ")
-        if not normalized_value:
-            return None
-        return datetime.strptime(normalized_value, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
-
-
-def _coerce_non_negative_int(value: Any) -> int:
-        try:
-            return max(0, int(value or 0))
-        except (TypeError, ValueError):
-            return 0
 
 
 def _calculate_percentile(values: list[int], percentile: float) -> int:

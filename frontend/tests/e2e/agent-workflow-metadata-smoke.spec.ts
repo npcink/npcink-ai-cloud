@@ -20,16 +20,12 @@ async function expectNoConsoleFailures(page: Page) {
   return () => expect(messages).toEqual([]);
 }
 
-test('paused Advisor and retained read-only runtime metadata remain correctly separated', async ({ page }, testInfo) => {
+test('read-only runtime metadata remains available', async ({ page }, testInfo) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const assertNoConsoleFailures = await expectNoConsoleFailures(page);
 
-  await page.goto('/admin/dev-entry?redirect=%2Fadmin%2Fai-advisor');
-  await expect(page).toHaveURL(/\/admin\/ai-advisor/);
-  await expect(page.locator('[data-ui="ai-advisor-paused"]')).toBeVisible();
-  await expect(page.getByText(/AI evaluation details|AI 评估详情/u)).toHaveCount(0);
-
-  await captureIsolatedCheckpoint(page, testInfo, 'metadata-advisor-paused');
+  await page.goto('/admin/dev-entry?redirect=%2Fadmin%2Fai-resources');
+  await expect(page).toHaveURL(/\/admin\/ai-resources/);
   await page.goto('/admin/ai-resources?view=connections&supplier=capability');
   // The old capability tab was retired by the supplier IA consolidation (#1201).
   // Keep its runtime-only ownership contract through the authenticated read projection.

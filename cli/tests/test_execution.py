@@ -34,24 +34,24 @@ class RecordingTransport:
 @pytest.mark.parametrize(
     ("argv", "path"),
     [
-        (["overview"], "/admin/overview"),
-        (["diagnostics", "runtime"], "/admin/runtime-telemetry"),
+        (["overview"], "/internal/admin/v1/overview"),
+        (["diagnostics", "runtime"], "/internal/admin/v1/runtime-telemetry"),
         (
             ["diagnostics", "adoption", "--window-hours", "720", "--site-id", "s"],
-            "/admin/editor-adoption?site_id=s&window_hours=720",
+            "/internal/admin/v1/editor-adoption?site_id=s&window_hours=720",
         ),
-        (["diagnostics", "feedback"], "/admin/agent-feedback"),
+        (["diagnostics", "feedback"], "/internal/admin/v1/agent-feedback"),
         (
             ["diagnostics", "feedback", "--window-hours", "168", "--site-id", "site-a+b"],
-            "/admin/agent-feedback?site_id=site-a%2Bb&window_hours=168",
+            "/internal/admin/v1/agent-feedback?site_id=site-a%2Bb&window_hours=168",
         ),
         (
             ["diagnostics", "runs", "--site-id", "site_1", "--limit", "5"],
-            "/admin/runtime-telemetry/runs?limit=5&site_id=site_1",
+            "/internal/admin/v1/runtime-telemetry/runs?limit=5&site_id=site_1",
         ),
         (
             ["diagnostics", "runs", "--site-id", "site_1", "--run-id", "run_1", "--limit", "1"],
-            "/admin/runtime-telemetry/runs?limit=1&run_id=run_1&site_id=site_1",
+            "/internal/admin/v1/runtime-telemetry/runs?limit=1&run_id=run_1&site_id=site_1",
         ),
         (
             [
@@ -70,15 +70,18 @@ class RecordingTransport:
                 "--since",
                 "2026-12-13T00:00:00Z",
             ],
-            "/admin/runtime-telemetry/runs?capability=text&evidence_scope=context"
+            "/internal/admin/v1/runtime-telemetry/runs?capability=text&evidence_scope=context"
             "&issue_code=hosted_model.provider_call_gap&recent_minutes=720"
             "&since=2026-12-13T00%3A00%3A00Z&site_id=site_1",
         ),
         (
             ["audit", "events", "--event-kind", "runtime.called"],
-            "/audit-events?event_kind=runtime.called",
+            "/internal/service/audit-events?event_kind=runtime.called",
         ),
-        (["audit", "summary", "--window-minutes", "60"], "/audit-events/summary?window_minutes=60"),
+        (
+            ["audit", "summary", "--window-minutes", "60"],
+            "/internal/service/audit-events/summary?window_minutes=60",
+        ),
     ],
 )
 def test_diagnostics_use_only_the_expected_routes(argv: list[str], path: str) -> None:
@@ -91,7 +94,7 @@ def test_diagnostics_use_only_the_expected_routes(argv: list[str], path: str) ->
         )
         == 0
     )
-    assert transport.calls == [(f"{BASE_URL}/internal/service{path}", f"Bearer {TOKEN}", 30.0)]
+    assert transport.calls == [(f"{BASE_URL}{path}", f"Bearer {TOKEN}", 30.0)]
 
 
 @pytest.mark.parametrize(
@@ -180,7 +183,7 @@ def test_contract_format_emits_command_and_query_scope(capsys: pytest.CaptureFix
 
 def test_version_is_available_without_credentials(capsys: pytest.CaptureFixture[str]) -> None:
     assert run(["--version"], environ={}) == 0
-    assert capsys.readouterr().out.strip() == "npcink 0.1.5"
+    assert capsys.readouterr().out.strip() == "npcink 0.1.6"
 
 
 START = "2024-01-01T08:00:00+08:00"
@@ -427,7 +430,7 @@ def test_event_pages_require_verified_scope_and_cursor(capsys: pytest.CaptureFix
     assert run(args, environ=env, transport=transport) == 0
     assert json.loads(capsys.readouterr().out)["data"] == page
     url = urlsplit(transport.calls[0][0])
-    assert url.path == "/internal/service/admin/diagnostic-events"
+    assert url.path == "/internal/admin/v1/diagnostic-events"
     assert dict(parse_qsl(url.query)) == dict(
         dataset="meters", since=START, until=END, site_id="a", limit="1", after_id="10"
     )

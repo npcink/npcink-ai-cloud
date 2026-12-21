@@ -768,14 +768,15 @@ def test_rollback_same_key_across_stores_quarantines_only_failed_identity() -> N
     engine.dispose()
 
 
+ACTIVE_ARTIFACT_PRODUCERS = (
+    ROOT / "app/domain/runtime/artifact_coordination.py",
+    ROOT / "app/domain/media_derivatives/artifacts.py",
+    ROOT / "app/domain/image_generation/materialization.py",
+)
+
+
 def test_active_artifact_producers_use_unified_publication_helper() -> None:
-    producer_paths = (
-        ROOT / "app/domain/runtime/artifact_coordination.py",
-        ROOT / "app/domain/media_derivatives/artifacts.py",
-        ROOT / "app/domain/audio_generation/artifacts.py",
-        ROOT / "app/domain/image_generation/materialization.py",
-    )
-    for path in producer_paths:
+    for path in ACTIVE_ARTIFACT_PRODUCERS:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         called_names = {
             node.func.id
@@ -794,14 +795,8 @@ def test_active_artifact_producers_use_unified_publication_helper() -> None:
 
 
 def test_nested_publication_producer_keeps_explicit_cleanup_contract() -> None:
-    producer_paths = (
-        ROOT / "app/domain/runtime/artifact_coordination.py",
-        ROOT / "app/domain/media_derivatives/artifacts.py",
-        ROOT / "app/domain/audio_generation/artifacts.py",
-        ROOT / "app/domain/image_generation/materialization.py",
-    )
     nested_producers: list[Path] = []
-    for path in producer_paths:
+    for path in ACTIVE_ARTIFACT_PRODUCERS:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         if any(
             isinstance(node, ast.Call)

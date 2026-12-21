@@ -104,7 +104,7 @@ def test_admin_media_recognition_policy_uses_text_model_and_updates_partially(
     _seed_verified_text_model(database_url)
 
     initial = client.get(
-        "/internal/service/admin/service-settings",
+        "/internal/admin/v1/service-settings",
         headers=build_internal_headers(),
     )
     assert initial.status_code == 200, initial.text
@@ -142,7 +142,7 @@ def test_admin_media_recognition_policy_uses_text_model_and_updates_partially(
     assert "options" not in data
 
     platform_preferences = client.patch(
-        "/internal/service/admin/service-settings/platform-preferences",
+        "/internal/admin/v1/service-settings/platform-preferences",
         json={"timezone": "UTC"},
         headers=build_internal_headers(
             idempotency_key="service-settings-platform-preferences-001"
@@ -152,7 +152,7 @@ def test_admin_media_recognition_policy_uses_text_model_and_updates_partially(
     assert platform_preferences.json()["data"]["config"] == {"timezone": "UTC"}
 
     disabled = client.patch(
-        "/internal/service/admin/service-settings/media-recognition-policy",
+        "/internal/admin/v1/service-settings/media-recognition-policy",
         json={
             "enabled": False,
         },
@@ -164,7 +164,7 @@ def test_admin_media_recognition_policy_uses_text_model_and_updates_partially(
     assert disabled.json()["data"]["status"] == "disabled"
 
     blocked = client.patch(
-        "/internal/service/admin/service-settings/media-recognition-policy",
+        "/internal/admin/v1/service-settings/media-recognition-policy",
         json={"enabled": True},
         headers=build_internal_headers(idempotency_key="text-alone-is-not-vision"),
     )
@@ -172,7 +172,7 @@ def test_admin_media_recognition_policy_uses_text_model_and_updates_partially(
     assert blocked.json()["error_code"] == "service_settings.media_recognition_profile_unavailable"
     seed_verified_text_model_evidence(database_url, capability="vision")
     saved = client.patch(
-        "/internal/service/admin/service-settings/media-recognition-policy",
+        "/internal/admin/v1/service-settings/media-recognition-policy",
         json={
             "enabled": True,
             "window_start": "23:30",
@@ -212,7 +212,7 @@ def test_admin_media_recognition_policy_uses_text_model_and_updates_partially(
     }
     for idempotency_key, override, error_code in invalid_cases:
         response = client.patch(
-            "/internal/service/admin/service-settings/media-recognition-policy",
+            "/internal/admin/v1/service-settings/media-recognition-policy",
             json={**valid_payload, **override},
             headers=build_internal_headers(idempotency_key=idempotency_key),
         )
@@ -220,7 +220,7 @@ def test_admin_media_recognition_policy_uses_text_model_and_updates_partially(
         assert response.json()["error_code"] == error_code
 
     legacy_timezone = client.patch(
-        "/internal/service/admin/service-settings/media-recognition-policy",
+        "/internal/admin/v1/service-settings/media-recognition-policy",
         json={**valid_payload, "timezone": "Asia/Shanghai"},
         headers=build_internal_headers(
             idempotency_key="service-settings-media-recognition-timezone-rejected"
@@ -229,7 +229,7 @@ def test_admin_media_recognition_policy_uses_text_model_and_updates_partially(
     assert legacy_timezone.status_code == 422, legacy_timezone.text
 
     invalid_timezone = client.patch(
-        "/internal/service/admin/service-settings/platform-preferences",
+        "/internal/admin/v1/service-settings/platform-preferences",
         json={"timezone": "Mars/Olympus"},
         headers=build_internal_headers(
             idempotency_key="service-settings-platform-timezone-invalid"
@@ -241,7 +241,7 @@ def test_admin_media_recognition_policy_uses_text_model_and_updates_partially(
     )
 
     reloaded = client.get(
-        "/internal/service/admin/service-settings",
+        "/internal/admin/v1/service-settings",
         headers=build_internal_headers(),
     )
     assert reloaded.status_code == 200, reloaded.text
@@ -250,7 +250,7 @@ def test_admin_media_recognition_policy_uses_text_model_and_updates_partially(
     }
 
     invalid_limit = client.patch(
-        "/internal/service/admin/service-settings/media-recognition-policy",
+        "/internal/admin/v1/service-settings/media-recognition-policy",
         json={**valid_payload, "daily_limit": 0},
         headers=build_internal_headers(
             idempotency_key="service-settings-media-recognition-limit-invalid"
@@ -292,7 +292,7 @@ def test_admin_media_recognition_policy_rejects_enable_without_text_model(
     _, client = _build_client(tmp_path)
 
     response = client.patch(
-        "/internal/service/admin/service-settings/media-recognition-policy",
+        "/internal/admin/v1/service-settings/media-recognition-policy",
         json={"enabled": True},
         headers=build_internal_headers(
             idempotency_key="service-settings-media-recognition-profile-missing"
@@ -353,7 +353,7 @@ def test_admin_service_settings_store_masked_cloud_runtime_config(tmp_path: Path
     _, alipay_private_key, alipay_public_key = alipay_test_keys()
 
     initial_response = client.get(
-        "/internal/service/admin/service-settings",
+        "/internal/admin/v1/service-settings",
         headers=build_internal_headers(),
     )
     assert initial_response.status_code == 200
@@ -378,7 +378,7 @@ def test_admin_service_settings_store_masked_cloud_runtime_config(tmp_path: Path
     }
 
     relink_response = client.patch(
-        "/internal/service/admin/service-settings/site-relink-policy",
+        "/internal/admin/v1/service-settings/site-relink-policy",
         json={"enabled": True, "cooldown_days": 180},
         headers=build_internal_headers(idempotency_key="service-settings-relink-001"),
     )
@@ -386,14 +386,14 @@ def test_admin_service_settings_store_masked_cloud_runtime_config(tmp_path: Path
     assert relink_response.json()["data"]["setting_kind"] == "commercial"
     assert relink_response.json()["data"]["config"] == {"cooldown_days": 180}
     invalid_relink_response = client.patch(
-        "/internal/service/admin/service-settings/site-relink-policy",
+        "/internal/admin/v1/service-settings/site-relink-policy",
         json={"enabled": True, "cooldown_days": 89},
         headers=build_internal_headers(idempotency_key="service-settings-relink-invalid"),
     )
     assert invalid_relink_response.status_code == 422
 
     accounting_response = client.patch(
-        "/internal/service/admin/service-settings/accounting-fx",
+        "/internal/admin/v1/service-settings/accounting-fx",
         json={
             "usd_cny_rate": 7.1234567,
             "effective_at": "2026-07-28T08:00:00+08:00",
@@ -405,7 +405,7 @@ def test_admin_service_settings_store_masked_cloud_runtime_config(tmp_path: Path
     assert accounting_response.status_code == 404
 
     public_response = client.patch(
-        "/internal/service/admin/service-settings/portal-public",
+        "/internal/admin/v1/service-settings/portal-public",
         json={"public_base_url": "https://cloud.example.com"},
         headers=build_internal_headers(idempotency_key="service-settings-public-001"),
     )
@@ -415,7 +415,7 @@ def test_admin_service_settings_store_masked_cloud_runtime_config(tmp_path: Path
     )
 
     qq_response = client.patch(
-        "/internal/service/admin/service-settings/qq-login",
+        "/internal/admin/v1/service-settings/qq-login",
         json={
             "client_id": "qq-client-id",
             "client_secret": "qq-client-secret",
@@ -431,7 +431,7 @@ def test_admin_service_settings_store_masked_cloud_runtime_config(tmp_path: Path
     assert "qq-client-secret" not in json.dumps(qq_response.json())
 
     email_response = client.patch(
-        "/internal/service/admin/service-settings/email",
+        "/internal/admin/v1/service-settings/email",
         json={
             "smtp_host": "smtp.example.com",
             "smtp_port": 465,
@@ -451,7 +451,7 @@ def test_admin_service_settings_store_masked_cloud_runtime_config(tmp_path: Path
     assert "smtp-password" not in json.dumps(email_response.json())
 
     alipay_response = client.patch(
-        "/internal/service/admin/service-settings/alipay-payment",
+        "/internal/admin/v1/service-settings/alipay-payment",
         json={
             "enabled": True,
             "app_id": "2026000000000099",
@@ -476,7 +476,7 @@ def test_admin_service_settings_store_masked_cloud_runtime_config(tmp_path: Path
     assert alipay_public_key not in json.dumps(alipay_response.json())
 
     alipay_test_response = client.post(
-        "/internal/service/admin/service-settings/alipay-payment/test",
+        "/internal/admin/v1/service-settings/alipay-payment/test",
         headers=build_internal_headers(idempotency_key="service-settings-alipay-test-001"),
     )
     assert alipay_test_response.status_code == 200, alipay_test_response.text
@@ -525,7 +525,7 @@ def test_admin_service_settings_store_masked_cloud_runtime_config(tmp_path: Path
         )
 
     list_response = client.get(
-        "/internal/service/admin/service-settings",
+        "/internal/admin/v1/service-settings",
         headers=build_internal_headers(),
     )
     assert list_response.status_code == 200
@@ -560,7 +560,7 @@ def test_admin_site_compliance_draft_publish_and_public_projection(tmp_path: Pat
     assert login.status_code == 200
 
     initial = client.get(
-        "/internal/service/admin/site-compliance",
+        "/internal/admin/v1/site-compliance",
         headers=build_internal_headers(),
     )
     assert initial.status_code == 200, initial.text
@@ -576,7 +576,7 @@ def test_admin_site_compliance_draft_publish_and_public_projection(tmp_path: Pat
         item["confirmed"] = True
 
     saved = client.put(
-        "/internal/service/admin/site-compliance/draft",
+        "/internal/admin/v1/site-compliance/draft",
         json={"payload": payload},
         headers=build_internal_headers(idempotency_key="site-compliance-save-001"),
     )
@@ -584,7 +584,7 @@ def test_admin_site_compliance_draft_publish_and_public_projection(tmp_path: Pat
     assert saved.json()["data"]["draft"]["validation"]["ready_to_publish"] is True
 
     published = client.post(
-        "/internal/service/admin/site-compliance/publish",
+        "/internal/admin/v1/site-compliance/publish",
         json={},
         headers=build_internal_headers(idempotency_key="site-compliance-publish-001"),
     )
@@ -625,13 +625,13 @@ def test_admin_site_compliance_publish_is_blocked_until_required_fields_are_conf
 ) -> None:
     database_url, client = _build_client(tmp_path)
     initial = client.get(
-        "/internal/service/admin/site-compliance",
+        "/internal/admin/v1/site-compliance",
         headers=build_internal_headers(),
     )
     payload = initial.json()["data"]["draft"]["payload"]
 
     saved = client.put(
-        "/internal/service/admin/site-compliance/draft",
+        "/internal/admin/v1/site-compliance/draft",
         json={"payload": payload},
         headers=build_internal_headers(idempotency_key="site-compliance-save-blocked"),
     )
@@ -639,7 +639,7 @@ def test_admin_site_compliance_publish_is_blocked_until_required_fields_are_conf
     assert saved.json()["data"]["draft"]["validation"]["blockers"]
 
     published = client.post(
-        "/internal/service/admin/site-compliance/publish",
+        "/internal/admin/v1/site-compliance/publish",
         json={},
         headers=build_internal_headers(idempotency_key="site-compliance-publish-blocked"),
     )
@@ -667,7 +667,7 @@ def test_admin_site_compliance_failed_publish_records_authenticated_actor_withou
     assert login.status_code == 200
 
     published = client.post(
-        "/internal/service/admin/site-compliance/publish",
+        "/internal/admin/v1/site-compliance/publish",
         json={},
         headers=build_internal_headers(idempotency_key="site-compliance-publish-error"),
     )
@@ -696,7 +696,7 @@ def test_admin_site_compliance_audit_failure_does_not_change_save_response(
 ) -> None:
     database_url, client = _build_client(tmp_path)
     initial = client.get(
-        "/internal/service/admin/site-compliance",
+        "/internal/admin/v1/site-compliance",
         headers=build_internal_headers(),
     )
     payload = initial.json()["data"]["draft"]["payload"]
@@ -717,7 +717,7 @@ def test_admin_site_compliance_audit_failure_does_not_change_save_response(
         fail_only_during_audit,
     )
     saved = client.put(
-        "/internal/service/admin/site-compliance/draft",
+        "/internal/admin/v1/site-compliance/draft",
         json={"payload": payload},
         headers=build_internal_headers(idempotency_key="site-compliance-audit-failure"),
     )
@@ -761,7 +761,7 @@ def test_admin_service_settings_email_replaces_unreadable_existing_password(
         session.commit()
 
     response = client.patch(
-        "/internal/service/admin/service-settings/email",
+        "/internal/admin/v1/service-settings/email",
         json={
             "enabled": True,
             "smtp_host": "smtp.example.com",
@@ -853,7 +853,7 @@ def test_admin_service_settings_email_requires_reentry_for_unreadable_saved_pass
         session.commit()
 
     response = client.patch(
-        "/internal/service/admin/service-settings/email",
+        "/internal/admin/v1/service-settings/email",
         json={
             "enabled": True,
             "smtp_host": "smtp.example.com",
@@ -882,14 +882,14 @@ def test_admin_service_settings_reject_qq_redirect_outside_public_base(
 ) -> None:
     database_url, client = _build_client(tmp_path)
     public_response = client.patch(
-        "/internal/service/admin/service-settings/portal-public",
+        "/internal/admin/v1/service-settings/portal-public",
         json={"public_base_url": "https://cloud.example.com"},
         headers=build_internal_headers(idempotency_key="service-settings-bad-public-001"),
     )
     assert public_response.status_code == 200
 
     response = client.patch(
-        "/internal/service/admin/service-settings/qq-login",
+        "/internal/admin/v1/service-settings/qq-login",
         json={
             "client_id": "qq-client-id",
             "client_secret": "qq-client-secret",
@@ -910,14 +910,14 @@ def test_admin_service_settings_reject_legacy_qq_redirect_path(
 ) -> None:
     database_url, client = _build_client(tmp_path)
     public_response = client.patch(
-        "/internal/service/admin/service-settings/portal-public",
+        "/internal/admin/v1/service-settings/portal-public",
         json={"public_base_url": "https://cloud.example.com"},
         headers=build_internal_headers(idempotency_key="service-settings-legacy-public-001"),
     )
     assert public_response.status_code == 200
 
     response = client.patch(
-        "/internal/service/admin/service-settings/qq-login",
+        "/internal/admin/v1/service-settings/qq-login",
         json={
             "client_id": "qq-client-id",
             "client_secret": "qq-client-secret",
@@ -940,7 +940,7 @@ def test_admin_service_settings_reject_email_ssl_and_starttls(
     database_url, client = _build_client(tmp_path)
 
     response = client.patch(
-        "/internal/service/admin/service-settings/email",
+        "/internal/admin/v1/service-settings/email",
         json={
             "smtp_host": "smtp.example.com",
             "smtp_port": 465,
@@ -967,7 +967,7 @@ def test_admin_service_settings_email_preview_uses_template_without_secret_expos
 ) -> None:
     database_url, client = _build_client(tmp_path)
     email_response = client.patch(
-        "/internal/service/admin/service-settings/email",
+        "/internal/admin/v1/service-settings/email",
         json={
             "smtp_host": "smtp.example.com",
             "smtp_port": 465,
@@ -985,7 +985,7 @@ def test_admin_service_settings_email_preview_uses_template_without_secret_expos
     assert email_response.status_code == 200, email_response.text
 
     preview_response = client.post(
-        "/internal/service/admin/service-settings/email/preview",
+        "/internal/admin/v1/service-settings/email/preview",
         json={
             "preview_type": "registration",
             "locale": "zh-CN",
@@ -1017,7 +1017,7 @@ def test_admin_service_settings_email_test_can_send_repeatedly(
 ) -> None:
     database_url, client = _build_client(tmp_path)
     email_response = client.patch(
-        "/internal/service/admin/service-settings/email",
+        "/internal/admin/v1/service-settings/email",
         json={
             "enabled": True,
             "smtp_host": "smtp.example.com",
@@ -1060,7 +1060,7 @@ def test_admin_service_settings_email_test_can_send_repeatedly(
 
     for attempt in range(1, 4):
         response = client.post(
-            "/internal/service/admin/service-settings/email/test",
+            "/internal/admin/v1/service-settings/email/test",
             json={"recipient_email": "operator@example.com"},
             headers=build_internal_headers(
                 idempotency_key=f"service-settings-email-repeat-{attempt}"
@@ -1084,7 +1084,7 @@ def test_admin_provider_account_spend_budget_save_and_runtime_projection(
     database_url, client = _build_client(tmp_path)
 
     initial = client.get(
-        "/internal/service/admin/service-settings",
+        "/internal/admin/v1/service-settings",
         headers=build_internal_headers(),
     )
     assert initial.status_code == 200, initial.text
@@ -1106,7 +1106,7 @@ def test_admin_provider_account_spend_budget_save_and_runtime_projection(
             connection_id="openai", display_name="OpenAI", provider_type="openai_compatible",
         ))
         session.commit()
-    endpoint = "/internal/service/admin/service-settings/provider-account-spend-budget"
+    endpoint = "/internal/admin/v1/service-settings/provider-account-spend-budget"
     entry = {"provider_id": "openai", "daily_cny": 5, "monthly_cny": 100}
     payload = {"expected_revision": None, "warning_ratio": 0.9, "providers": [entry]}
     assert client.patch(endpoint, json=payload).status_code == 401
@@ -1124,7 +1124,7 @@ def test_admin_provider_account_spend_budget_save_and_runtime_projection(
         {**entry, "unit": "CNY", "account_class": "paid", "status": "ready"},
     ]}
     reloaded = client.get(
-        "/internal/service/admin/service-settings", headers=build_internal_headers()
+        "/internal/admin/v1/service-settings", headers=build_internal_headers()
     )
     assert reloaded.status_code == 200, reloaded.text
     reloaded_budget = reloaded.json()["data"]["settings"]["provider_budget"]
@@ -1178,7 +1178,7 @@ def test_credential_blank_replacement_is_atomic_and_preserve_clear_are_distinct(
 ) -> None:
     database_url, client = _build_client(tmp_path)
     response = client.patch(
-        "/internal/service/admin/service-settings/portal-public",
+        "/internal/admin/v1/service-settings/portal-public",
         json={"enabled": True, "public_base_url": "https://cloud.example.test"},
         headers=build_internal_headers(idempotency_key="credential-public-url"),
     )
@@ -1186,7 +1186,7 @@ def test_credential_blank_replacement_is_atomic_and_preserve_clear_are_distinct(
     credentials = {"private_key": "fixture-private", "public_key": "fixture-public"} \
         if endpoint == "alipay-payment" else {}
     payload = {"enabled": False, **config, **credentials, secret_key: "fixture-saved-credential"}
-    path = f"/internal/service/admin/service-settings/{endpoint}"
+    path = f"/internal/admin/v1/service-settings/{endpoint}"
     saved = client.patch(
         path, json=payload,
         headers=build_internal_headers(idempotency_key="credential-initial"),
@@ -1217,3 +1217,37 @@ def test_credential_blank_replacement_is_atomic_and_preserve_clear_are_distinct(
         assert preserved.json()["data"]["secrets"].get(secret_key, {}).get(
             "configured", False
         ) is (index < 2)
+
+
+def test_plugin_attention_errors_do_not_expose_exception_details(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def invalid_action(*_args: object, **_kwargs: object) -> None:
+        raise ValueError(MALICIOUS_EXCEPTION_DETAIL)
+
+    database_url, client = _build_client(tmp_path)
+    monkeypatch.setattr(
+        service_routes.PluginObservabilityService, "update_attention_state", invalid_action
+    )
+    attention_response = client.post(
+        "/internal/admin/v1/plugin-observability/attention-state",
+        headers=build_internal_headers(
+            idempotency_key="plugin-attention-redaction-001",
+            trace_id="tracepluginredaction001000000000",
+        ),
+        json={
+            "attention_key": "plugin-attention-key-redaction-001",
+            "attention_code": "plugin_observability.plugin_error",
+            "action": "acknowledge",
+        },
+    )
+    assert attention_response.status_code == 422
+    attention_payload = attention_response.json()
+    assert attention_payload["error_code"] == ("plugin_observability.attention_action_invalid")
+    assert attention_payload["message"] == ("invalid plugin observability attention action")
+    assert attention_payload["meta"]["revision"] == "m6"
+    assert "super-secret-token" not in attention_response.text
+    assert "Traceback" not in attention_response.text
+    assert "/srv/private/advisor.py" not in attention_response.text
+
+    dispose_engine(database_url)

@@ -43,7 +43,7 @@ def test_contract_format_keeps_scope_and_response_metadata() -> None:
             ENVELOPE,
             "contract",
             command="diagnostics runs",
-            path="/internal/service/admin/runtime-telemetry/runs",
+            path="/internal/admin/v1/runtime-telemetry/runs",
             params={"site_id": "site_1", "limit": "20"},
         )
     )
@@ -51,7 +51,7 @@ def test_contract_format_keeps_scope_and_response_metadata() -> None:
     assert payload["command"] == "diagnostics runs"
     assert payload["request"] == {
         "method": "GET",
-        "path": "/internal/service/admin/runtime-telemetry/runs",
+        "path": "/internal/admin/v1/runtime-telemetry/runs",
         "query": {"site_id": "site_1", "limit": "20"},
     }
     assert payload["data"] == ENVELOPE["data"]
@@ -66,4 +66,4 @@ def test_contract_format_rejects_unscoped_request_metadata() -> None:
         render(ENVELOPE, "contract", command="diagnostics runs", path="/admin/runtime", params={})
 
     with pytest.raises(ValueError, match="must not be empty"):
-        render(ENVELOPE, "contract", command="", path="/internal/service/admin/overview", params={})
+        render(ENVELOPE, "contract", command="", path="/internal/admin/v1/overview", params={})

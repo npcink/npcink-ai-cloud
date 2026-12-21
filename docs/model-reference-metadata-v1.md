@@ -28,8 +28,8 @@ provider/model metadata into:
 
 The data is exposed to internal Admin through:
 
-- `GET /internal/service/admin/model-references`
-- `POST /internal/service/admin/model-references/sync`
+- `GET /internal/admin/v1/model-references`
+- `POST /internal/admin/v1/model-references/sync`
 
 The Admin provider-channel form may display reference capability and price
 metadata beside the provider-visible model catalog. Operators may use the data

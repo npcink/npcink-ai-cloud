@@ -729,8 +729,8 @@ def test_lifecycle_dependency_boundary_and_runtime_service_facades() -> None:
     assert ".get_run_by_idempotency(" not in artifact_coordination_source
     service_idempotent_replay_calls = service_source.count(".get_idempotent_replay(")
     artifact_idempotent_replay_calls = artifact_coordination_source.count(".get_idempotent_replay(")
-    assert (service_idempotent_replay_calls, artifact_idempotent_replay_calls) == (8, 4)
-    assert service_source.count(".build_request_fingerprint(") == 8
+    assert (service_idempotent_replay_calls, artifact_idempotent_replay_calls) == (4, 4)
+    assert service_source.count(".build_request_fingerprint(") == 4
 
     def called_functions(method_name: str) -> list[str]:
         return [
@@ -747,6 +747,11 @@ def test_lifecycle_dependency_boundary_and_runtime_service_facades() -> None:
         assert calls.count(f"self.{lookup_helper}") == 1
         assert fingerprint not in calls
         assert replay not in calls
+    for entrypoint in (
+        "execute", "_execute_site_knowledge_request", "_execute_image_context_evidence_request",
+    ):
+        calls = called_functions(entrypoint)
+        assert calls.count(fingerprint) == calls.count(replay) == 1
     lookup_calls = called_functions(lookup_helper)
     assert lookup_calls.count(fingerprint) == 1
     assert lookup_calls.count(replay) == 1
@@ -760,8 +765,8 @@ def test_lifecycle_dependency_boundary_and_runtime_service_facades() -> None:
     assert service_media_fingerprint_calls + artifact_media_fingerprint_calls == 2
     service_publish_queue_calls = service_source.count(".publish_queue_signal(")
     artifact_publish_queue_calls = artifact_coordination_source.count(".publish_queue_signal(")
-    assert (service_publish_queue_calls, artifact_publish_queue_calls) == (6, 1)
-    assert service_publish_queue_calls + artifact_publish_queue_calls == 7
+    assert (service_publish_queue_calls, artifact_publish_queue_calls) == (5, 1)
+    assert service_publish_queue_calls + artifact_publish_queue_calls == 6
     for forbidden_repository_transition in (
         ".create_run(",
         ".mark_run_succeeded(",

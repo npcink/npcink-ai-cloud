@@ -26,10 +26,6 @@ class RuntimeRepairPayload(BaseModel):
     operator_evidence: str = Field(default="", max_length=4000)
 
 
-class RuntimeRetryPayload(BaseModel):
-    input: dict[str, Any] = Field(default_factory=dict)
-
-
 router = APIRouter(prefix="/v1/runs", tags=["runs"])
 
 
@@ -53,34 +49,6 @@ def _run_error_response(
             data={"run_id": run_id},
             revision="m2",
         ),
-    )
-
-
-@router.get("/nightly-inspection/recent")
-async def list_recent_nightly_inspection_runs(
-    request: Request,
-    limit: int = 10,
-) -> Any:
-    auth = await authorize_public_request(
-        request,
-        require_idempotency=False,
-        required_scope="runtime:read",
-    )
-    if isinstance(auth, JSONResponse):
-        return auth
-
-    service = runtime_service_for_request(request, resolve_providers=False)
-    result = await run_in_threadpool(
-        service.list_recent_nightly_inspection_runs,
-        site_id=auth.site_id,
-        limit=limit,
-    )
-    return build_envelope(
-        status="ok",
-        message="nightly inspection recent runs loaded",
-        data=result,
-        revision="m1",
-        trace_id=auth.trace_id,
     )
 
 
@@ -133,50 +101,6 @@ async def get_run(
         data=run,
         revision="m2",
         trace_id=str(run["trace_id"]),
-    )
-
-
-@router.post("/{run_id}/retry")
-async def retry_run(
-    request: Request,
-    run_id: str,
-    payload: RuntimeRetryPayload,
-) -> Any:
-    auth = await authorize_public_request(
-        request,
-        require_idempotency=True,
-        required_scope="runtime:execute",
-    )
-    if isinstance(auth, JSONResponse):
-        return auth
-
-    service = runtime_service_for_request(request, resolve_providers=True)
-    try:
-        result = await run_in_threadpool(
-            service.retry_nightly_inspection_run,
-            run_id=run_id,
-            site_id=auth.site_id,
-            idempotency_key=auth.idempotency_key,
-            trace_id=auth.trace_id,
-            input_payload=payload.input,
-        )
-    except RuntimeErrorBase as error:
-        return _run_error_response(error, run_id=run_id)
-
-    return build_envelope(
-        status="ok",
-        message="nightly inspection retry queued",
-        data={
-            "source_run_id": run_id,
-            "retry_run": service.run_projector.build_execution_response_payload(result),
-            "boundary": {
-                "cloud_role": "runtime_detail",
-                "cloud_scheduler_truth": False,
-                "direct_wordpress_write": False,
-            },
-        },
-        revision="m1",
-        trace_id=result.trace_id,
     )
 
 

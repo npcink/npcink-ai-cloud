@@ -8,7 +8,7 @@ from functools import partial
 from typing import Any, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Query, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import literal, select
@@ -50,18 +50,11 @@ from app.core.models import (
     RunRecord,
 )
 from app.core.security import extract_trace_id
-from app.domain.advisor.availability import OPERATIONS_ADVISOR_PAUSED
-from app.domain.advisor.service import InternalAIAdvisorService
 from app.domain.agent_feedback.service import AgentFeedbackService
 from app.domain.agent_workflow_metadata import (
     MEDIA_DERIVATIVE_WORKFLOW_ID,
     get_agent_workflow_metadata_projection,
     get_workflow_metadata,
-)
-from app.domain.audio_generation.contracts import AUDIO_GENERATION_CLOUD_ABILITY
-from app.domain.audio_generation.workbench import (
-    AudioWorkbenchError,
-    AudioWorkbenchService,
 )
 from app.domain.catalog.pricing import (
     IMAGE_PRICE_CNY,
@@ -80,7 +73,6 @@ from app.domain.hosted_model_defaults import (
     DEFAULT_MODEL_TIMEOUT_MS,
     TEXT_AI_PROFILE_ID,
 )
-from app.domain.image_sources.metrics import ImageSourceMetricsService
 from app.domain.media_derivatives.metrics import MediaDerivativeObservabilityService
 from app.domain.model_capabilities.contracts import (
     MODEL_CAPABILITIES,
@@ -96,7 +88,6 @@ from app.domain.model_capabilities.evidence import (
 )
 from app.domain.model_capabilities.probes import (
     CapabilityProbeResult,
-    probe_audio_generation,
     probe_embedding,
     probe_image_generation,
     probe_text_model,
@@ -132,7 +123,7 @@ from app.domain.runtime.provider_budget import (
     DEFAULT_WARNING_RATIO,
 )
 from app.domain.runtime.run_projection import RuntimeRunProjector
-from app.domain.runtime.service import RuntimeRunNotFoundError, RuntimeService
+from app.domain.runtime.service import RuntimeService
 from app.domain.service_settings import (
     ServiceSettingsAdminError,
     ServiceSettingsAdminService,
@@ -167,11 +158,12 @@ from app.domain.wordpress_ai_connector.routing_profiles import (
 from app.workers.ops_cadence import build_cadence_summary
 
 router = APIRouter(prefix="/internal/service", tags=["service"])
-router.include_router(admin_model_tests_router)
-router.include_router(site_compliance_admin_router)
-router.include_router(commercial_subscriptions_admin_router)
-router.include_router(commercial_payments_admin_router)
-router.include_router(customer_notifications_admin_router)
+admin_router = APIRouter(prefix="/internal/admin/v1", tags=["admin"])
+admin_router.include_router(admin_model_tests_router)
+admin_router.include_router(site_compliance_admin_router)
+admin_router.include_router(commercial_subscriptions_admin_router)
+admin_router.include_router(commercial_payments_admin_router)
+admin_router.include_router(customer_notifications_admin_router)
 logger = get_logger(__name__)
 RFC3339_TIMESTAMP_PATTERN = (
     r"(?i)^\d{4}-\d{2}-\d{2}t\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:z|[+-]\d{2}:\d{2})$"
@@ -714,15 +706,6 @@ class PluginAttentionStatePayload(BaseModel):
     note: str = Field(default="", max_length=512)
 
 
-class AudioWorkbenchCreatePayload(BaseModel):
-    intent: str = Field(default="article_narration", max_length=64)
-    site_id: str = Field(default="", max_length=191)
-    title: str = Field(default="", max_length=240)
-    body: str = Field(min_length=1, max_length=25000)
-    format: str = Field(default="mp3", max_length=16)
-    preview_instance_id: str = Field(default="", max_length=191)
-
-
 class ProviderConnectionPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -787,6 +770,8 @@ class SiteKnowledgeVectorProfilePayload(BaseModel):
 
 class SiteKnowledgeVectorStorePayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["verify", "article_draft"] = "verify"
 
     endpoint: str | None = Field(default=None, max_length=500)
     token: str | None = Field(default=None, max_length=1000)
@@ -931,21 +916,9 @@ class HostedRuntimeProfileSettingsPayload(BaseModel):
 class HostedRuntimeCapabilityProbePayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    capability: Literal["text", "vision", "embedding", "image_generation", "audio_generation"]
+    capability: Literal["text", "vision", "embedding", "image_generation"]
     instance_id: str = Field(min_length=1, max_length=191)
     timeout_ms: int = Field(default=30000, ge=1000, le=120000)
-
-
-class OpsSummaryDisclosureReviewPayload(BaseModel):
-    cache_key: str = Field(min_length=16, max_length=128)
-    review_status: str = Field(max_length=32)
-    actor_ref: str = Field(
-        default="internal",
-        max_length=191,
-        deprecated=True,
-        description="Deprecated and ignored; reviewer identity comes from trusted auth context.",
-    )
-    note: str = Field(default="", max_length=512)
 
 
 def _get_catalog_service(request: Request) -> CatalogService:
@@ -958,36 +931,6 @@ def _get_catalog_service(request: Request) -> CatalogService:
             include_enabled_connections=True,
         ),
     )
-
-
-def _get_advisor_service(request: Request) -> InternalAIAdvisorService:
-    services = get_cloud_services(request)
-    return InternalAIAdvisorService(
-        services.settings.database_url,
-        providers=services.providers,
-        allowed_summarizer_provider_ids=_csv_set(
-            services.settings.internal_ops_summarizer_provider_allowlist
-        ),
-    )
-
-
-def _csv_set(value: str) -> set[str]:
-    return {item.strip() for item in str(value or "").split(",") if item.strip()}
-
-
-def _advisor_range_to_hours(value: str) -> int:
-    normalized = str(value or "").strip().lower()
-    if normalized.endswith("h"):
-        try:
-            return min(168, max(1, int(normalized[:-1])))
-        except ValueError:
-            return 24
-    if normalized.endswith("d"):
-        try:
-            return min(168, max(1, int(normalized[:-1]) * 24))
-        except ValueError:
-            return 24
-    return 24
 
 
 def _build_audit_payload(payload: BaseModel | None = None) -> dict[str, Any]:
@@ -1089,6 +1032,7 @@ def _record_site_knowledge_vector_profile_audit(
     error_code: str = "",
     message: str = "",
 ) -> dict[str, Any] | None:
+    draft = event_kind.endswith(".article_draft.save")
     try:
         return _get_commercial_service(request).record_service_audit_event(
             audit_context=_build_audit_context(request),
@@ -1106,8 +1050,8 @@ def _record_site_knowledge_vector_profile_audit(
                     or (result or {}).get("provider", {}).get("provider_id")
                     or ""
                 ),
-                "model_id": str((result or {}).get("model_id") or ""),
-                "dimensions": int((result or {}).get("dimensions") or 0),
+                "model_id": "" if draft else str((result or {}).get("model_id") or ""),
+                "dimensions": 0 if draft else int((result or {}).get("dimensions") or 0),
                 "error_code": error_code,
                 "message": message,
                 "content_exposed": False,
@@ -1467,7 +1411,6 @@ def _build_hosted_runtime_profile_projection(database_url: str) -> dict[str, Any
             "text": [],
             "vision": [],
             "image_generation": [],
-            "audio_generation": [],
         }
         unavailable_models: list[dict[str, str]] = []
         blocks_by_id: dict[str, dict[str, str]] = {}
@@ -1835,7 +1778,7 @@ def _validate_hosted_runtime_profile_payload(
                         f"profile {profile_id} may only use {spec.execution_kind} instances"
                     )
                 if evidence_capability in {
-                    "text", "vision", "image_generation", "audio_generation",
+                    "text", "vision", "image_generation",
                 } and instance.instance_id not in verified:
                     return [], (
                         f"profile {profile_id} requires current verified "
@@ -2014,7 +1957,7 @@ async def upsert_account(
     return build_envelope(status="ok", message="account saved", data=result, revision="m6")
 
 
-@router.get("/admin/accounts/creation-operations/{operation_id}")
+@admin_router.get("/accounts/creation-operations/{operation_id}")
 async def confirm_admin_account_creation(
     request: Request, operation_id: str,
     primary_email: str = Query(min_length=1, max_length=320),
@@ -2030,7 +1973,7 @@ async def confirm_admin_account_creation(
     return build_envelope(status="ok", message="creation confirmation", data=result, revision="m6")
 
 
-@router.patch("/admin/accounts/{account_id}/operator-profile")
+@admin_router.patch("/accounts/{account_id}/operator-profile")
 async def update_admin_account_operator_profile(
     request: Request, account_id: str, payload: AccountOperatorProfilePayload
 ) -> Any:
@@ -2054,7 +1997,7 @@ async def update_admin_account_operator_profile(
     return build_envelope(status="ok", message="operator profile saved", data=result, revision="m6")
 
 
-@router.post("/admin/accounts/{account_id}/suspend")
+@admin_router.post("/accounts/{account_id}/suspend")
 async def suspend_admin_account(
     request: Request,
     account_id: str,
@@ -2103,7 +2046,7 @@ async def suspend_admin_account(
     )
 
 
-@router.post("/admin/accounts/{account_id}/restore")
+@admin_router.post("/accounts/{account_id}/restore")
 async def restore_admin_account(
     request: Request,
     account_id: str,
@@ -2565,8 +2508,8 @@ async def publish_plan_version(
     )
 
 
-@router.post("/admin/accounts/{account_id}/subscription")
-@router.patch("/admin/accounts/{account_id}/subscription")
+@admin_router.post("/accounts/{account_id}/subscription")
+@admin_router.patch("/accounts/{account_id}/subscription")
 async def upsert_account_subscription(
     request: Request,
     account_id: str,
@@ -2629,7 +2572,7 @@ async def upsert_account_subscription(
     )
 
 
-@router.post("/admin/accounts/{account_id}/subscription/suspend")
+@admin_router.post("/accounts/{account_id}/subscription/suspend")
 async def suspend_account_subscription(request: Request, account_id: str) -> Any:
     auth = await authorize_internal_request(request, require_idempotency=True)
     if auth is not None:
@@ -2969,7 +2912,7 @@ async def reconcile_payment_refund(request: Request, refund_id: str) -> Any:
     )
 
 
-@router.post("/admin/accounts/{account_id}/subscription/cancel")
+@admin_router.post("/accounts/{account_id}/subscription/cancel")
 async def cancel_account_subscription(request: Request, account_id: str) -> Any:
     auth = await authorize_internal_request(request, require_idempotency=True)
     if auth is not None:
@@ -3127,7 +3070,7 @@ async def inspect_commercial_policy(request: Request, site_id: str) -> Any:
     )
 
 
-@router.get("/admin/overview")
+@admin_router.get("/overview")
 async def get_admin_overview(
     request: Request,
     usage_window_days: int = Query(default=7, ge=1, le=90),
@@ -3208,7 +3151,7 @@ async def get_admin_overview(
     )
 
 
-@router.get("/admin/coverage-work-queue")
+@admin_router.get("/coverage-work-queue")
 async def get_admin_coverage_work_queue(
     request: Request,
     q: str | None = Query(default=None, max_length=191),
@@ -3243,416 +3186,7 @@ async def get_admin_coverage_work_queue(
     )
 
 
-@router.get("/advisor/runtime")
-async def get_runtime_advisor(
-    request: Request,
-    site_id: str | None = Query(default=None, max_length=191),
-    recent_minutes: int = Query(default=60, ge=1, le=1440),
-) -> Any:
-    auth = await authorize_internal_request(request, require_idempotency=False)
-    if auth is not None:
-        return auth
-    if OPERATIONS_ADVISOR_PAUSED:
-        return JSONResponse(
-            status_code=409,
-            content=build_envelope(
-                status="error",
-                error_code="advisor.feature_paused",
-                message="Operations Advisor is temporarily paused",
-                data={"feature": "operations_advisor", "retryable": False},
-                revision="m1",
-            ),
-        )
-    result = await run_in_threadpool(
-        _get_advisor_service(request).get_runtime_advisor,
-        site_id=site_id,
-        recent_minutes=recent_minutes,
-    )
-    return build_envelope(
-        status="ok",
-        message="runtime advisor loaded",
-        data=result,
-        revision="m1",
-    )
-
-
-@router.get("/advisor/commercial")
-async def get_commercial_advisor(
-    request: Request,
-    usage_window_days: int = Query(default=7, ge=1, le=90),
-    audit_window_minutes: int = Query(default=1440, ge=1, le=10080),
-) -> Any:
-    auth = await authorize_internal_request(request, require_idempotency=False)
-    if auth is not None:
-        return auth
-    if OPERATIONS_ADVISOR_PAUSED:
-        return JSONResponse(
-            status_code=409,
-            content=build_envelope(
-                status="error",
-                error_code="advisor.feature_paused",
-                message="Operations Advisor is temporarily paused",
-                data={"feature": "operations_advisor", "retryable": False},
-                revision="m1",
-            ),
-        )
-    result = await run_in_threadpool(
-        _get_advisor_service(request).get_commercial_advisor,
-        usage_window_days=usage_window_days,
-        audit_window_minutes=audit_window_minutes,
-    )
-    return build_envelope(
-        status="ok",
-        message="commercial advisor loaded",
-        data=result,
-        revision="m1",
-    )
-
-
-@router.get("/advisor/routing")
-async def get_routing_advisor(
-    request: Request,
-    site_id: str = Query(min_length=1, max_length=191),
-    range_filter: str = Query(default="24h", alias="range", max_length=16),
-    limit: int = Query(default=25, ge=1, le=1000),
-) -> Any:
-    auth = await authorize_internal_request(request, require_idempotency=False)
-    if auth is not None:
-        return auth
-    if OPERATIONS_ADVISOR_PAUSED:
-        return JSONResponse(
-            status_code=409,
-            content=build_envelope(
-                status="error",
-                error_code="advisor.feature_paused",
-                message="Operations Advisor is temporarily paused",
-                data={"feature": "operations_advisor", "retryable": False},
-                revision="m1",
-            ),
-        )
-    try:
-        result = await run_in_threadpool(
-            _get_advisor_service(request).get_routing_advisor,
-            site_id=site_id,
-            filters={"range": range_filter, "limit": limit},
-        )
-    except ValueError:
-        return JSONResponse(
-            status_code=400,
-            content=build_envelope(
-                status="error",
-                error_code="advisor.invalid_routing_window",
-                message="invalid routing advisor request",
-                data={"site_id": site_id, "range": range_filter, "limit": limit},
-                revision="m1",
-            ),
-        )
-    return build_envelope(
-        status="ok",
-        message="routing advisor loaded",
-        data=result,
-        revision="m1",
-    )
-
-
-@router.get("/advisor/site-diagnostics")
-async def get_site_diagnostic_advisor(
-    request: Request,
-    site_id: str = Query(min_length=1, max_length=191),
-    window_hours: int = Query(default=24, ge=1, le=168),
-) -> Any:
-    auth = await authorize_internal_request(request, require_idempotency=False)
-    if auth is not None:
-        return auth
-    if OPERATIONS_ADVISOR_PAUSED:
-        return JSONResponse(
-            status_code=409,
-            content=build_envelope(
-                status="error",
-                error_code="advisor.feature_paused",
-                message="Operations Advisor is temporarily paused",
-                data={"feature": "operations_advisor", "retryable": False},
-                revision="m1",
-            ),
-        )
-    result = await run_in_threadpool(
-        _get_advisor_service(request).get_site_diagnostic_advisor,
-        site_id=site_id,
-        window_hours=window_hours,
-    )
-    return build_envelope(
-        status="ok",
-        message="site diagnostic advisor loaded",
-        data=result,
-        revision="m1",
-    )
-
-
-@router.get("/advisor/operations")
-async def get_operations_advisor(
-    request: Request,
-    site_id: str | None = Query(default=None, max_length=191),
-    range_filter: str = Query(default="24h", alias="range", max_length=16),
-    usage_window_days: int = Query(default=7, ge=1, le=90),
-    audit_window_minutes: int = Query(default=1440, ge=1, le=10080),
-) -> Any:
-    auth = await authorize_internal_request(request, require_idempotency=False)
-    if auth is not None:
-        return auth
-    if OPERATIONS_ADVISOR_PAUSED:
-        return JSONResponse(
-            status_code=409,
-            content=build_envelope(
-                status="error",
-                error_code="advisor.feature_paused",
-                message="Operations Advisor is temporarily paused",
-                data={"feature": "operations_advisor", "retryable": False},
-                revision="m1",
-            ),
-        )
-    result = await run_in_threadpool(
-        _get_advisor_service(request).get_operations_advisor,
-        site_id=site_id,
-        window_hours=_advisor_range_to_hours(range_filter),
-        usage_window_days=usage_window_days,
-        audit_window_minutes=audit_window_minutes,
-    )
-    return build_envelope(
-        status="ok",
-        message="operations advisor loaded",
-        data=result,
-        revision="m1",
-    )
-
-
-@router.get("/advisor/ops-summary")
-async def get_ops_summary_advisor(
-    request: Request,
-    scope: str = Query(default="runtime", max_length=32),
-    site_id: str | None = Query(default=None, max_length=191),
-    draft_kind: str = Query(default="support_reply", max_length=32),
-    recent_minutes: int = Query(default=60, ge=1, le=1440),
-    usage_window_days: int = Query(default=7, ge=1, le=90),
-    audit_window_minutes: int = Query(default=1440, ge=1, le=10080),
-    range_filter: str = Query(default="24h", alias="range", max_length=16),
-    limit: int = Query(default=25, ge=1, le=1000),
-    provider_id: str = Query(default="", max_length=64),
-    model_id: str = Query(default="", max_length=191),
-    force_refresh: bool = Query(default=False),
-    cache_ttl_seconds: int = Query(default=1800, ge=0, le=86400),
-) -> Any:
-    auth = await authorize_internal_request(request, require_idempotency=False)
-    if auth is not None:
-        return auth
-    if OPERATIONS_ADVISOR_PAUSED:
-        return JSONResponse(
-            status_code=409,
-            content=build_envelope(
-                status="error",
-                error_code="advisor.feature_paused",
-                message="Operations Advisor is temporarily paused",
-                data={"feature": "operations_advisor", "retryable": False},
-                revision="m1",
-            ),
-        )
-    try:
-        result = await run_in_threadpool(
-            _get_advisor_service(request).get_ops_summary,
-            scope=scope,
-            site_id=site_id,
-            draft_kind=draft_kind,
-            recent_minutes=recent_minutes,
-            usage_window_days=usage_window_days,
-            audit_window_minutes=audit_window_minutes,
-            range_filter=range_filter,
-            limit=limit,
-            provider_id=provider_id,
-            model_id=model_id,
-            force_refresh=force_refresh,
-            cache_ttl_seconds=cache_ttl_seconds,
-        )
-    except ValueError:
-        return JSONResponse(
-            status_code=400,
-            content=build_envelope(
-                status="error",
-                error_code="advisor.invalid_ops_summary_request",
-                message="invalid ops summary request",
-                data={"scope": scope, "site_id": site_id or ""},
-                revision="m1",
-            ),
-        )
-    return build_envelope(
-        status="ok",
-        message="ops summary advisor loaded",
-        data=result,
-        revision="m1",
-    )
-
-
-@router.get("/advisor/ops-summary-preview")
-async def get_ops_summary_preview_advisor(
-    request: Request,
-    scope: str = Query(default="runtime", max_length=32),
-    site_id: str | None = Query(default=None, max_length=191),
-    draft_kind: str = Query(default="support_reply", max_length=32),
-    recent_minutes: int = Query(default=60, ge=1, le=1440),
-    usage_window_days: int = Query(default=7, ge=1, le=90),
-    audit_window_minutes: int = Query(default=1440, ge=1, le=10080),
-    range_filter: str = Query(default="24h", alias="range", max_length=16),
-    limit: int = Query(default=25, ge=1, le=1000),
-    provider_id: str = Query(default="", max_length=64),
-    model_id: str = Query(default="", max_length=191),
-    force_refresh: bool = Query(default=False),
-    cache_ttl_seconds: int = Query(default=1800, ge=0, le=86400),
-) -> Any:
-    auth = await authorize_internal_request(request, require_idempotency=False)
-    if auth is not None:
-        return auth
-    if OPERATIONS_ADVISOR_PAUSED:
-        return JSONResponse(
-            status_code=409,
-            content=build_envelope(
-                status="error",
-                error_code="advisor.feature_paused",
-                message="Operations Advisor is temporarily paused",
-                data={"feature": "operations_advisor", "retryable": False},
-                revision="m1",
-            ),
-        )
-    try:
-        result = await run_in_threadpool(
-            _get_advisor_service(request).get_ops_summary_preview,
-            scope=scope,
-            site_id=site_id,
-            draft_kind=draft_kind,
-            recent_minutes=recent_minutes,
-            usage_window_days=usage_window_days,
-            audit_window_minutes=audit_window_minutes,
-            range_filter=range_filter,
-            limit=limit,
-            provider_id=provider_id,
-            model_id=model_id,
-            force_refresh=force_refresh,
-            cache_ttl_seconds=cache_ttl_seconds,
-        )
-    except ValueError:
-        return JSONResponse(
-            status_code=400,
-            content=build_envelope(
-                status="error",
-                error_code="advisor.invalid_ops_summary_preview_request",
-                message="invalid ops summary preview request",
-                data={"scope": scope, "site_id": site_id or ""},
-                revision="m1",
-            ),
-        )
-    return build_envelope(
-        status="ok",
-        message="ops summary preview loaded",
-        data=result,
-        revision="m1",
-    )
-
-
-@router.post("/advisor/ops-summary-review")
-async def review_ops_summary_disclosure(
-    request: Request,
-    payload: OpsSummaryDisclosureReviewPayload,
-) -> Any:
-    auth = await authorize_internal_request(request, require_idempotency=True)
-    if auth is not None:
-        return auth
-    if OPERATIONS_ADVISOR_PAUSED:
-        return JSONResponse(
-            status_code=409,
-            content=build_envelope(
-                status="error",
-                error_code="advisor.feature_paused",
-                message="Operations Advisor is temporarily paused",
-                data={"feature": "operations_advisor", "retryable": False},
-                revision="m1",
-            ),
-        )
-    try:
-        actor_context = _build_audit_context(request)
-        result = await run_in_threadpool(
-            _get_advisor_service(request).review_ops_summary_disclosure,
-            cache_key=payload.cache_key,
-            review_status=payload.review_status,
-            actor_ref=actor_context.actor_ref,
-            note=payload.note,
-        )
-    except ValueError:
-        return JSONResponse(
-            status_code=400,
-            content=build_envelope(
-                status="error",
-                error_code="advisor.invalid_ops_summary_review_request",
-                message="invalid ops summary review request",
-                data={"cache_key": payload.cache_key},
-                revision="m1",
-            ),
-        )
-    return build_envelope(
-        status="ok",
-        message="ops summary disclosure review saved",
-        data=result,
-        revision="m1",
-    )
-
-
-@router.get("/advisor/ops-summary-history")
-async def list_ops_summary_history(
-    request: Request,
-    site_id: str | None = Query(default=None, max_length=191),
-    scope: str = Query(default="", max_length=64),
-    limit: int = Query(default=20, ge=1, le=100),
-) -> Any:
-    auth = await authorize_internal_request(request, require_idempotency=False)
-    if auth is not None:
-        return auth
-    result = await run_in_threadpool(
-        _get_advisor_service(request).list_ops_summary_history,
-        site_id=site_id,
-        scope=scope,
-        limit=limit,
-    )
-    return build_envelope(
-        status="ok",
-        message="ops summary history loaded",
-        data=result,
-        revision="m1",
-    )
-
-
-@router.get("/advisor/ops-summary-value")
-async def get_ops_summary_value_metrics(
-    request: Request,
-    site_id: str | None = Query(default=None, max_length=191),
-    scope: str = Query(default="", max_length=64),
-    window_days: int = Query(default=7, ge=1, le=90),
-    limit: int = Query(default=10, ge=1, le=50),
-) -> Any:
-    auth = await authorize_internal_request(request, require_idempotency=False)
-    if auth is not None:
-        return auth
-    result = await run_in_threadpool(
-        _get_advisor_service(request).get_ops_summary_value_metrics,
-        site_id=site_id,
-        scope=scope,
-        window_days=window_days,
-        limit=limit,
-    )
-    return build_envelope(
-        status="ok",
-        message="ops summary value metrics loaded",
-        data=result,
-        revision="m1",
-    )
-
-
-@router.get("/admin/accounts")
+@admin_router.get("/accounts")
 async def list_admin_accounts(
     request: Request,
     q: str | None = Query(default=None, max_length=128),
@@ -3693,7 +3227,7 @@ async def list_admin_accounts(
     )
 
 
-@router.get("/admin/support-requests")
+@admin_router.get("/support-requests")
 async def list_admin_support_requests(
     request: Request,
     status: str = Query(default="", max_length=32),
@@ -3731,7 +3265,7 @@ async def list_admin_support_requests(
     )
 
 
-@router.get("/admin/support-requests/{request_id}")
+@admin_router.get("/support-requests/{request_id}")
 async def get_admin_support_request(request: Request, request_id: str) -> Any:
     auth = await authorize_internal_request(request, require_idempotency=False)
     if auth is not None:
@@ -3751,7 +3285,7 @@ async def get_admin_support_request(request: Request, request_id: str) -> Any:
     )
 
 
-@router.get("/admin/support-requests/{request_id}/operations/{operation_id}")
+@admin_router.get("/support-requests/{request_id}/operations/{operation_id}")
 async def confirm_admin_support_operation(
     request: Request,
     request_id: str,
@@ -3775,7 +3309,7 @@ async def confirm_admin_support_operation(
     )
 
 
-@router.post("/admin/support-requests/{request_id}/messages")
+@admin_router.post("/support-requests/{request_id}/messages")
 async def create_admin_support_request_message(
     request: Request,
     request_id: str,
@@ -3807,7 +3341,7 @@ async def create_admin_support_request_message(
     )
 
 
-@router.post("/admin/support-requests/{request_id}/attachments")
+@admin_router.post("/support-requests/{request_id}/attachments")
 async def create_admin_support_request_attachment(
     request: Request,
     request_id: str,
@@ -3837,7 +3371,7 @@ async def create_admin_support_request_attachment(
     )
 
 
-@router.get("/admin/support-requests/{request_id}/attachments/{attachment_id}")
+@admin_router.get("/support-requests/{request_id}/attachments/{attachment_id}")
 async def get_admin_support_request_attachment(
     request: Request,
     request_id: str,
@@ -3862,7 +3396,7 @@ async def get_admin_support_request_attachment(
     )
 
 
-@router.patch("/admin/support-requests/{request_id}")
+@admin_router.patch("/support-requests/{request_id}")
 async def update_admin_support_request(
     request: Request,
     request_id: str,
@@ -3889,7 +3423,7 @@ async def update_admin_support_request(
     )
 
 
-@router.get("/admin/accounts/{account_id}")
+@admin_router.get("/accounts/{account_id}")
 async def get_admin_account(
     request: Request,
     account_id: str,
@@ -3912,7 +3446,7 @@ async def get_admin_account(
     )
 
 
-@router.get("/admin/accounts/{account_id}/quota-summary")
+@admin_router.get("/accounts/{account_id}/quota-summary")
 async def get_admin_account_quota_summary(
     request: Request,
     account_id: str,
@@ -3935,7 +3469,7 @@ async def get_admin_account_quota_summary(
     )
 
 
-@router.post("/admin/accounts/{account_id}/agency-quotes")
+@admin_router.post("/accounts/{account_id}/agency-quotes")
 async def create_admin_account_agency_quote(
     request: Request,
     account_id: str,
@@ -3964,7 +3498,7 @@ async def create_admin_account_agency_quote(
     )
 
 
-@router.post("/admin/accounts/{account_id}/agency-trial")
+@admin_router.post("/accounts/{account_id}/agency-trial")
 async def approve_admin_account_agency_trial(
     request: Request,
     account_id: str,
@@ -3995,7 +3529,7 @@ async def approve_admin_account_agency_trial(
     )
 
 
-@router.get("/admin/accounts/{account_id}/credit-ledger")
+@admin_router.get("/accounts/{account_id}/credit-ledger")
 async def get_admin_account_credit_ledger(
     request: Request,
     account_id: str,
@@ -4024,7 +3558,7 @@ async def get_admin_account_credit_ledger(
     )
 
 
-@router.get("/admin/portal-users")
+@admin_router.get("/portal-users")
 async def list_admin_portal_users(
     request: Request,
     q: str | None = Query(default=None, max_length=191),
@@ -4059,7 +3593,7 @@ async def list_admin_portal_users(
     )
 
 
-@router.get("/admin/portal-users/{principal_id}/audit")
+@admin_router.get("/portal-users/{principal_id}/audit")
 async def get_admin_portal_user_audit(
     request: Request,
     principal_id: str,
@@ -4084,7 +3618,7 @@ async def get_admin_portal_user_audit(
     )
 
 
-@router.post("/admin/portal-users/batch-disable")
+@admin_router.post("/portal-users/batch-disable")
 async def batch_disable_admin_portal_users(
     request: Request,
     payload: PortalUsersBatchDisablePayload,
@@ -4134,7 +3668,7 @@ async def batch_disable_admin_portal_users(
     )
 
 
-@router.post("/admin/portal-users/{principal_id}/disable")
+@admin_router.post("/portal-users/{principal_id}/disable")
 async def disable_admin_portal_user(
     request: Request,
     principal_id: str,
@@ -4187,7 +3721,7 @@ async def disable_admin_portal_user(
     )
 
 
-@router.get("/admin/accounts/{account_id}/credit-ledger/adjustments/{operation_id}")
+@admin_router.get("/accounts/{account_id}/credit-ledger/adjustments/{operation_id}")
 async def get_admin_account_credit_adjustment(
     request: Request, account_id: str, operation_id: str
 ) -> Any:
@@ -4206,7 +3740,7 @@ async def get_admin_account_credit_adjustment(
     )
 
 
-@router.post("/admin/accounts/{account_id}/credit-ledger/adjustments")
+@admin_router.post("/accounts/{account_id}/credit-ledger/adjustments")
 async def apply_admin_account_credit_adjustment(
     request: Request,
     account_id: str,
@@ -4263,7 +3797,7 @@ async def apply_admin_account_credit_adjustment(
     )
 
 
-@router.get("/admin/accounts/{account_id}/subscription")
+@admin_router.get("/accounts/{account_id}/subscription")
 async def get_admin_account_subscription(
     request: Request,
     account_id: str,
@@ -4292,7 +3826,7 @@ async def get_admin_account_subscription(
     )
 
 
-@router.get("/admin/sites")
+@admin_router.get("/sites")
 async def list_admin_sites(
     request: Request,
     status: str | None = Query(default=None),
@@ -4325,7 +3859,7 @@ async def list_admin_sites(
     )
 
 
-@router.get("/admin/sites/{site_id}")
+@admin_router.get("/sites/{site_id}")
 async def get_admin_site(
     request: Request,
     site_id: str,
@@ -4390,7 +3924,7 @@ async def get_admin_site(
     )
 
 
-@router.get("/admin/sites/{site_id}/operations/{operation_id}")
+@admin_router.get("/sites/{site_id}/operations/{operation_id}")
 async def confirm_admin_site_operation(
     request: Request, site_id: str, operation_id: str,
     action: Literal["activate", "set", "clear", "reset"] = Query(),
@@ -4408,7 +3942,7 @@ async def confirm_admin_site_operation(
     )
 
 
-@router.patch("/admin/sites/{site_id}/relink-cooldown")
+@admin_router.patch("/sites/{site_id}/relink-cooldown")
 async def update_admin_site_relink_cooldown(
     request: Request,
     site_id: str,
@@ -4436,7 +3970,7 @@ async def update_admin_site_relink_cooldown(
     )
 
 
-@router.get("/admin/plans")
+@admin_router.get("/plans")
 async def list_admin_plans(
     request: Request,
     status: str | None = Query(default=None),
@@ -4461,7 +3995,7 @@ async def list_admin_plans(
     )
 
 
-@router.get("/admin/plans/{plan_id}")
+@admin_router.get("/plans/{plan_id}")
 async def get_admin_plan(
     request: Request,
     plan_id: str,
@@ -4481,7 +4015,7 @@ async def get_admin_plan(
     )
 
 
-@router.get("/admin/plans/{plan_id}/parameter-operations/{operation_id}")
+@admin_router.get("/plans/{plan_id}/parameter-operations/{operation_id}")
 async def confirm_admin_plan_parameters(
     request: Request, plan_id: str, operation_id: str,
     source_revision: str = Query(min_length=1, max_length=128),
@@ -4499,7 +4033,7 @@ async def confirm_admin_plan_parameters(
     )
 
 
-@router.patch("/admin/plans/{plan_id}")
+@admin_router.patch("/plans/{plan_id}")
 async def update_admin_plan_parameters(
     request: Request,
     plan_id: str,
@@ -4549,7 +4083,7 @@ async def update_admin_plan_parameters(
     )
 
 
-@router.get("/admin/plugin-observability/history")
+@admin_router.get("/plugin-observability/history")
 async def get_admin_plugin_history(
     request: Request,
     window_hours: int = Query(default=168, ge=1, le=2160),
@@ -4587,7 +4121,7 @@ async def get_admin_plugin_history(
     )
 
 
-@router.get("/admin/plugin-observability")
+@admin_router.get("/plugin-observability")
 async def get_admin_plugin_observability(
     request: Request,
     window_hours: int = Query(default=24, ge=1, le=2160),
@@ -4616,7 +4150,7 @@ async def get_admin_plugin_observability(
     )
 
 
-@router.get("/admin/editor-adoption")
+@admin_router.get("/editor-adoption")
 async def get_editor_adoption(
     request: Request,
     window_hours: int = Query(default=24, ge=1, le=720),
@@ -4636,7 +4170,7 @@ async def get_editor_adoption(
     return build_envelope(status="ok", message="Editor adoption counts", data=result, revision="m1")
 
 
-@router.get("/admin/editor-assist-quality")
+@admin_router.get("/editor-assist-quality")
 async def get_admin_editor_assist_quality(
     request: Request,
     window_hours: int = Query(default=24, ge=1, le=2160),
@@ -4661,7 +4195,7 @@ async def get_admin_editor_assist_quality(
     )
 
 
-@router.get("/admin/media-observability")
+@admin_router.get("/media-observability")
 async def get_admin_media_observability(
     request: Request,
     window_hours: int = Query(default=24, ge=1, le=2160),
@@ -4676,7 +4210,6 @@ async def get_admin_media_observability(
         services.settings.database_url,
         site_queued_limit=services.settings.media_derivative_site_queued_limit,
         site_running_limit=services.settings.media_derivative_site_running_limit,
-        default_chunk_size=services.settings.media_derivative_batch_default_chunk_size,
     )
     result = service.get_summary(
         window_hours=window_hours,
@@ -4692,7 +4225,7 @@ async def get_admin_media_observability(
     )
 
 
-@router.get("/admin/vector-observability")
+@admin_router.get("/vector-observability")
 async def get_admin_vector_observability(
     request: Request,
     window_hours: int = Query(default=24, ge=1, le=2160),
@@ -4715,7 +4248,7 @@ async def get_admin_vector_observability(
     )
 
 
-@router.get("/admin/agent-feedback")
+@admin_router.get("/agent-feedback")
 async def get_admin_agent_feedback(
     request: Request,
     window_hours: int = Query(default=24, ge=1, le=168),
@@ -4747,7 +4280,7 @@ async def get_admin_agent_feedback(
     )
 
 
-@router.get("/admin/agent-workflow-metadata")
+@admin_router.get("/agent-workflow-metadata")
 async def get_admin_agent_workflow_metadata(request: Request) -> Any:
     auth = await authorize_internal_request(request, require_idempotency=False)
     if auth is not None:
@@ -4760,7 +4293,7 @@ async def get_admin_agent_workflow_metadata(request: Request) -> Any:
     )
 
 
-@router.get("/admin/service-settings")
+@admin_router.get("/service-settings")
 async def get_admin_service_settings(request: Request) -> Any:
     auth = await authorize_internal_request(request, require_idempotency=False)
     if auth is not None:
@@ -4778,7 +4311,7 @@ async def get_admin_service_settings(request: Request) -> Any:
     )
 
 
-@router.patch("/admin/service-settings/provider-account-spend-budget")
+@admin_router.patch("/service-settings/provider-account-spend-budget")
 async def update_admin_provider_account_spend_budget(
     request: Request,
     payload: ProviderAccountSpendBudgetPayload,
@@ -4828,7 +4361,7 @@ async def update_admin_provider_account_spend_budget(
     )
 
 
-@router.patch("/admin/service-settings/portal-public")
+@admin_router.patch("/service-settings/portal-public")
 async def update_admin_portal_public_settings(
     request: Request,
     payload: PortalPublicServiceSettingsPayload,
@@ -4875,7 +4408,7 @@ async def update_admin_portal_public_settings(
     )
 
 
-@router.patch("/admin/service-settings/portal-registration")
+@admin_router.patch("/service-settings/portal-registration")
 async def update_admin_portal_registration_settings(
     request: Request,
     payload: PortalRegistrationServiceSettingsPayload,
@@ -4922,7 +4455,7 @@ async def update_admin_portal_registration_settings(
     )
 
 
-@router.patch("/admin/service-settings/site-relink-policy")
+@admin_router.patch("/service-settings/site-relink-policy")
 async def update_admin_site_relink_policy_settings(
     request: Request,
     payload: SiteRelinkPolicyServiceSettingsPayload,
@@ -4969,7 +4502,7 @@ async def update_admin_site_relink_policy_settings(
     )
 
 
-@router.patch("/admin/service-settings/media-recognition-policy")
+@admin_router.patch("/service-settings/media-recognition-policy")
 async def update_admin_media_recognition_policy_settings(
     request: Request,
     payload: MediaRecognitionPolicyServiceSettingsPayload,
@@ -5016,7 +4549,7 @@ async def update_admin_media_recognition_policy_settings(
     )
 
 
-@router.patch("/admin/service-settings/platform-preferences")
+@admin_router.patch("/service-settings/platform-preferences")
 async def update_admin_platform_preferences_settings(
     request: Request,
     payload: PlatformPreferencesServiceSettingsPayload,
@@ -5063,7 +4596,7 @@ async def update_admin_platform_preferences_settings(
     )
 
 
-@router.patch("/admin/service-settings/qq-login")
+@admin_router.patch("/service-settings/qq-login")
 async def update_admin_qq_login_settings(
     request: Request,
     payload: QQLoginServiceSettingsPayload,
@@ -5110,7 +4643,7 @@ async def update_admin_qq_login_settings(
     )
 
 
-@router.post("/admin/service-settings/qq-login/test")
+@admin_router.post("/service-settings/qq-login/test")
 async def test_admin_qq_login_settings(request: Request) -> Any:
     auth = await authorize_internal_request(request, require_idempotency=True)
     if auth is not None:
@@ -5137,7 +4670,7 @@ async def test_admin_qq_login_settings(request: Request) -> Any:
     )
 
 
-@router.patch("/admin/service-settings/email")
+@admin_router.patch("/service-settings/email")
 async def update_admin_portal_email_settings(
     request: Request,
     payload: PortalEmailServiceSettingsPayload,
@@ -5184,7 +4717,7 @@ async def update_admin_portal_email_settings(
     )
 
 
-@router.post("/admin/service-settings/email/test")
+@admin_router.post("/service-settings/email/test")
 async def test_admin_portal_email_settings(
     request: Request,
     payload: ServiceSettingsEmailTestPayload,
@@ -5235,7 +4768,7 @@ async def test_admin_portal_email_settings(
     )
 
 
-@router.post("/admin/service-settings/email/preview")
+@admin_router.post("/service-settings/email/preview")
 async def preview_admin_portal_email_settings(
     request: Request,
     payload: ServiceSettingsEmailPreviewPayload,
@@ -5263,7 +4796,7 @@ async def preview_admin_portal_email_settings(
     )
 
 
-@router.patch("/admin/service-settings/alipay-payment")
+@admin_router.patch("/service-settings/alipay-payment")
 async def update_admin_alipay_payment_settings(
     request: Request,
     payload: AlipayPaymentServiceSettingsPayload,
@@ -5310,7 +4843,7 @@ async def update_admin_alipay_payment_settings(
     )
 
 
-@router.post("/admin/service-settings/alipay-payment/test")
+@admin_router.post("/service-settings/alipay-payment/test")
 async def test_admin_alipay_payment_settings(request: Request) -> Any:
     auth = await authorize_internal_request(request, require_idempotency=True)
     if auth is not None:
@@ -5356,16 +4889,24 @@ async def test_admin_alipay_payment_settings(request: Request) -> Any:
     )
 
 
-@router.get("/admin/site-knowledge-vector-profile")
+@admin_router.get("/site-knowledge-vector-profile")
 async def get_admin_site_knowledge_vector_profile(request: Request) -> Any:
     auth = await authorize_internal_request(request, require_idempotency=False)
     if auth is not None:
         return auth
     services = get_cloud_services(request)
-    result = await run_in_threadpool(SiteKnowledgeVectorProfileAdminService(
-        services.settings.database_url,
-        services.settings,
-    ).get_profile)
+    try:
+        result = await run_in_threadpool(SiteKnowledgeVectorProfileAdminService(
+            services.settings.database_url,
+            services.settings,
+        ).get_profile)
+    except SiteKnowledgeVectorProfileAdminError as error:
+        return JSONResponse(
+            status_code=error.status_code,
+            content=build_envelope(
+                status="error", error_code=error.error_code, message=error.message, revision="m6",
+            ),
+        )
     return build_envelope(
         status="ok",
         message="Site Knowledge vector profile loaded",
@@ -5374,7 +4915,7 @@ async def get_admin_site_knowledge_vector_profile(request: Request) -> Any:
     )
 
 
-@router.put("/admin/site-knowledge-vector-profile")
+@admin_router.put("/site-knowledge-vector-profile")
 async def update_admin_site_knowledge_vector_profile(
     request: Request,
     payload: SiteKnowledgeVectorProfilePayload,
@@ -5433,7 +4974,7 @@ async def update_admin_site_knowledge_vector_profile(
     )
 
 
-@router.put("/admin/site-knowledge-vector-profile/vector-store")
+@admin_router.put("/site-knowledge-vector-profile/vector-store")
 async def update_admin_site_knowledge_vector_store(
     request: Request,
     payload: SiteKnowledgeVectorStorePayload,
@@ -5443,12 +4984,19 @@ async def update_admin_site_knowledge_vector_store(
         return auth
     services = get_cloud_services(request)
     token_present = bool(str(payload.token or "").strip())
-    event_kind = "site_knowledge_vector_profile.vector_store.save_and_verify"
+    draft = payload.mode == "article_draft"
+    event_kind = (
+        "site_knowledge_vector_profile.article_draft.save" if draft
+        else "site_knowledge_vector_profile.vector_store.save_and_verify"
+    )
+    service = SiteKnowledgeVectorProfileAdminService(
+        services.settings.database_url, services.settings
+    )
     try:
-        result = await run_in_threadpool(SiteKnowledgeVectorProfileAdminService(
-            services.settings.database_url,
-            services.settings,
-        ).save_and_verify_vector_store, payload.endpoint, payload.token)
+        result = await run_in_threadpool(
+            service.save_article_draft if draft else service.save_and_verify_vector_store,
+            payload.endpoint, payload.token,
+        )
     except SiteKnowledgeVectorProfileAdminError as error:
         _record_site_knowledge_vector_profile_audit(
             request,
@@ -5476,7 +5024,9 @@ async def update_admin_site_knowledge_vector_store(
     )
     return build_envelope(
         status="ok",
-        message="Site Knowledge vector store saved and verified",
+        message="Article connection saved, not verified" if draft else (
+            "Site Knowledge vector store saved and verified"
+        ),
         data=_merge_receipt(
             result,
             _build_operator_receipt(
@@ -5485,6 +5035,7 @@ async def update_admin_site_knowledge_vector_store(
                 scope_id=SITE_KNOWLEDGE_VECTOR_PROFILE_ID,
                 outcome="succeeded",
                 effective_summary=(
+                    "Inactive article connection saved; not verified." if draft else
                     "Zilliz Cloud was verified for the fixed 1024-dimension COSINE profile."
                 ),
                 audit_event=audit_event,
@@ -5495,7 +5046,7 @@ async def update_admin_site_knowledge_vector_store(
     )
 
 
-@router.post("/admin/site-knowledge-vector-profile/index-rebuilds")
+@admin_router.post("/site-knowledge-vector-profile/index-rebuilds")
 async def rebuild_admin_site_knowledge_vector_index(
     request: Request,
     payload: SiteKnowledgeIndexRebuildPayload,
@@ -5567,7 +5118,7 @@ async def rebuild_admin_site_knowledge_vector_index(
     )
 
 
-@router.get("/admin/provider-connections")
+@admin_router.get("/provider-connections")
 async def list_admin_provider_connections(request: Request) -> Any:
     auth = await authorize_internal_request(request, require_idempotency=False)
     if auth is not None:
@@ -5585,7 +5136,7 @@ async def list_admin_provider_connections(request: Request) -> Any:
     )
 
 
-@router.post("/admin/provider-connections")
+@admin_router.post("/provider-connections")
 async def create_admin_provider_connection(
     request: Request,
     payload: ProviderConnectionPayload,
@@ -5648,7 +5199,7 @@ async def create_admin_provider_connection(
     )
 
 
-@router.patch("/admin/provider-connections/{connection_id}")
+@admin_router.patch("/provider-connections/{connection_id}")
 async def update_admin_provider_connection(
     request: Request,
     connection_id: str,
@@ -5714,14 +5265,14 @@ async def update_admin_provider_connection(
     )
 
 
-@router.put("/admin/provider-connections/{connection_id}/text-price")
+@admin_router.put("/provider-connections/{connection_id}/text-price")
 async def write_admin_provider_text_price(
     request: Request, connection_id: str, payload: ProviderTextPricePayload
 ) -> Any:
     return await _write_admin_provider_price(request, connection_id, payload)
 
 
-@router.put("/admin/provider-connections/{connection_id}/image-price")
+@admin_router.put("/provider-connections/{connection_id}/image-price")
 async def write_admin_provider_image_price(
     request: Request, connection_id: str, payload: ProviderImagePricePayload
 ) -> Any:
@@ -5787,7 +5338,7 @@ async def _write_admin_provider_price(
     )
 
 
-@router.post("/admin/provider-connections/preview-catalog")
+@admin_router.post("/provider-connections/preview-catalog")
 async def preview_admin_provider_connection_catalog(
     request: Request,
     payload: ProviderConnectionPayload,
@@ -5819,7 +5370,7 @@ async def preview_admin_provider_connection_catalog(
     )
 
 
-@router.get("/admin/provider-connections/{connection_id}/delete-preflight")
+@admin_router.get("/provider-connections/{connection_id}/delete-preflight")
 async def preflight_admin_provider_connection_delete(
     request: Request,
     connection_id: str,
@@ -5851,7 +5402,7 @@ async def preflight_admin_provider_connection_delete(
     )
 
 
-@router.delete("/admin/provider-connections/{connection_id}")
+@admin_router.delete("/provider-connections/{connection_id}")
 async def delete_admin_provider_connection(
     request: Request,
     connection_id: str,
@@ -5914,7 +5465,7 @@ async def delete_admin_provider_connection(
     )
 
 
-@router.post("/admin/provider-connections/{connection_id}/test")
+@admin_router.post("/provider-connections/{connection_id}/test")
 async def test_admin_provider_connection(request: Request, connection_id: str) -> Any:
     auth = await authorize_internal_request(request, require_idempotency=True)
     if auth is not None:
@@ -5976,7 +5527,7 @@ async def test_admin_provider_connection(request: Request, connection_id: str) -
     )
 
 
-@router.post("/admin/provider-connections/{connection_id}/approve-image-host")
+@admin_router.post("/provider-connections/{connection_id}/approve-image-host")
 async def approve_admin_provider_connection_image_host(
     request: Request,
     connection_id: str,
@@ -6043,7 +5594,7 @@ async def approve_admin_provider_connection_image_host(
     )
 
 
-@router.post("/admin/provider-connections/{connection_id}/image-delivery-probes")
+@admin_router.post("/provider-connections/{connection_id}/image-delivery-probes")
 async def create_admin_provider_connection_image_delivery_probe(
     request: Request,
     connection_id: str,
@@ -6107,7 +5658,7 @@ async def create_admin_provider_connection_image_delivery_probe(
     )
 
 
-@router.get("/admin/model-references")
+@admin_router.get("/model-references")
 async def list_admin_model_references(
     request: Request,
     provider_id: str = "",
@@ -6140,7 +5691,7 @@ async def list_admin_model_references(
     )
 
 
-@router.post("/admin/model-references/sync")
+@admin_router.post("/model-references/sync")
 async def sync_admin_model_references(
     request: Request,
     payload: ModelReferenceSyncPayload,
@@ -6172,7 +5723,7 @@ async def sync_admin_model_references(
     )
 
 
-@router.get("/admin/ai-resources")
+@admin_router.get("/ai-resources")
 async def get_admin_ai_resources(request: Request) -> Any:
     auth = await authorize_internal_request(request, require_idempotency=False)
     if auth is not None:
@@ -6194,7 +5745,7 @@ async def get_admin_ai_resources(request: Request) -> Any:
     )
 
 
-@router.get("/admin/runtime-profiles")
+@admin_router.get("/runtime-profiles")
 async def get_admin_hosted_runtime_profiles(request: Request) -> Any:
     auth = await authorize_internal_request(request, require_idempotency=False)
     if auth is not None:
@@ -6208,7 +5759,7 @@ async def get_admin_hosted_runtime_profiles(request: Request) -> Any:
     )
 
 
-@router.post("/admin/runtime-profiles/capability-probe")
+@admin_router.post("/runtime-profiles/capability-probe")
 async def probe_admin_hosted_runtime_capability(
     request: Request,
     payload: HostedRuntimeCapabilityProbePayload,
@@ -6398,7 +5949,6 @@ async def probe_admin_hosted_runtime_capability(
         "vision": probe_vision,
         "embedding": probe_embedding,
         "image_generation": probe_image_generation,
-        "audio_generation": probe_audio_generation,
     }
     probe_result = await run_in_threadpool(
         partial(probe_functions[payload.capability], **probe_kwargs)
@@ -6524,8 +6074,8 @@ async def probe_admin_hosted_runtime_capability(
     )
 
 
-@router.patch("/admin/runtime-profiles")
-@router.put("/admin/runtime-profiles")
+@admin_router.patch("/runtime-profiles")
+@admin_router.put("/runtime-profiles")
 async def update_admin_hosted_runtime_profiles(
     request: Request,
     payload: HostedRuntimeProfileSettingsPayload,
@@ -6622,125 +6172,7 @@ async def update_admin_hosted_runtime_profiles(
     )
 
 
-def _audio_workbench_service(request: Request) -> AudioWorkbenchService:
-    services = get_cloud_services(request)
-    return AudioWorkbenchService(
-        services.settings.database_url,
-        settings=services.settings,
-        providers=services.providers,
-        runtime_queue=services.runtime_queue,
-        callback_dispatcher=services.callback_dispatcher,
-    )
-
-
-@router.post("/admin/audio-jobs")
-async def create_admin_audio_job(
-    request: Request,
-    payload: AudioWorkbenchCreatePayload,
-    background_tasks: BackgroundTasks,
-) -> Any:
-    auth = await authorize_internal_request(request, require_idempotency=True)
-    if auth is not None:
-        return auth
-    feature = paused_runtime_feature(ability_name=AUDIO_GENERATION_CLOUD_ABILITY)
-    if feature:
-        return JSONResponse(
-            status_code=409,
-            content=build_envelope(
-                status="error",
-                error_code="runtime.feature_paused",
-                message=f"{feature} is temporarily paused",
-                data={"feature": feature, "retryable": False},
-                revision="m6",
-            ),
-        )
-    service = _audio_workbench_service(request)
-    try:
-        result = service.create_job(payload.model_dump(mode="json"))
-    except AudioWorkbenchError as error:
-        return JSONResponse(
-            status_code=400,
-            content=build_envelope(
-                status="error",
-                error_code=error.error_code,
-                message=error.message,
-                data=error.to_payload(),
-                revision="m6",
-            ),
-        )
-    if str(result.get("status") or "") == "queued":
-        background_tasks.add_task(service.process_one_queued_job)
-    return build_envelope(
-        status="ok",
-        message="audio job created",
-        data=result,
-        revision="m6",
-    )
-
-
-@router.get("/admin/audio-jobs/recent")
-async def list_admin_audio_jobs_recent(request: Request, limit: int = Query(default=10)) -> Any:
-    auth = await authorize_internal_request(request, require_idempotency=False)
-    if auth is not None:
-        return auth
-    result = _audio_workbench_service(request).list_recent_jobs(limit=limit)
-    return build_envelope(
-        status="ok",
-        message="recent audio jobs loaded",
-        data=result,
-        revision="m6",
-    )
-
-
-@router.get("/admin/audio-jobs/{run_id}")
-async def get_admin_audio_job(request: Request, run_id: str) -> Any:
-    auth = await authorize_internal_request(request, require_idempotency=False)
-    if auth is not None:
-        return auth
-    try:
-        result = _audio_workbench_service(request).get_job(run_id)
-    except RuntimeRunNotFoundError as error:
-        return JSONResponse(
-            status_code=404,
-            content=build_envelope(
-                status="error",
-                error_code=error.error_code,
-                message=error.message,
-                revision="m6",
-            ),
-        )
-    return build_envelope(
-        status="ok",
-        message="audio job loaded",
-        data=result,
-        revision="m6",
-    )
-
-
-@router.get("/admin/image-source-metrics")
-async def get_admin_image_source_metrics(
-    request: Request,
-    window_hours: int = Query(default=24, ge=1, le=168),
-    site_id: str = Query(default=""),
-) -> Any:
-    auth = await authorize_internal_request(request, require_idempotency=False)
-    if auth is not None:
-        return auth
-    services = get_cloud_services(request)
-    result = await run_in_threadpool(
-        ImageSourceMetricsService(services.settings.database_url).get_summary,
-        site_id=site_id.strip() or None,
-        window_hours=window_hours,
-    )
-    return build_envelope(
-        status="ok",
-        message="image source readonly metrics loaded",
-        data=result,
-        revision="m6",
-    )
-
-
-@router.post("/admin/plugin-observability/attention-state")
+@admin_router.post("/plugin-observability/attention-state")
 async def update_admin_plugin_observability_attention_state(
     request: Request,
     payload: PluginAttentionStatePayload,
@@ -6889,7 +6321,7 @@ async def summarize_service_audit_events(
     )
 
 
-@router.get("/admin/runtime-profiles/capability-probes/summary")
+@admin_router.get("/runtime-profiles/capability-probes/summary")
 async def summarize_admin_capability_probes(
     request: Request,
     window_minutes: int = Query(default=10080, ge=1, le=10080),
@@ -7060,34 +6492,6 @@ async def get_provider_runtime_evidence_summary(
     )
 
 
-@router.get("/runtime/diagnostics/nightly-inspection")
-async def get_nightly_inspection_observability(
-    request: Request,
-    site_id: str | None = Query(default=None),
-    recent_minutes: int = Query(default=1440, ge=1, le=10080),
-    limit: int = Query(default=20, ge=1, le=100),
-) -> Any:
-    auth = await authorize_internal_request(request, require_idempotency=False)
-    if auth is not None:
-        return auth
-    services = get_cloud_services(request)
-    result = await run_in_threadpool(
-        RuntimeService(
-        services.settings.database_url,
-        settings=services.settings,
-    ).get_nightly_inspection_observability,
-        site_id=site_id,
-        recent_minutes=recent_minutes,
-        limit=limit,
-    )
-    return build_envelope(
-        status="ok",
-        message="nightly inspection observability loaded",
-        data=result,
-        revision="m1",
-    )
-
-
 def _telemetry_window_error(
     request: Request, since: datetime | None, until: datetime | None,
 ) -> JSONResponse | None:
@@ -7113,7 +6517,7 @@ def _telemetry_window_error(
     return None
 
 
-@router.get("/admin/diagnostic-events")
+@admin_router.get("/diagnostic-events")
 async def get_diagnostic_events(
     request: Request,
     dataset: EventDataset,
@@ -7146,7 +6550,7 @@ async def get_diagnostic_events(
     )
 
 
-@router.get("/admin/runtime-telemetry")
+@admin_router.get("/runtime-telemetry")
 @router.get("/runtime/diagnostics/runtime-telemetry")
 async def get_runtime_telemetry_diagnostics(
     request: Request,
@@ -7193,7 +6597,7 @@ async def get_runtime_telemetry_diagnostics(
     )
 
 
-@router.get("/admin/runtime-telemetry/runs")
+@admin_router.get("/runtime-telemetry/runs")
 @router.get("/runtime/diagnostics/runtime-telemetry/runs")
 async def get_runtime_run_evidence(
     request: Request,

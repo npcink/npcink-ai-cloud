@@ -6,7 +6,6 @@ from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from time import perf_counter
 from typing import Any, Protocol, cast
 from uuid import uuid4
 
@@ -48,26 +47,12 @@ from app.core.secrets import (
 )
 from app.core.worker_shutdown import stop_requested
 from app.domain.article_review import contract as article_review
-from app.domain.audio_generation.artifacts import (
-    AudioArtifactMaterializationError,
-    materialize_audio_generation_candidates,
-)
-from app.domain.audio_generation.contracts import (
-    AUDIO_GENERATION_ABILITIES,
-)
 from app.domain.catalog.pricing import (
     IMAGE_PRICE_CNY,
     TEXT_PRICE_CNY,
     read_image_price_cny,
     read_text_price_cny,
 )
-from app.domain.cloud_batch_runtime.contracts import (
-    CLOUD_BATCH_RUNTIME_ABILITIES,
-    CLOUD_BATCH_RUNTIME_EXECUTION_KIND,
-    CLOUD_BATCH_RUNTIME_PROFILE_ID,
-    CloudBatchRuntimeContractViolation,
-)
-from app.domain.cloud_batch_runtime.service import CloudBatchRuntimeService
 from app.domain.commercial.credits import (
     AI_CREDIT_RATE_VERSION,
     classify_provider_credit_component,
@@ -122,21 +107,6 @@ from app.domain.media_artifacts.input_loading import (
     load_artifact_input,
 )
 from app.domain.media_artifacts.projection import project_media_artifact_lifecycle
-from app.domain.media_batch_plans.contracts import (
-    MEDIA_BATCH_PLAN_ABILITIES,
-    MEDIA_BATCH_PLAN_PROFILE_ID,
-    MediaBatchPlanContractViolation,
-)
-from app.domain.media_batch_plans.service import MediaBatchPlanService
-from app.domain.media_derivatives.batch_contract import BATCH_KIND
-from app.domain.media_derivatives.batch_runtime import MediaDerivativeBatchRuntime
-from app.domain.media_governance.contracts import (
-    MEDIA_GOVERNANCE_AUDIT_ABILITIES,
-    MEDIA_GOVERNANCE_AUDIT_PROFILE_ID,
-    MEDIA_GOVERNANCE_AUDIT_RESULT_CONTRACT,
-    MediaGovernanceAuditContractViolation,
-)
-from app.domain.media_governance.service import MediaGovernanceAuditService
 from app.domain.routing.errors import RoutingError, RoutingNoCandidatesError
 from app.domain.routing.models import FROZEN_TEXT_ROUTES, RoutingCandidate, RoutingResolution
 from app.domain.routing.service import (
@@ -175,7 +145,6 @@ from app.domain.runtime.errors import (
 )
 from app.domain.runtime.failure_evidence import provider_failure_evidence
 from app.domain.runtime.models import (
-    CLOUD_BATCH_POLL_SECONDS,
     RUNTIME_CALLBACK_DISPATCH_LEASE_RECOVERY_AFTER_SECONDS,
     RUNTIME_CALLBACK_DISPATCH_LEASE_RECOVERY_ERROR_CODE,
     RUNTIME_DIAGNOSTIC_CALLBACK_OVERDUE_AFTER_SECONDS,
@@ -271,14 +240,6 @@ from app.domain.site_knowledge.vector_profile_contract import (
     VL_DIMENSIONS,
     VL_MODEL,
 )
-from app.domain.site_ops_analysis.contracts import (
-    SITE_OPS_ANALYSIS_ABILITIES,
-    SITE_OPS_ANALYSIS_DATA_CLASSIFICATION,
-    SITE_OPS_ANALYSIS_PROFILE_ID,
-    SITE_OPS_ANALYSIS_RESULT_CONTRACT,
-    SiteOpsAnalysisContractViolation,
-)
-from app.domain.site_ops_analysis.service import SiteOpsAnalysisService
 from app.domain.web_search.auto_policy import (
     attach_automatic_web_search_evidence,
     build_automatic_web_search_plan,
@@ -315,10 +276,7 @@ OPERATOR_REPAIR_EVIDENCE_MIN_LENGTH = 24
 
 # Credit estimation only. This is not a runtime dispatch or availability list.
 _SKIP_AUTO_SEARCH_ESTIMATE = (
-    CLOUD_BATCH_RUNTIME_ABILITIES
-    | SITE_OPS_ANALYSIS_ABILITIES
-    | MEDIA_BATCH_PLAN_ABILITIES
-    | IMAGE_CONTEXT_EVIDENCE_ABILITIES
+    IMAGE_CONTEXT_EVIDENCE_ABILITIES
     | IMAGE_SOURCE_ABILITIES
     | SITE_KNOWLEDGE_ABILITIES
     | WEB_SEARCH_ABILITIES
@@ -403,11 +361,6 @@ class RuntimeService:
             execution_provider_ids=set(self.providers),
         )
         self.runtime_queue = runtime_queue
-        self.media_batch_pilot_enabled = (
-            self.settings.media_derivative_batch_pilot_enabled
-            and self.settings.environment in {"local", "development", "test"}
-            and self.database_url.startswith(("postgresql://", "postgresql+"))
-        )
         self.run_lifecycle_service = RuntimeRunLifecycleService(
             database_url=self.database_url,
             runtime_queue=self.runtime_queue,
@@ -415,24 +368,9 @@ class RuntimeService:
             claimed_run_executor=self._execute_existing_run,
             failure_recorder=self.commercial_service.record_runtime_failure,
             media_derivative_site_running_limit=(self.settings.media_derivative_site_running_limit),
-            batch_item_executor=(
-                self._process_media_batch_item if self.media_batch_pilot_enabled else None
-            ),
         )
         self.artifact_coordination_service = RuntimeArtifactCoordinationService(
             config=RuntimeArtifactCoordinationConfig(
-                audio_artifact_ttl_minutes=(self.settings.audio_generation_artifact_ttl_minutes),
-                audio_artifact_max_bytes=self.settings.audio_generation_artifact_max_bytes,
-                audio_artifact_download_timeout_seconds=(
-                    self.settings.audio_generation_artifact_download_timeout_seconds
-                ),
-                media_batch_pilot_enabled=self.media_batch_pilot_enabled,
-                media_derivative_batch_default_chunk_size=(
-                    self.settings.media_derivative_batch_default_chunk_size
-                ),
-                media_derivative_batch_max_chunk_size=(
-                    self.settings.media_derivative_batch_max_chunk_size
-                ),
                 media_derivative_site_queued_limit=(
                     self.settings.media_derivative_site_queued_limit
                 ),
@@ -455,9 +393,7 @@ class RuntimeService:
             ),
             run_controller=self.run_lifecycle_service,
             execution_input_loader=self._get_execution_input_payload,
-            audio_candidate_materializer=materialize_audio_generation_candidates,
         )
-        self.media_derivative_batch = MediaDerivativeBatchRuntime(self)
         self.provider_execution_service = RuntimeProviderExecutionService(
             usage_recorder=self.commercial_service,
             providers=self.providers,
@@ -492,8 +428,6 @@ class RuntimeService:
 
     def _prepare_model_request(self, request: RuntimeRequest) -> dict[str, Any] | None:
         """Normalize the Connector envelope before fingerprinting, never on replayed output."""
-        if request.ability_name in AUDIO_GENERATION_ABILITIES:
-            self.contract_validator.validate_audio_generation_contract(request)
         if request.ability_name in IMAGE_GENERATION_ABILITIES:
             self.contract_validator.validate_image_generation_contract(request)
         if request.ability_name not in CONNECTOR_RUNTIME_ABILITIES:
@@ -587,14 +521,6 @@ class RuntimeService:
         self._validate_runtime_ingress(request)
         if request.ability_name == CONTENT_FORMAT_ABILITY:
             return execute_formatting(self, request)
-        if request.ability_name in CLOUD_BATCH_RUNTIME_ABILITIES:
-            return self._execute_cloud_batch_runtime_request(request)
-        if request.ability_name in SITE_OPS_ANALYSIS_ABILITIES:
-            return self._execute_site_ops_analysis_request(request)
-        if request.ability_name in MEDIA_BATCH_PLAN_ABILITIES:
-            return self._execute_media_batch_plan_request(request)
-        if request.ability_name in MEDIA_GOVERNANCE_AUDIT_ABILITIES:
-            return self._execute_media_governance_audit_request(request)
         if request.ability_name in IMAGE_CONTEXT_EVIDENCE_ABILITIES:
             return self._execute_image_context_evidence_request(request)
         if request.ability_name in IMAGE_SOURCE_ABILITIES:
@@ -996,128 +922,6 @@ class RuntimeService:
                 idempotent_replay=False,
             )
 
-    def _execute_cloud_batch_runtime_request(
-        self,
-        request: RuntimeRequest,
-    ) -> RuntimeExecutionResponse:
-        self.contract_validator.validate_cloud_batch_runtime_contract(request)
-        trace_id = request.trace_id or uuid4().hex
-        run_id = f"run_{uuid4().hex}"
-        merged_policy = self._build_cloud_batch_runtime_policy(request)
-        request_fingerprint = self.run_lifecycle_service.build_request_fingerprint(
-            request,
-            merged_policy,
-        )
-
-        with get_session(self.database_url) as session:
-            repository = RuntimeRepository(session)
-            self._require_active_site(repository, request.site_id)
-
-            existing = self.run_lifecycle_service.get_idempotent_replay(
-                repository=repository,
-                site_id=request.site_id,
-                idempotency_key=request.idempotency_key,
-                request_fingerprint=request_fingerprint,
-            )
-            if existing is not None:
-                session.commit()
-                return self._build_execution_response(
-                    existing,
-                    repository=repository,
-                    idempotent_replay=True,
-                )
-
-            commercial_decision = self.commercial_service.authorize_runtime_request(
-                session=session,
-                site_id=request.site_id,
-                ability_family=request.ability_family,
-                channel=request.channel,
-                execution_kind=request.execution_kind,
-                execution_tier=request.execution_tier,
-                execution_pattern=request.execution_pattern,
-                data_classification=request.data_classification,
-                trace_id=trace_id,
-                idempotency_key=request.idempotency_key,
-                request_kind="execute",
-                run_id=run_id,
-                estimated_ai_credits=self._estimate_runtime_request_ai_credits(request),
-            )
-            self._enforce_batch_limits(
-                request=request,
-                commercial_decision=commercial_decision,
-            )
-            merged_policy = self._apply_commercial_policy_overrides(
-                merged_policy,
-                commercial_decision=commercial_decision,
-            )
-            should_enqueue = uses_run_queue(request.execution_pattern, merged_policy)
-            storage_mode = self._get_storage_mode(merged_policy)
-            execution_input_ciphertext = None
-            if should_enqueue:
-                execution_input_ciphertext = encrypt_runtime_execution_input(
-                    request.input_payload,
-                    settings=self.settings,
-                )
-
-            run = self.run_lifecycle_service.create_durable_run(
-                repository=repository,
-                command=RuntimeRunCreationCommand(
-                    run_id=run_id,
-                    site_id=request.site_id,
-                    account_id=str(commercial_decision.get("account_id") or "") or None,
-                    subscription_id=str(commercial_decision.get("subscription_id") or "") or None,
-                    plan_version_id=str(commercial_decision.get("plan_version_id") or "") or None,
-                    ability_name=request.ability_name,
-                    ability_family=request.ability_family,
-                    skill_id=request.skill_id,
-                    workflow_id=request.workflow_id,
-                    contract_version=request.contract_version,
-                    channel=request.channel,
-                    execution_kind=request.execution_kind,
-                    execution_tier=request.execution_tier,
-                    execution_pattern=request.execution_pattern,
-                    data_classification=request.data_classification,
-                    profile_id=request.profile_id or CLOUD_BATCH_RUNTIME_PROFILE_ID,
-                    canonical_run_id=request.canonical_run_id or None,
-                    status="queued" if should_enqueue else "running",
-                    idempotency_key=request.idempotency_key,
-                    request_fingerprint=request_fingerprint,
-                    trace_id=trace_id,
-                    input_json=self._prepare_input_for_storage(
-                        request.input_payload,
-                        storage_mode=storage_mode,
-                    ),
-                    execution_input_ciphertext=execution_input_ciphertext,
-                    policy_json=merged_policy,
-                    selected_provider_id="cloud_batch_runtime",
-                    selected_model_id="deterministic-content-quality-v1",
-                    selected_instance_id="cloud-runtime",
-                ),
-            )
-            self.commercial_service.record_run_acceptance(session=session, run=run)
-
-            if should_enqueue:
-                session.commit()
-                response = self._build_execution_response(
-                    run,
-                    repository=repository,
-                    idempotent_replay=False,
-                )
-                self.run_lifecycle_service.publish_queue_signal(run.run_id)
-                return response
-
-            self._execute_cloud_batch_runtime_run(
-                run,
-                repository=repository,
-                input_payload=request.input_payload,
-            )
-            session.commit()
-            return self._build_execution_response(
-                run,
-                repository=repository,
-                idempotent_replay=False,
-            )
-
     def create_media_upload(
         self,
         *,
@@ -1158,13 +962,6 @@ class RuntimeService:
     def get_media_derivative_queue_pressure(self, *, site_id: str) -> dict[str, object]:
         queued_limit = max(1, int(self.settings.media_derivative_site_queued_limit))
         running_limit = max(1, int(self.settings.media_derivative_site_running_limit))
-        default_chunk_size = max(
-            1,
-            min(
-                int(self.settings.media_derivative_batch_default_chunk_size),
-                int(self.settings.media_derivative_batch_max_chunk_size),
-            ),
-        )
         with get_session(self.database_url) as session:
             repository = RuntimeRepository(session)
             counts = repository.summarize_media_derivative_queue_pressure(site_id)
@@ -1179,11 +976,11 @@ class RuntimeService:
         if queued >= queued_limit:
             pressure_state = "rejecting"
             pressure_reasons.append("site_media_derivative_queue_full")
-        elif running >= running_limit or queued >= max(default_chunk_size * 2, queued_limit // 2):
+        elif running >= running_limit or queued >= max(1, queued_limit // 2):
             pressure_state = "attention"
             if running >= running_limit:
                 pressure_reasons.append("site_media_derivative_running_saturated")
-            if queued >= max(default_chunk_size * 2, queued_limit // 2):
+            if queued >= max(1, queued_limit // 2):
                 pressure_reasons.append("site_media_derivative_queue_depth_high")
 
         return {
@@ -1201,11 +998,7 @@ class RuntimeService:
             },
             "pressure_state": pressure_state,
             "pressure_reasons": pressure_reasons,
-            "recommended_chunk_size": max(1, min(default_chunk_size, queue_remaining or 1)),
         }
-
-    def _process_media_batch_item(self) -> dict[str, object] | None:
-        return self.media_derivative_batch.process_one()
 
     def process_next_queued_run(self, *, timeout_seconds: int = 1) -> dict[str, object] | None:
         return self.run_lifecycle_service.process_next_queued_run(
@@ -1233,305 +1026,6 @@ class RuntimeService:
 
     def get_run_result(self, run_id: str, *, site_id: str | None = None) -> dict[str, object]:
         return self.run_lifecycle_service.get_run_result(run_id, site_id=site_id)
-
-    def list_recent_nightly_inspection_runs(
-        self,
-        *,
-        site_id: str,
-        limit: int = 10,
-    ) -> dict[str, object]:
-        max_items = max(1, min(50, limit))
-        with get_session(self.database_url) as session:
-            runs = list(
-                session.scalars(
-                    select(RunRecord)
-                    .where(
-                        RunRecord.site_id == site_id,
-                        RunRecord.execution_kind == CLOUD_BATCH_RUNTIME_EXECUTION_KIND,
-                    )
-                    .order_by(RunRecord.started_at.desc(), RunRecord.run_id.desc())
-                    .limit(max_items)
-                )
-            )
-            provider_calls_by_run = {
-                run.run_id: RuntimeRepository(session).list_provider_calls(run.run_id)
-                for run in runs
-            }
-            session.commit()
-
-        items = [
-            self._serialize_nightly_inspection_run_card(
-                run,
-                provider_calls=provider_calls_by_run.get(run.run_id, []),
-            )
-            for run in runs
-        ]
-        latest = items[0] if items else {}
-
-        def item_retryable(item: dict[str, object]) -> bool:
-            run_state = self._dict_or_empty(item.get("run_state"))
-            retry = self._dict_or_empty(run_state.get("retry"))
-            return bool(retry.get("retryable"))
-
-        latest_failure = next(
-            (item for item in items if item.get("status") == "failed" or item_retryable(item)),
-            {},
-        )
-        return {
-            "contract_version": "nightly_site_inspection_recent_runs.v1",
-            "site_id": site_id,
-            "limit": max_items,
-            "items": items,
-            "latest": latest,
-            "latest_failure": latest_failure,
-            "toolbox_guidance": {
-                "display_surface": "morning_brief_recent_runs",
-                "primary_next_action": (
-                    "inspect_latest_failure"
-                    if latest_failure
-                    else "review_latest_morning_brief"
-                    if latest
-                    else "run_nightly_inspection"
-                ),
-                "polling_supported": True,
-                "cloud_scheduler_truth": False,
-                "direct_wordpress_write": False,
-            },
-            "boundary": {
-                "cloud_role": "runtime_detail",
-                "schedule_truth": "wordpress_local",
-                "proposal_truth": "magick_ai_core",
-                "final_write_truth": "wordpress_local",
-                "direct_wordpress_write": False,
-            },
-        }
-
-    def retry_nightly_inspection_run(
-        self,
-        *,
-        run_id: str,
-        site_id: str,
-        idempotency_key: str,
-        trace_id: str,
-        input_payload: dict[str, Any] | None = None,
-    ) -> RuntimeExecutionResponse:
-        with get_session(self.database_url) as session:
-            repository = RuntimeRepository(session)
-            run = repository.get_run(run_id)
-            if run is None or run.site_id != site_id:
-                raise RuntimeRunNotFoundError(run_id)
-            if run.ability_name not in CLOUD_BATCH_RUNTIME_ABILITIES:
-                raise RuntimeExecutionContractError(
-                    "runtime.retry_not_supported",
-                    "retry is only supported for nightly inspection cloud batch runs",
-                )
-            if run.status not in {"failed", "canceled", "succeeded"}:
-                raise RuntimeExecutionContractError(
-                    "runtime.retry_not_allowed",
-                    "retry requires a terminal nightly inspection run",
-                )
-            stored_input = self._get_execution_input_payload(run)
-            policy = run.policy_json if isinstance(run.policy_json, dict) else {}
-            retry_run_context = {
-                "ability_name": run.ability_name,
-                "ability_family": run.ability_family,
-                "canonical_run_id": run.canonical_run_id or run.run_id,
-                "skill_id": run.skill_id or "",
-                "workflow_id": run.workflow_id or "",
-                "contract_version": run.contract_version or "",
-                "channel": run.channel,
-                "execution_kind": run.execution_kind,
-                "execution_tier": run.execution_tier,
-                "execution_pattern": self.run_projector.public_execution_pattern(
-                    run.execution_pattern
-                ),
-                "data_classification": run.data_classification,
-                "profile_id": run.profile_id,
-            }
-            session.commit()
-
-        retry_input = input_payload if isinstance(input_payload, dict) else stored_input
-        if not retry_input:
-            raise RuntimeExecutionContractError(
-                "runtime.retry_input_required",
-                "nightly inspection retry requires the original batch input payload",
-            )
-
-        request = RuntimeRequest(
-            site_id=site_id,
-            ability_name=str(retry_run_context["ability_name"]),
-            ability_family=str(retry_run_context["ability_family"]),
-            canonical_run_id=str(retry_run_context["canonical_run_id"]),
-            skill_id=str(retry_run_context["skill_id"]),
-            workflow_id=str(retry_run_context["workflow_id"]),
-            contract_version=str(retry_run_context["contract_version"]),
-            channel=str(retry_run_context["channel"]),
-            execution_kind=str(retry_run_context["execution_kind"]),
-            execution_tier=str(retry_run_context["execution_tier"]),
-            execution_pattern=str(retry_run_context["execution_pattern"]),
-            data_classification=str(retry_run_context["data_classification"]),
-            storage_mode=str(policy.get("storage_mode") or RUNTIME_STORAGE_MODE_RESULT_ONLY),
-            timeout_seconds=runtime_int(policy.get("timeout_seconds")),
-            retry_max=runtime_int(policy.get("retry_max")),
-            retention_ttl=runtime_int(policy.get("retention_ttl")),
-            task_backend=self._dict_or_empty(policy.get("task_backend")),
-            profile_id=str(retry_run_context["profile_id"]),
-            input_payload=retry_input,
-            policy={},
-            idempotency_key=idempotency_key,
-            trace_id=trace_id,
-        )
-        return self.execute(request)
-
-    def get_nightly_inspection_observability(
-        self,
-        *,
-        site_id: str | None = None,
-        recent_minutes: int = 1440,
-        limit: int = 20,
-    ) -> dict[str, object]:
-        current_time = datetime.now(UTC)
-        recent_since = current_time - timedelta(minutes=max(1, recent_minutes))
-        max_items = max(1, min(100, limit))
-        with get_session(self.database_url) as session:
-            run_statement = select(RunRecord).where(
-                RunRecord.execution_kind == CLOUD_BATCH_RUNTIME_EXECUTION_KIND,
-                RunRecord.started_at >= recent_since,
-            )
-            if site_id:
-                run_statement = run_statement.where(RunRecord.site_id == site_id)
-            runs = list(
-                session.scalars(
-                    run_statement.order_by(
-                        RunRecord.started_at.desc(),
-                        RunRecord.run_id.desc(),
-                    ).limit(5000)
-                )
-            )
-            run_ids = [run.run_id for run in runs]
-            provider_calls = (
-                list(
-                    session.scalars(
-                        select(ProviderCallRecord)
-                        .where(ProviderCallRecord.run_id.in_(run_ids))
-                        .order_by(ProviderCallRecord.created_at.desc())
-                    )
-                )
-                if run_ids
-                else []
-            )
-            usage_events = (
-                list(
-                    session.scalars(
-                        select(UsageMeterEvent).where(
-                            UsageMeterEvent.run_id.in_(run_ids),
-                            UsageMeterEvent.created_at >= recent_since,
-                        )
-                    )
-                )
-                if run_ids
-                else []
-            )
-            session.commit()
-
-        status_counts: dict[str, int] = {}
-        for run in runs:
-            status_counts[run.status] = status_counts.get(run.status, 0) + 1
-        failed_runs = [run for run in runs if run.status == "failed"]
-        partial_runs = [
-            run
-            for run in runs
-            if isinstance(run.result_json, dict)
-            and str(run.result_json.get("status") or "") == "partially_succeeded"
-        ]
-        retryable_partial_runs = [
-            run
-            for run in partial_runs
-            if bool(
-                self._dict_or_empty(self._dict_or_empty(run.result_json).get("retry_guidance")).get(
-                    "retryable"
-                )
-            )
-        ]
-        provider_error_calls = [call for call in provider_calls if call.error_code]
-        metered_run_ids = {
-            str(event.run_id or "")
-            for event in usage_events
-            if str(event.run_id or "").strip() and event.meter_key == "runs"
-        }
-        run_cards = [
-            self._serialize_nightly_inspection_run_card(
-                run,
-                provider_calls=[call for call in provider_calls if call.run_id == run.run_id],
-            )
-            for run in runs[:max_items]
-        ]
-        alert_state = (
-            "error"
-            if failed_runs or provider_error_calls
-            else "warning"
-            if partial_runs
-            else "ok"
-            if runs
-            else "inactive"
-        )
-        return {
-            "contract_version": "nightly_site_inspection_observability.v1",
-            "filters": {
-                "site_id": site_id or "",
-                "recent_minutes": recent_minutes,
-                "limit": max_items,
-            },
-            "generated_at": self.run_projector.serialize_timestamp(current_time),
-            "window": {
-                "since": self.run_projector.serialize_timestamp(recent_since),
-                "until": self.run_projector.serialize_timestamp(current_time),
-            },
-            "totals": {
-                "runs": len(runs),
-                "status_counts": status_counts,
-                "partial_success_runs": len(partial_runs),
-                "retryable_partial_runs": len(retryable_partial_runs),
-                "provider_calls": len(provider_calls),
-                "provider_error_calls": len(provider_error_calls),
-                "usage_meter_events": len(usage_events),
-                "metered_run_coverage_rate": self._safe_ratio(
-                    len(metered_run_ids),
-                    len(runs),
-                ),
-            },
-            "alert_summary": {
-                "status": alert_state,
-                "primary_reason": (
-                    "failed_runs"
-                    if failed_runs
-                    else "provider_error_calls"
-                    if provider_error_calls
-                    else "partial_success_runs"
-                    if partial_runs
-                    else "healthy"
-                    if runs
-                    else "no_recent_runs"
-                ),
-                "suggested_action": (
-                    "inspect_failed_nightly_inspection_runs"
-                    if failed_runs or provider_error_calls
-                    else "review_partial_success_retry_guidance"
-                    if partial_runs
-                    else "continue_monitoring"
-                ),
-            },
-            "recent_runs": run_cards,
-            "boundary": {
-                "surface": "internal_operator_diagnostics",
-                "cloud_role": "runtime_detail",
-                "schedule_truth": "wordpress_local",
-                "proposal_truth": "magick_ai_core",
-                "final_write_truth": "wordpress_local",
-                "direct_wordpress_write": False,
-                "contains_prompt_or_result_payloads": False,
-            },
-        }
 
     def get_runtime_diagnostics_summary(
         self,
@@ -2524,9 +2018,9 @@ class RuntimeService:
             if run is None or (site_id and run.site_id != site_id):
                 raise RuntimeRunNotFoundError(run_id)
 
-            if run.execution_kind == BATCH_KIND:
+            if run.execution_kind == "media_derivative_batch":
                 raise RuntimeExecutionContractError(
-                    "runtime.repair_not_allowed", "media batch items use worker lease recovery"
+                    "runtime.repair_not_allowed", "media batches have been retired"
                 )
 
             before = self._serialize_runtime_diagnostic_run(run)
@@ -2999,19 +2493,10 @@ class RuntimeService:
                 error_message=f"{feature} is temporarily paused",
             )
             return
-        if run.ability_name in CLOUD_BATCH_RUNTIME_ABILITIES:
-            self._execute_cloud_batch_runtime_run(run, repository=repository)
-            return
         if run.execution_kind == "media_derivative":
             self.artifact_coordination_service.execute_media_derivative_run(
                 run, repository=repository,
             )
-            return
-        if run.ability_name in MEDIA_BATCH_PLAN_ABILITIES:
-            self._execute_media_batch_plan_run(run, repository=repository)
-            return
-        if run.ability_name in MEDIA_GOVERNANCE_AUDIT_ABILITIES:
-            self._execute_media_governance_audit_run(run, repository=repository)
             return
         if run.ability_name in IMAGE_CONTEXT_EVIDENCE_ABILITIES:
             self._execute_image_context_evidence_run(run, repository=repository)
@@ -3385,19 +2870,6 @@ class RuntimeService:
                     error.error_code,
                     error.message,
                 ) from error
-        if run.ability_name in AUDIO_GENERATION_ABILITIES:
-            try:
-                provider_output = artifacts.materialize_audio_generation_output(
-                    run,
-                    repository=repository,
-                    provider_output=provider_output,
-                )
-            except AudioArtifactMaterializationError as error:
-                raise ProviderOutputFinalizationError(
-                    error.error_code,
-                    error.message,
-                ) from error
-
         automatic_web_search = policy.get("automatic_web_search")
         connector_envelope = (
             finalization_context if isinstance(finalization_context, dict) else None
@@ -4205,314 +3677,6 @@ class RuntimeService:
             execute_run=self._execute_image_source_run,
         )
 
-    def _execute_media_batch_plan_request(
-        self,
-        request: RuntimeRequest,
-    ) -> RuntimeExecutionResponse:
-        self.contract_validator.validate_media_batch_plan_contract(request)
-        trace_id = request.trace_id or uuid4().hex
-        run_id = f"run_{uuid4().hex}"
-        merged_policy = self._build_media_batch_plan_policy(request)
-        request_fingerprint = self.run_lifecycle_service.build_request_fingerprint(
-            request,
-            merged_policy,
-        )
-
-        with get_session(self.database_url) as session:
-            repository = RuntimeRepository(session)
-            self._require_active_site(repository, request.site_id)
-
-            existing = self.run_lifecycle_service.get_idempotent_replay(
-                repository=repository,
-                site_id=request.site_id,
-                idempotency_key=request.idempotency_key,
-                request_fingerprint=request_fingerprint,
-            )
-            if existing is not None:
-                session.commit()
-                return self._build_execution_response(
-                    existing,
-                    repository=repository,
-                    idempotent_replay=True,
-                )
-
-            commercial_decision = self.commercial_service.authorize_runtime_request(
-                session=session,
-                site_id=request.site_id,
-                ability_family=request.ability_family,
-                channel=request.channel,
-                execution_kind=request.execution_kind,
-                execution_tier=request.execution_tier,
-                execution_pattern=request.execution_pattern,
-                data_classification=request.data_classification,
-                trace_id=trace_id,
-                idempotency_key=request.idempotency_key,
-                request_kind="execute",
-                run_id=run_id,
-                estimated_ai_credits=self._estimate_runtime_request_ai_credits(request),
-            )
-            self._enforce_batch_limits(
-                request=request,
-                commercial_decision=commercial_decision,
-            )
-            merged_policy = self._apply_commercial_policy_overrides(
-                merged_policy,
-                commercial_decision=commercial_decision,
-            )
-            storage_mode = self._get_storage_mode(merged_policy)
-            run = self.run_lifecycle_service.create_durable_run(
-                repository=repository,
-                command=RuntimeRunCreationCommand(
-                    run_id=run_id,
-                    site_id=request.site_id,
-                    account_id=str(commercial_decision.get("account_id") or "") or None,
-                    subscription_id=str(commercial_decision.get("subscription_id") or "") or None,
-                    plan_version_id=str(commercial_decision.get("plan_version_id") or "") or None,
-                    ability_name=request.ability_name,
-                    ability_family=request.ability_family,
-                    skill_id=request.skill_id,
-                    workflow_id=request.workflow_id,
-                    contract_version=request.contract_version,
-                    channel=request.channel,
-                    execution_kind=request.execution_kind,
-                    execution_tier=request.execution_tier,
-                    execution_pattern=request.execution_pattern,
-                    data_classification=request.data_classification,
-                    profile_id=request.profile_id or MEDIA_BATCH_PLAN_PROFILE_ID,
-                    canonical_run_id=request.canonical_run_id or None,
-                    status="running",
-                    idempotency_key=request.idempotency_key,
-                    request_fingerprint=request_fingerprint,
-                    trace_id=trace_id,
-                    input_json=self._prepare_input_for_storage(
-                        request.input_payload,
-                        storage_mode=storage_mode,
-                    ),
-                    execution_input_ciphertext=None,
-                    policy_json=merged_policy,
-                    selected_provider_id="media_batch_plan",
-                    selected_model_id="deterministic-intent-parser",
-                    selected_instance_id="cloud-runtime",
-                ),
-            )
-            self.commercial_service.record_run_acceptance(session=session, run=run)
-            self._execute_media_batch_plan_run(
-                run,
-                repository=repository,
-                input_payload=request.input_payload,
-            )
-            session.commit()
-            return self._build_execution_response(
-                run,
-                repository=repository,
-                idempotent_replay=False,
-            )
-
-    def _execute_media_governance_audit_request(
-        self,
-        request: RuntimeRequest,
-    ) -> RuntimeExecutionResponse:
-        self.contract_validator.validate_media_governance_audit_contract(request)
-        trace_id = request.trace_id or uuid4().hex
-        run_id = f"run_{uuid4().hex}"
-        merged_policy = self._build_media_governance_audit_policy(request)
-        request_fingerprint = self.run_lifecycle_service.build_request_fingerprint(
-            request,
-            merged_policy,
-        )
-
-        with get_session(self.database_url) as session:
-            repository = RuntimeRepository(session)
-            self._require_active_site(repository, request.site_id)
-
-            existing = self.run_lifecycle_service.get_idempotent_replay(
-                repository=repository,
-                site_id=request.site_id,
-                idempotency_key=request.idempotency_key,
-                request_fingerprint=request_fingerprint,
-            )
-            if existing is not None:
-                session.commit()
-                return self._build_execution_response(
-                    existing,
-                    repository=repository,
-                    idempotent_replay=True,
-                )
-
-            commercial_decision = self.commercial_service.authorize_runtime_request(
-                session=session,
-                site_id=request.site_id,
-                ability_family=request.ability_family,
-                channel=request.channel,
-                execution_kind=request.execution_kind,
-                execution_tier=request.execution_tier,
-                execution_pattern=request.execution_pattern,
-                data_classification=request.data_classification,
-                trace_id=trace_id,
-                idempotency_key=request.idempotency_key,
-                request_kind="execute",
-                run_id=run_id,
-                estimated_ai_credits=self._estimate_runtime_request_ai_credits(request),
-            )
-            self._enforce_batch_limits(
-                request=request,
-                commercial_decision=commercial_decision,
-            )
-            merged_policy = self._apply_commercial_policy_overrides(
-                merged_policy,
-                commercial_decision=commercial_decision,
-            )
-            storage_mode = self._get_storage_mode(merged_policy)
-            run = self.run_lifecycle_service.create_durable_run(
-                repository=repository,
-                command=RuntimeRunCreationCommand(
-                    run_id=run_id,
-                    site_id=request.site_id,
-                    account_id=str(commercial_decision.get("account_id") or "") or None,
-                    subscription_id=str(commercial_decision.get("subscription_id") or "") or None,
-                    plan_version_id=str(commercial_decision.get("plan_version_id") or "") or None,
-                    ability_name=request.ability_name,
-                    ability_family=request.ability_family,
-                    skill_id=request.skill_id,
-                    workflow_id=request.workflow_id,
-                    contract_version=request.contract_version,
-                    channel=request.channel,
-                    execution_kind=request.execution_kind,
-                    execution_tier=request.execution_tier,
-                    execution_pattern=request.execution_pattern,
-                    data_classification=request.data_classification,
-                    profile_id=request.profile_id or MEDIA_GOVERNANCE_AUDIT_PROFILE_ID,
-                    canonical_run_id=request.canonical_run_id or None,
-                    status="running",
-                    idempotency_key=request.idempotency_key,
-                    request_fingerprint=request_fingerprint,
-                    trace_id=trace_id,
-                    input_json=self._prepare_input_for_storage(
-                        request.input_payload,
-                        storage_mode=storage_mode,
-                    ),
-                    execution_input_ciphertext=None,
-                    policy_json=merged_policy,
-                    selected_provider_id="media_governance_audit",
-                    selected_model_id="deterministic-auditor",
-                    selected_instance_id="cloud-runtime",
-                ),
-            )
-            self.commercial_service.record_run_acceptance(session=session, run=run)
-            self._execute_media_governance_audit_run(
-                run,
-                repository=repository,
-                input_payload=request.input_payload,
-            )
-            session.commit()
-            return self._build_execution_response(
-                run,
-                repository=repository,
-                idempotent_replay=False,
-            )
-
-    def _execute_site_ops_analysis_request(
-        self,
-        request: RuntimeRequest,
-    ) -> RuntimeExecutionResponse:
-        self.contract_validator.validate_site_ops_analysis_contract(request)
-        trace_id = request.trace_id or uuid4().hex
-        run_id = f"run_{uuid4().hex}"
-        merged_policy = self._build_site_ops_analysis_policy(request)
-        request_fingerprint = self.run_lifecycle_service.build_request_fingerprint(
-            request,
-            merged_policy,
-        )
-
-        with get_session(self.database_url) as session:
-            repository = RuntimeRepository(session)
-            self._require_active_site(repository, request.site_id)
-
-            existing = self.run_lifecycle_service.get_idempotent_replay(
-                repository=repository,
-                site_id=request.site_id,
-                idempotency_key=request.idempotency_key,
-                request_fingerprint=request_fingerprint,
-            )
-            if existing is not None:
-                session.commit()
-                return self._build_execution_response(
-                    existing,
-                    repository=repository,
-                    idempotent_replay=True,
-                )
-
-            commercial_decision = self.commercial_service.authorize_runtime_request(
-                session=session,
-                site_id=request.site_id,
-                ability_family=request.ability_family,
-                channel=request.channel,
-                execution_kind=request.execution_kind,
-                execution_tier=request.execution_tier,
-                execution_pattern=request.execution_pattern,
-                data_classification=request.data_classification,
-                trace_id=trace_id,
-                idempotency_key=request.idempotency_key,
-                request_kind="execute",
-                run_id=run_id,
-                estimated_ai_credits=self._estimate_runtime_request_ai_credits(request),
-            )
-            self._enforce_batch_limits(
-                request=request,
-                commercial_decision=commercial_decision,
-            )
-            merged_policy = self._apply_commercial_policy_overrides(
-                merged_policy,
-                commercial_decision=commercial_decision,
-            )
-            storage_mode = self._get_storage_mode(merged_policy)
-            run = self.run_lifecycle_service.create_durable_run(
-                repository=repository,
-                command=RuntimeRunCreationCommand(
-                    run_id=run_id,
-                    site_id=request.site_id,
-                    account_id=str(commercial_decision.get("account_id") or "") or None,
-                    subscription_id=str(commercial_decision.get("subscription_id") or "") or None,
-                    plan_version_id=str(commercial_decision.get("plan_version_id") or "") or None,
-                    ability_name=request.ability_name,
-                    ability_family=request.ability_family,
-                    skill_id=request.skill_id,
-                    workflow_id=request.workflow_id,
-                    contract_version=request.contract_version,
-                    channel=request.channel,
-                    execution_kind=request.execution_kind,
-                    execution_tier=request.execution_tier,
-                    execution_pattern=request.execution_pattern,
-                    data_classification=request.data_classification,
-                    profile_id=request.profile_id or SITE_OPS_ANALYSIS_PROFILE_ID,
-                    canonical_run_id=request.canonical_run_id or None,
-                    status="running",
-                    idempotency_key=request.idempotency_key,
-                    request_fingerprint=request_fingerprint,
-                    trace_id=trace_id,
-                    input_json=self._prepare_input_for_storage(
-                        request.input_payload,
-                        storage_mode=storage_mode,
-                    ),
-                    execution_input_ciphertext=None,
-                    policy_json=merged_policy,
-                    selected_provider_id="site_ops_analysis",
-                    selected_model_id="deterministic-ops-analyzer-v1",
-                    selected_instance_id="cloud-runtime",
-                ),
-            )
-            self.commercial_service.record_run_acceptance(session=session, run=run)
-            self._execute_site_ops_analysis_run(
-                run,
-                repository=repository,
-                input_payload=request.input_payload,
-            )
-            session.commit()
-            return self._build_execution_response(
-                run,
-                repository=repository,
-                idempotent_replay=False,
-            )
 
     def _execute_image_context_evidence_request(
         self,
@@ -4799,170 +3963,6 @@ class RuntimeService:
             return media_recognition_next_window_start(policy, now=observed_at)
         return observed_at
 
-    def _execute_media_batch_plan_run(
-        self,
-        run: RunRecord,
-        *,
-        repository: RuntimeRepository,
-        input_payload: dict[str, Any] | None = None,
-    ) -> None:
-        if self.run_lifecycle_service.cancel_if_requested(
-            repository=repository,
-            run=run,
-        ):
-            return
-
-        payload = (
-            input_payload
-            if isinstance(input_payload, dict)
-            else self._get_execution_input_payload(run)
-        )
-        try:
-            execution = MediaBatchPlanService(self.settings).execute(
-                site_id=run.site_id,
-                ability_name=run.ability_name,
-                contract_version=run.contract_version or "",
-                input_payload=payload,
-                run_id=run.run_id,
-            )
-        except MediaBatchPlanContractViolation as error:
-            self.run_lifecycle_service.fail_run(
-                repository,
-                run,
-                error_code=error.error_code,
-                error_message=error.message,
-                provider_id="media_batch_plan",
-                model_id="deterministic-intent-parser",
-                instance_id="cloud-runtime",
-                fallback_used=False,
-            )
-            return
-
-        self.run_lifecycle_service.succeed_run(
-            repository,
-            run,
-            result_json=execution.result_json,
-            provider_id="media_batch_plan",
-            model_id="deterministic-intent-parser",
-            instance_id="cloud-runtime",
-            fallback_used=False,
-        )
-
-    def _execute_media_governance_audit_run(
-        self,
-        run: RunRecord,
-        *,
-        repository: RuntimeRepository,
-        input_payload: dict[str, Any] | None = None,
-    ) -> None:
-        if self.run_lifecycle_service.cancel_if_requested(
-            repository=repository,
-            run=run,
-        ):
-            return
-
-        payload = (
-            input_payload
-            if isinstance(input_payload, dict)
-            else self._get_execution_input_payload(run)
-        )
-        try:
-            execution = MediaGovernanceAuditService().execute(
-                site_id=run.site_id,
-                ability_name=run.ability_name,
-                contract_version=run.contract_version or "",
-                input_payload=payload,
-                run_id=run.run_id,
-            )
-        except MediaGovernanceAuditContractViolation as error:
-            self.run_lifecycle_service.fail_run(
-                repository,
-                run,
-                error_code=error.error_code,
-                error_message=error.message,
-                provider_id="media_governance_audit",
-                model_id="deterministic-auditor",
-                instance_id="cloud-runtime",
-                fallback_used=False,
-            )
-            return
-
-        self.run_lifecycle_service.succeed_run(
-            repository,
-            run,
-            result_json=execution.result_json,
-            provider_id="media_governance_audit",
-            model_id="deterministic-auditor",
-            instance_id="cloud-runtime",
-            fallback_used=False,
-        )
-
-    def _execute_site_ops_analysis_run(
-        self,
-        run: RunRecord,
-        *,
-        repository: RuntimeRepository,
-        input_payload: dict[str, Any] | None = None,
-    ) -> None:
-        if self.run_lifecycle_service.cancel_if_requested(
-            repository=repository,
-            run=run,
-        ):
-            return
-
-        payload = (
-            input_payload
-            if isinstance(input_payload, dict)
-            else self._get_execution_input_payload(run)
-        )
-        try:
-            execution = SiteOpsAnalysisService().execute(
-                site_id=run.site_id,
-                ability_name=run.ability_name,
-                contract_version=run.contract_version or "",
-                input_payload=payload,
-                run_id=run.run_id,
-            )
-        except SiteOpsAnalysisContractViolation as error:
-            self.run_lifecycle_service.fail_run(
-                repository,
-                run,
-                error_code=error.error_code,
-                error_message=error.message,
-                provider_id="site_ops_analysis",
-                model_id="deterministic-ops-analyzer-v1",
-                instance_id="cloud-runtime",
-                fallback_used=False,
-            )
-            return
-        except Exception:
-            logger.exception(
-                "site ops analysis runtime failed: run_id=%s site_id=%s trace_id=%s",
-                run.run_id,
-                run.site_id,
-                run.trace_id,
-            )
-            self.run_lifecycle_service.fail_run(
-                repository,
-                run,
-                error_code="site_ops_analysis.execution_failed",
-                error_message="site ops analysis runtime failed",
-                provider_id="site_ops_analysis",
-                model_id="deterministic-ops-analyzer-v1",
-                instance_id="cloud-runtime",
-                fallback_used=False,
-            )
-            return
-
-        self.run_lifecycle_service.succeed_run(
-            repository,
-            run,
-            result_json=execution.result_json,
-            provider_id="site_ops_analysis",
-            model_id="deterministic-ops-analyzer-v1",
-            instance_id="cloud-runtime",
-            fallback_used=False,
-        )
 
     def _execute_image_context_evidence_run(
         self,
@@ -5518,119 +4518,6 @@ class RuntimeService:
                     "image context evidence source artifact is unavailable",
                 ) from error
         return loaded
-
-    def _execute_cloud_batch_runtime_run(
-        self,
-        run: RunRecord,
-        *,
-        repository: RuntimeRepository,
-        input_payload: dict[str, Any] | None = None,
-    ) -> None:
-        if self.run_lifecycle_service.cancel_if_requested(
-            repository=repository,
-            run=run,
-        ):
-            return
-
-        started = perf_counter()
-        logger.info(
-            "cloud batch runtime started: run_id=%s site_id=%s trace_id=%s "
-            "ability_name=%s execution_kind=%s",
-            run.run_id,
-            run.site_id,
-            run.trace_id,
-            run.ability_name,
-            run.execution_kind,
-        )
-        payload = (
-            input_payload
-            if isinstance(input_payload, dict)
-            else self._get_execution_input_payload(run)
-        )
-        try:
-            execution = CloudBatchRuntimeService().execute(
-                site_id=run.site_id,
-                ability_name=run.ability_name,
-                contract_version=run.contract_version or "",
-                input_payload=payload,
-                run_id=run.run_id,
-            )
-        except CloudBatchRuntimeContractViolation as error:
-            latency_ms = max(0, int((perf_counter() - started) * 1000))
-            self.provider_execution_service.record_provider_call(
-                repository=repository,
-                run=run,
-                command=ProviderCallEvidenceCommand(
-                    provider_id="cloud_batch_runtime",
-                    model_id="deterministic-content-quality-v1",
-                    instance_id="cloud-runtime",
-                    region=self.settings.deployment_region,
-                    latency_ms=latency_ms,
-                    tokens_in=0,
-                    tokens_out=0,
-                    cost=0.0,
-                    retry_count=0,
-                    fallback_used=False,
-                    error_code=error.error_code,
-                ),
-            )
-            self.run_lifecycle_service.fail_run(
-                repository,
-                run,
-                error_code=error.error_code,
-                error_message=error.message,
-                provider_id="cloud_batch_runtime",
-                model_id="deterministic-content-quality-v1",
-                instance_id="cloud-runtime",
-                fallback_used=False,
-            )
-            logger.warning(
-                "cloud batch runtime failed: run_id=%s site_id=%s trace_id=%s "
-                "error_code=%s latency_ms=%s",
-                run.run_id,
-                run.site_id,
-                run.trace_id,
-                error.error_code,
-                latency_ms,
-            )
-            return
-        latency_ms = max(0, int((perf_counter() - started) * 1000))
-
-        self.provider_execution_service.record_provider_call(
-            repository=repository,
-            run=run,
-            command=ProviderCallEvidenceCommand(
-                provider_id="cloud_batch_runtime",
-                model_id="deterministic-content-quality-v1",
-                instance_id="cloud-runtime",
-                region=self.settings.deployment_region,
-                latency_ms=latency_ms,
-                tokens_in=0,
-                tokens_out=0,
-                cost=0.0,
-                retry_count=0,
-                fallback_used=False,
-            ),
-        )
-        self.run_lifecycle_service.succeed_run(
-            repository,
-            run,
-            result_json=execution.result_json,
-            provider_id="cloud_batch_runtime",
-            model_id="deterministic-content-quality-v1",
-            instance_id="cloud-runtime",
-            fallback_used=False,
-        )
-        logger.info(
-            "cloud batch runtime finished: run_id=%s site_id=%s trace_id=%s "
-            "result_status=%s worker_phase=%s latency_ms=%s",
-            run.run_id,
-            run.site_id,
-            run.trace_id,
-            execution.result_json.get("status"),
-            execution.result_json.get("worker_phase"),
-            latency_ms,
-        )
 
     def _execute_image_source_run(
         self,
@@ -6254,77 +5141,6 @@ class RuntimeService:
         }
         return policy
 
-    def _build_cloud_batch_runtime_policy(self, request: RuntimeRequest) -> dict[str, object]:
-        policy = self._apply_runtime_controls(request.policy, request)
-        policy["allow_fallback"] = False
-        if request.execution_pattern == "whole_run_offload":
-            task_backend = policy.get("task_backend")
-            if not isinstance(task_backend, dict) or not task_backend:
-                policy["task_backend"] = polling_queue_backend(CLOUD_BATCH_POLL_SECONDS)
-        policy["execution_contract"] = {
-            **build_base_execution_contract(request),
-            "profile_id": request.profile_id or CLOUD_BATCH_RUNTIME_PROFILE_ID,
-            "execution_pattern": request.execution_pattern,
-            "data_classification": request.data_classification,
-            "result_contract": "cloud_batch_runtime_result.v1",
-            "runtime_owner": "npcink-local-automation-runtime",
-            "cloud_role": "runtime_detail",
-            "final_writes": "core_proposal_required",
-            "direct_wordpress_write": False,
-            "task_backend": (
-                policy.get("task_backend") if isinstance(policy.get("task_backend"), dict) else {}
-            ),
-        }
-        return policy
-
-    def _build_media_batch_plan_policy(self, request: RuntimeRequest) -> dict[str, object]:
-        policy = self._apply_runtime_controls(request.policy, request)
-        policy["allow_fallback"] = False
-        policy["execution_contract"] = {
-            **build_base_execution_contract(request),
-            "profile_id": request.profile_id or MEDIA_BATCH_PLAN_PROFILE_ID,
-            "execution_pattern": request.execution_pattern,
-            "data_classification": request.data_classification,
-            "plan_contract": "media_derivative_batch_plan.v1",
-            "final_writes": "core_proposal_required",
-            "direct_wordpress_write": False,
-        }
-        return policy
-
-    def _build_media_governance_audit_policy(self, request: RuntimeRequest) -> dict[str, object]:
-        policy = self._apply_runtime_controls(request.policy, request)
-        policy["allow_fallback"] = False
-        policy["execution_contract"] = {
-            **build_base_execution_contract(request),
-            "profile_id": request.profile_id or MEDIA_GOVERNANCE_AUDIT_PROFILE_ID,
-            "execution_pattern": request.execution_pattern,
-            "data_classification": request.data_classification,
-            "result_contract": MEDIA_GOVERNANCE_AUDIT_RESULT_CONTRACT,
-            "cloud_role": "runtime_detail",
-            "inventory_owner": "local_wordpress_host",
-            "wordpress_write_owner": "npcink-abilities-toolkit",
-            "write_posture": "read_only",
-            "cloud_scan": False,
-            "direct_wordpress_write": False,
-        }
-        return policy
-
-    def _build_site_ops_analysis_policy(self, request: RuntimeRequest) -> dict[str, object]:
-        policy = self._apply_runtime_controls(request.policy, request)
-        policy["allow_fallback"] = False
-        policy["execution_contract"] = {
-            **build_base_execution_contract(request),
-            "profile_id": request.profile_id or SITE_OPS_ANALYSIS_PROFILE_ID,
-            "execution_pattern": request.execution_pattern,
-            "data_classification": SITE_OPS_ANALYSIS_DATA_CLASSIFICATION,
-            "result_contract": SITE_OPS_ANALYSIS_RESULT_CONTRACT,
-            "cloud_role": "runtime_detail",
-            "write_posture": "suggestion_only",
-            "direct_wordpress_write": False,
-            "core_proposal_created": False,
-            "cloud_scheduler_truth": False,
-        }
-        return policy
 
     def _build_image_context_evidence_policy(
         self,
@@ -6457,14 +5273,6 @@ class RuntimeService:
             if isinstance(items, list):
                 return len([item for item in items if isinstance(item, dict)])
             return max(0, runtime_int(input_payload.get("per_page")))
-        if feature_id == "nightly_site_inspection":
-            items = input_payload.get("items")
-            if isinstance(items, list):
-                return len([item for item in items if isinstance(item, dict)])
-            snapshot = input_payload.get("snapshot")
-            if isinstance(snapshot, dict) and isinstance(snapshot.get("items"), list):
-                return len([item for item in snapshot["items"] if isinstance(item, dict)])
-            return 0
         return 0
 
     def _resolve_batch_feature_id(self, request: RuntimeRequest) -> str:
@@ -6472,8 +5280,6 @@ class RuntimeService:
         if workflow_id in {"media_alt_completion", "media_nightly_image_optimize"}:
             return workflow_id
         ability_name = str(request.ability_name or "").strip()
-        if ability_name in CLOUD_BATCH_RUNTIME_ABILITIES:
-            return "nightly_site_inspection"
         if ability_name.endswith("/media_alt_completion"):
             return "media_alt_completion"
         if ability_name.endswith("/media_nightly_image_optimize"):
@@ -6794,69 +5600,6 @@ class RuntimeService:
             ),
             "finished_at": self.run_projector.serialize_timestamp(run.finished_at),
             "suggested_actions": self._build_runtime_suggested_actions(run),
-        }
-
-    def _serialize_nightly_inspection_run_card(
-        self,
-        run: RunRecord,
-        *,
-        provider_calls: list[ProviderCallRecord],
-    ) -> dict[str, object]:
-        result = run.result_json if isinstance(run.result_json, dict) else {}
-        summary = self._dict_or_empty(result.get("summary"))
-        nightly_run_detail = self._dict_or_empty(result.get("nightly_run_detail"))
-        operator_summary = self._dict_or_empty(nightly_run_detail.get("operator_summary"))
-        retry_guidance = self._dict_or_empty(result.get("retry_guidance"))
-        run_state = self.run_projector.build_run_state_payload(run, provider_calls)
-        return {
-            "run_id": run.run_id,
-            "canonical_run_id": run.canonical_run_id or "",
-            "site_id": run.site_id,
-            "status": run.status,
-            "result_status": str(result.get("status") or run.status),
-            "worker_phase": str(result.get("worker_phase") or ""),
-            "trace_id": run.trace_id,
-            "idempotency_key": run.idempotency_key or "",
-            "started_at": self.run_projector.serialize_timestamp(run.started_at),
-            "processing_started_at": self.run_projector.serialize_timestamp(
-                run.processing_started_at
-            ),
-            "finished_at": self.run_projector.serialize_timestamp(run.finished_at),
-            "error_code": run.error_code or "",
-            "error_message": run.error_message or "",
-            "summary": {
-                "items_scanned": runtime_int(summary.get("items_scanned")),
-                "items_succeeded": runtime_int(
-                    summary.get("items_succeeded"),
-                    default=runtime_int(summary.get("items_scanned")),
-                ),
-                "items_failed": runtime_int(summary.get("items_failed")),
-                "reviewable_count": runtime_int(operator_summary.get("reviewable_count")),
-                "blocked_count": runtime_int(operator_summary.get("blocked_count")),
-                "average_score": self._coerce_float(summary.get("average_score")) or 0.0,
-                "score_version": str(summary.get("score_version") or ""),
-            },
-            "retry_guidance": {
-                "available": bool(retry_guidance.get("available")),
-                "retryable": bool(retry_guidance.get("retryable")),
-                "retry_owner": str(retry_guidance.get("retry_owner") or "not_needed"),
-                "operator_next_action": str(
-                    retry_guidance.get("operator_next_action") or "review_morning_brief"
-                ),
-                "failed_action_ids": self._list_or_empty(retry_guidance.get("failed_action_ids"))[
-                    :10
-                ],
-                "resubmit_requires_new_idempotency_key": bool(retry_guidance.get("retryable")),
-            },
-            "run_state": run_state,
-            "core_handoff_summary": self._dict_or_empty(
-                nightly_run_detail.get("core_handoff_summary")
-            ),
-            "read_only_boundary": {
-                "cloud_role": "runtime_detail",
-                "cloud_scheduler_truth": False,
-                "direct_wordpress_write": False,
-            },
         }
 
     def _is_queued_run_stale(self, run: RunRecord, current_time: datetime) -> bool:

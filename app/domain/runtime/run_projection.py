@@ -12,7 +12,7 @@ from app.core.models import (
     ProviderCallRecord,
     RunRecord,
 )
-from app.domain.cloud_batch_runtime.contracts import CLOUD_BATCH_RUNTIME_ABILITIES
+from app.domain.runtime.availability import RETIRED_MARKERS
 from app.domain.runtime.models import (
     RUNTIME_STORAGE_MODE_RESULT_ONLY,
     RuntimeExecutionContext,
@@ -23,6 +23,13 @@ from app.domain.runtime.models import (
     runtime_int,
     uses_run_queue,
 )
+
+
+def _is_retired(run: RunRecord) -> bool:
+    return any(
+        str(marker or "").strip().lower() in RETIRED_MARKERS
+        for marker in (run.ability_name, run.execution_kind, run.profile_id, run.contract_version)
+    )
 
 
 class RuntimeRunProjector:
@@ -50,7 +57,7 @@ class RuntimeRunProjector:
 
         return RuntimeFailureDetails(
             error_stage=error_taxonomy.error_stage,
-            retryable=error_taxonomy.retryable,
+            retryable=error_taxonomy.retryable and not _is_retired(run),
             retry_exhausted=retry_exhausted,
         )
 
@@ -195,7 +202,8 @@ class RuntimeRunProjector:
             else {}
         )
         diagnostics = diagnostics if isinstance(diagnostics, dict) else {}
-        retryable = bool(
+        retired = _is_retired(run)
+        retryable = not retired and bool(
             result_state.get("retry", {}).get("retryable")
             if isinstance(result_state.get("retry"), dict)
             else failure_details.retryable
@@ -231,11 +239,7 @@ class RuntimeRunProjector:
                     failed_action_ids=failed_action_ids,
                 ),
                 "resubmit_requires_new_idempotency_key": retryable,
-                "retry_source": (
-                    "resubmit_runtime_execute_payload"
-                    if str(run.ability_name or "") in CLOUD_BATCH_RUNTIME_ABILITIES
-                    else "runtime_specific"
-                ),
+                "retry_source": "not_available" if retired else "runtime_specific",
             },
             "idempotency": {
                 "idempotency_key": run.idempotency_key or "",

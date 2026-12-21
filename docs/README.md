@@ -48,6 +48,8 @@ product work or override the current Phase 1 expansion freeze.
 | 接续 Admin 第1–7批功能审计、人工验收与有限清理 | [跨批次收口与验收交接 — 2026-11-03](history/engineering/2026/admin-functional-audit-batches-1-7-closeout-2026-11-03.md) — 58项修复逐项关联PR、契约和反例；第七批无新缺陷；人工/生产状态、Q01与保留工作树分开记录 |
 | 接续A01–E01历史、核销旧PR并查下一步 | [五会话综合对账与接续建议 — 2026-10-30](history/engineering/2026/five-chat-synthesis-and-next-stage-2026-10-30.md) — 精确会话身份、后继交付、证据缺口、价值优先顺序及归档回执；方法见[收尾规范§6](engineering/zero-backlog-closeout-efficiency-standard-v1.md#6-会话历史对账与经验入库)，不是新的生产或功能扩张授权 |
 | 判断是否走偏、哪些开发应暂停、何时恢复 | [Phase 1 编辑价值优先决定（2026-10-27）](engineering/phase-1-scope.md#value-first-development-decision-2026-10-27) — 当前问题、继续维护、新增开发冻结清单与恢复条件；保留既有销售/试用例外，不改变运行可用性 |
+| 规划 Cloud 内部运行时瘦身 | [Cloud Runtime Slimming Inventory — 2026-12-21](engineering/cloud-runtime-slimming-inventory-2026-12-21.md) — 暂停能力删除前的 Cloud/跨仓调用方盘点、保留边界与 API namespace 方向；当前仅为计划，不代表代码已删除 |
+| 查看暂停能力的文件级删除矩阵 | [Cloud Runtime Slimming Detail Matrix — 2026-12-21](engineering/cloud-runtime-slimming-detail-matrix-2026-12-21.md) — 路由、Domain、测试、共享依赖和跨仓调用方；只读盘点，不代表已删除 |
 | 判断 Cloud 能力接口的开发边界、暂停取舍和接入复测条件 | [Phase 1 能力开发边界与暂停取舍](engineering/phase-1-capability-development-boundary.md) — 复用 WordPress 原生入口与已有首次接入验收；区分停止扩张、运行暂停和继续维护 |
 | 查询管理后台哪些能力停止扩张、哪些接口仍须保留 | [管理后台精简与冻结原则（2026-12-02）](admin-feature-trim-decision-2026-12-02.md) — 微信预留、单位经济学、质量与专项观测、内部运维与跨仓历史读取；只记录取舍，不改变运行状态 |
 | 查白天模型接入优化的历史处置、真实编辑器证据与经验 | [模型接入与编辑器闭环收尾 — 2026-10-27](history/engineering/2026/model-provider-flow-closeout-and-lessons-2026-10-27.md) — 目录/参考来源、保存反馈、真实 Ollama 与 WordPress、费用和选择检查；保留中文质量及人类价值缺口，不代表生产或全历史清零 |
@@ -226,7 +228,7 @@ deleting the old decision history.
 - [运行诊断、审计证据与反馈质量审查 — 2026-10-29](history/engineering/2026/runtime-diagnostics-audit-2026-10-29.md) — 只读检查与 15 项修复建议，区分 M4 实测、本地夹具和环境阻塞；不是修复或生产验收。
 - [观测总览各 TAB 审查 — 2026-10-29](history/engineering/2026/observability-tabs-audit-2026-10-29.md) — 前序问题清单、范围与分批证据。
 - [观测总览 F06–F14 本地修复记录 — 2026-10-29](history/engineering/2026/observability-tabs-fixes-f06-f14-2026-10-29.md) — 本地验证及待补的 M4/集成状态。
-- [Internal AI Advisor](internal-ai-advisor-v1.md) — advisory read layer over Cloud service evidence; allowed and forbidden internal AI usage
+- [Internal AI Advisor](paused-capabilities/operations-advisor.md) — archived; no runtime entrypoint
 
 - [七会话 Phase 1 收口与协作经验 — 2026-10-24](history/engineering/2026/seven-chat-phase1-closeout-2026-10-24.md) — 七个会话的职责、证据分层、T2/M4 收口和可复用协作经验；不替代生产授权或 Phase 2 计划。
 - [七会话历史义务与资源处置：阶段检查点 — 2026-10-26](history/repository-hygiene/2026/seven-chat-historical-obligations-and-resource-disposition-2026-10-26.md) — 具名历史义务、恢复范围、保留资源与协作纠偏；记录当前阻塞和缺证，不是全历史清零或生产授权。

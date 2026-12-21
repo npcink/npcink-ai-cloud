@@ -35,19 +35,4 @@ for (const path of inspectedFiles) {
   );
 }
 
-const advisorSource = readFileSync(
-  fromFrontendRoot('src/app/admin/ai-advisor/page.tsx'),
-  'utf8'
-);
-assert.match(
-  advisorSource,
-  /<AdvisorEvaluationDetails onToggle=\{setEvaluationDetailsOpen\}>/,
-  'Advisor must keep secondary evaluation reads behind the explicit details disclosure'
-);
-assert.match(
-  advisorSource,
-  /Promise\.allSettled\(\[[\s\S]*loadHistory\(\)[\s\S]*loadValueMetrics/,
-  'Advisor must load history and value evidence only through the bounded details loader'
-);
-
 console.log('admin_shared_api_client_contract: ok');

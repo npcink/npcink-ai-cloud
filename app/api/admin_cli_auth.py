@@ -47,21 +47,19 @@ ADMIN_CLI_TOKEN_ID_PREFIX: Final = "admintok_"
 ADMIN_CLI_RATE_SCOPE_KIND: Final = "admin_cli_token"
 ADMIN_CLI_RATE_WINDOW_SECONDS: Final = 60
 ADMIN_CLI_AUDIT_SCOPE_KIND: Final = "admin_cli_token"
-ADMIN_CLI_SERVICE_PATH_PREFIX: Final = "/internal/service"
 ADMIN_CLI_LABEL_MAX_LENGTH: Final = 64
 
-# Read existing diagnostic summaries and audit metadata only. An HTTP GET is
-# not enough: advisor summary routes can dispatch a model when enabled.
+# Read existing diagnostic evidence and audit metadata only.
 _ADMIN_CLI_READONLY_PATHS: Final[frozenset[str]] = frozenset(
     {
-        "/admin/overview",
-        "/admin/runtime-telemetry",
-        "/admin/runtime-telemetry/runs",
-        "/admin/agent-feedback",
-        "/admin/editor-adoption",
-        "/admin/diagnostic-events",
-        "/audit-events",
-        "/audit-events/summary",
+        "/internal/admin/v1/overview",
+        "/internal/admin/v1/runtime-telemetry",
+        "/internal/admin/v1/runtime-telemetry/runs",
+        "/internal/admin/v1/agent-feedback",
+        "/internal/admin/v1/editor-adoption",
+        "/internal/admin/v1/diagnostic-events",
+        "/internal/service/audit-events",
+        "/internal/service/audit-events/summary",
     }
 )
 
@@ -97,19 +95,8 @@ def _isoformat(value: datetime | None) -> str | None:
     return _as_utc(value).isoformat().replace("+00:00", "Z")
 
 
-def _resolve_service_path(path: str) -> str | None:
-    trimmed = path.rstrip("/") or "/"
-    if trimmed == ADMIN_CLI_SERVICE_PATH_PREFIX:
-        return "/"
-    prefix = f"{ADMIN_CLI_SERVICE_PATH_PREFIX}/"
-    if trimmed.startswith(prefix):
-        return trimmed[len(ADMIN_CLI_SERVICE_PATH_PREFIX) :]
-    return None
-
-
 def is_admin_cli_readonly_path(path: str) -> bool:
-    service_path = _resolve_service_path(path)
-    return service_path in _ADMIN_CLI_READONLY_PATHS
+    return path in _ADMIN_CLI_READONLY_PATHS
 
 
 def _error_response(
@@ -236,7 +223,7 @@ def issue_admin_cli_token(
         token_id=token_id,
         actor_ref=created_by,
         method="POST",
-        path="/internal/service/admin/cli-tokens",
+        path="/internal/admin/v1/cli-tokens",
         payload={"label": normalized_label, "expires_at": _isoformat(expires_at)},
     )
     return {
@@ -277,7 +264,7 @@ def revoke_admin_cli_token(
         token_id=token_id,
         actor_ref=revoked_by,
         method="POST",
-        path=f"/internal/service/admin/cli-tokens/{token_id}/revoke",
+        path=f"/internal/admin/v1/cli-tokens/{token_id}/revoke",
     )
     return {"token_id": token_id, "status": ADMIN_API_TOKEN_STATUS_REVOKED}
 
@@ -357,15 +344,18 @@ def authorize_admin_cli_readonly_request(
             message="route is not exposed to read-only CLI tokens",
         )
 
-    service_path = _resolve_service_path(request.url.path)
-    if service_path == "/audit-events" and "include_payload" in request.query_params:
+    service_path = request.url.path
+    if (
+        service_path == "/internal/service/audit-events"
+        and "include_payload" in request.query_params
+    ):
         return _error_response(
             request,
             status_code=403,
             error_code="auth.admin_cli_token_audit_payload_forbidden",
             message="CLI tokens can read audit metadata only; omit include_payload",
         )
-    if service_path == "/admin/agent-feedback" and (
+    if service_path == "/internal/admin/v1/agent-feedback" and (
         set(request.query_params) - {"window_hours", "site_id"}
     ):
         return _error_response(

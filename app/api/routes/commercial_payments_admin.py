@@ -22,7 +22,7 @@ from app.domain.commercial.admin_payments import (
 )
 from app.domain.commercial.errors import CommercialServiceError
 
-router = APIRouter(prefix="/admin", tags=["service"])
+router = APIRouter(prefix="", tags=["service"])
 
 
 class AdminFullRefundPayload(BaseModel):

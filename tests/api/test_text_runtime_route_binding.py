@@ -485,7 +485,7 @@ def test_native_text_static_preflight_before_commercial_acceptance(
             current = {"expected_connection_updated_at": connection.updated_at.isoformat(),
                        "expected_model_revision": model.revision}
         result = client.put(
-            "/internal/service/admin/provider-connections/openai/text-price",
+            "/internal/admin/v1/provider-connections/openai/text-price",
             headers=build_internal_headers(idempotency_key=name),
             json={
                 **current,
@@ -505,7 +505,7 @@ def test_native_text_static_preflight_before_commercial_acceptance(
     if controlled_write:
         monkeypatch.setattr(services.settings, "internal_auth_token", TEST_INTERNAL_AUTH_TOKEN)
         saved = client.patch(
-            "/internal/service/admin/service-settings/provider-account-spend-budget",
+            "/internal/admin/v1/service-settings/provider-account-spend-budget",
             headers=build_internal_headers(idempotency_key="published-budget"),
             json={"expected_revision": None, "providers": [{"provider_id": "openai", **limits}]},
         )

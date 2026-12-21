@@ -8,7 +8,7 @@ SUMMARY = "Operator overview"
 SPECS: tuple[CommandSpec, ...] = (
     CommandSpec(
         "",
-        "/admin/overview",
+        "/internal/admin/v1/overview",
         "Operational overview and readiness summary",
         (
             ArgSpec(

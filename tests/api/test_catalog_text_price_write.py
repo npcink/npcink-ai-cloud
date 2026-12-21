@@ -51,7 +51,7 @@ from tests.conftest import build_internal_headers, seed_site_auth
 from tests.domain.test_provider_budget_postgres import disposable_pg as disposable_pg
 from tests.domain.test_provider_budget_postgres import disposable_pg_schema as disposable_pg_schema
 
-PRICE = "/internal/service/admin/provider-connections/fixture_beta/text-price"
+PRICE = "/internal/admin/v1/provider-connections/fixture_beta/text-price"
 
 
 def _prepare_quote(url):

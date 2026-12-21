@@ -15,7 +15,7 @@ from tests.conftest import build_internal_headers
 
 RELEASED = datetime(2026, 7, 1, 12, 34, 56, 123456, tzinfo=UTC)
 SITE_ID = "site_confirmation"
-BASE = f"/internal/service/admin/sites/{SITE_ID}"
+BASE = f"/internal/admin/v1/sites/{SITE_ID}"
 
 
 def seed_site(database_url: str, *, status: str = "archived") -> None:

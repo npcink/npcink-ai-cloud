@@ -24,7 +24,6 @@ from app.core.models import (
     RunRecord,
     Site,
 )
-from app.domain.audio_generation.artifacts import AudioArtifactMaterializationConfig
 from app.domain.image_generation.materialization import ImageGenerationMaterializationConfig
 from app.domain.media_artifacts import LocalVolumeArtifactStore
 from app.domain.media_derivatives.artifacts import ValidatedImageUpload
@@ -357,10 +356,10 @@ def _seed_artifact(
 
 
 def test_artifact_coordination_config_is_frozen() -> None:
-    config = RuntimeArtifactCoordinationConfig(audio_artifact_ttl_minutes=9)
+    config = RuntimeArtifactCoordinationConfig(image_generation_artifact_ttl_minutes=9)
 
     with pytest.raises(FrozenInstanceError):
-        config.audio_artifact_ttl_minutes = 10  # type: ignore[misc]
+        config.image_generation_artifact_ttl_minutes = 10  # type: ignore[misc]
 
 
 def test_enqueue_media_job_run_uses_injected_dependencies_and_exact_command(
@@ -369,8 +368,6 @@ def test_enqueue_media_job_run_uses_injected_dependencies_and_exact_command(
     controller = RecordingRunController()
     dependencies = RecordingCoordinationDependencies(database_url)
     config = RuntimeArtifactCoordinationConfig(
-        media_derivative_batch_default_chunk_size=6,
-        media_derivative_batch_max_chunk_size=12,
         media_derivative_site_queued_limit=20,
         media_derivative_site_running_limit=2,
     )
@@ -408,12 +405,6 @@ def test_enqueue_media_job_run_uses_injected_dependencies_and_exact_command(
             "max_width": 1200,
             "quality": 82,
             "source_media_type": "image",
-        },
-        "batch_context": {
-            "batch_id": "batch-alpha",
-            "item_index": "2",
-            "item_count": "invalid",
-            "explicit_avif": True,
         },
         "result_ttl_minutes": 13,
     }
@@ -481,18 +472,9 @@ def test_enqueue_media_job_run_uses_injected_dependencies_and_exact_command(
         "media_derivative": {
             "target_format": "avif",
             "source_media_type": "image",
-            "batch_context": {
-                "batch_id": "batch-alpha",
-                "item_index": 2,
-                "item_count": 1,
-                "chunk_size": 6,
-                "explicit_avif": True,
-            },
-            "governance": {},
             "limits": {
                 "site_queued": 20,
                 "site_running": 2,
-                "batch_max_chunk_size": 12,
             },
             "write_posture": "artifact_only",
             "direct_wordpress_write": False,
@@ -930,26 +912,11 @@ def test_execute_media_derivative_domain_failure_preserves_result_and_metric(
         assert metric.artifact_id is None
 
 
-def test_audio_and_image_generation_wrappers_delegate_with_frozen_config(
+def test_image_generation_wrapper_delegate_with_frozen_config(
     database_url: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     captured: dict[str, object] = {}
-
-    def fake_audio_materialization(
-        *,
-        session: Any,
-        run: RunRecord,
-        result_json: dict[str, Any],
-        config: AudioArtifactMaterializationConfig,
-        artifact_store: Any,
-    ) -> dict[str, Any]:
-        captured["audio_session"] = session
-        captured["audio_run"] = run
-        captured["audio_input"] = result_json
-        captured["audio_config"] = config
-        captured["artifact_store"] = artifact_store
-        return {"audio": "materialized"}
 
     def fake_image_materialization(
         *,
@@ -970,18 +937,10 @@ def test_audio_and_image_generation_wrappers_delegate_with_frozen_config(
 
     monkeypatch.setattr(
         artifact_coordination,
-        "materialize_audio_generation_candidates",
-        fake_audio_materialization,
-    )
-    monkeypatch.setattr(
-        artifact_coordination,
         "materialize_image_generation_candidates",
         fake_image_materialization,
     )
     config = RuntimeArtifactCoordinationConfig(
-        audio_artifact_ttl_minutes=9,
-        audio_artifact_max_bytes=1234,
-        audio_artifact_download_timeout_seconds=2.5,
         image_generation_artifact_ttl_minutes=7,
         image_generation_max_image_bytes=5678,
         image_generation_max_run_bytes=6789,
@@ -992,34 +951,19 @@ def test_audio_and_image_generation_wrappers_delegate_with_frozen_config(
     with get_session(database_url) as session:
         repository = RuntimeRepository(session)
         run = _create_run(repository, run_id="run_artifact_wrappers")
-        audio_input = {"artifact_type": "audio_generation_candidates"}
         image_input = {"artifact_type": "image_generation_candidates"}
         image_candidates = (
             ProviderMediaCandidate(index=1, content_bytes=b"image"),
         )
 
-        assert service.materialize_audio_generation_output(
-            run,
-            repository=repository,
-            provider_output=audio_input,
-        ) == {"audio": "materialized"}
         assert service.materialize_image_generation_output(
             run,
             repository=repository,
             provider_output=image_input,
             media_candidates=image_candidates,
         ) == {"image": "materialized"}
-        assert captured["audio_session"] is session
-        assert captured["audio_run"] is run
-        assert captured["audio_input"] is audio_input
-        assert captured["audio_config"] == AudioArtifactMaterializationConfig(
-            ttl_minutes=9,
-            max_bytes=1234,
-            timeout_seconds=2.5,
-            allowed_hosts=(),
-        )
         assert captured["image_session"] is session
-        assert captured["image_store"] is captured["artifact_store"]
+        assert captured["image_store"] is service.dependencies.artifact_store
         assert captured["image_run"] is run
         assert captured["image_candidates"] is image_candidates
         assert captured["image_input"] is image_input
@@ -1074,4 +1018,3 @@ def test_artifact_coordination_module_and_runtime_facade_keep_boundaries() -> No
     )
     assert not {call for call in forbidden_service_calls if call in service_source}
     assert "except ImageGenerationArtifactMaterializationError as error:" in service_source
-    assert "except AudioArtifactMaterializationError as error:" in service_source

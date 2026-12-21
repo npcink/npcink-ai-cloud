@@ -2072,9 +2072,6 @@ def test_baseline_scripts_lock_migration_and_schema_checks() -> None:
         "retention_cleanup",
         "plugin_observability_cleanup",
         "usage_rollup",
-        "router_diagnostics_summary",
-        "latency_probe_summary",
-        "alert_provider_degradation",
         "provider_health_scan",
         "artifact_cleanup",
         "artifact_inventory_reconciliation",
@@ -2704,7 +2701,9 @@ def test_release_gate_documents_current_cloud_blockers() -> None:
     assert "Do not persist this file in CI artifacts" in release_smoke_env_example
     assert "skips requesting a replacement code" in release_smoke_env_example
     assert release_smoke_script.count('"Origin: ${BASE_URL%/}"') >= 3
-    assert release_smoke_script.count('"data.principal_id"') >= 3
+    identity_check = 'npcink_ai_cloud_portal_session_matches "${HTTP_BODY}" "${MEMBER_EMAIL}"'
+    assert release_smoke_script.count(identity_check) == 3
+    assert '"data.principal_id" "admin session' in release_smoke_script
     assert '"data.member_ref"' not in release_smoke_script
     assert '"data.platform_admin_ref"' not in release_smoke_script
     assert "200 | 303" in release_smoke_script

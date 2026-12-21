@@ -19,7 +19,7 @@ from app.domain.provider_connections.service import (
 from tests.api.service_routes_test_support import _build_client
 from tests.conftest import build_internal_headers
 
-BASE = "/internal/service/admin/provider-connections"
+BASE = "/internal/admin/v1/provider-connections"
 PAYLOAD = {
     "connection_id": "bound_cost",
     "provider_id": "deepseek",

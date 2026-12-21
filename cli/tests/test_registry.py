@@ -9,14 +9,14 @@ from npcink_cli.commands import DOMAINS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_PATHS = {
-    "overview": "/admin/overview",
-    "diagnostics runtime": "/admin/runtime-telemetry",
-    "diagnostics runs": "/admin/runtime-telemetry/runs",
-    "diagnostics events": "/admin/diagnostic-events",
-    "diagnostics adoption": "/admin/editor-adoption",
-    "diagnostics feedback": "/admin/agent-feedback",
-    "audit events": "/audit-events",
-    "audit summary": "/audit-events/summary",
+    "overview": "/internal/admin/v1/overview",
+    "diagnostics runtime": "/internal/admin/v1/runtime-telemetry",
+    "diagnostics runs": "/internal/admin/v1/runtime-telemetry/runs",
+    "diagnostics events": "/internal/admin/v1/diagnostic-events",
+    "diagnostics adoption": "/internal/admin/v1/editor-adoption",
+    "diagnostics feedback": "/internal/admin/v1/agent-feedback",
+    "audit events": "/internal/service/audit-events",
+    "audit summary": "/internal/service/audit-events/summary",
 }
 
 
@@ -49,7 +49,10 @@ def test_commands_match_the_server_allowlist_and_actual_filters() -> None:
                     and isinstance(route.args[0], ast.Constant)
                     and isinstance(route.args[0].value, str)
                 ):
-                    get_args[route.args[0].value] = {arg.arg for arg in handler.args.args}
+                    assert isinstance(route.func.value, ast.Name)
+                    prefix = {"router": "/internal/service", "admin_router": "/internal/admin/v1"}
+                    path = prefix[route.func.value.id] + route.args[0].value
+                    get_args[path] = {arg.arg for arg in handler.args.args}
     for name, spec in specs.items():
         filters = {arg.query_key for arg in spec.args}
         filters.update(key for arg in spec.args for key, _ in arg.fixed_query)

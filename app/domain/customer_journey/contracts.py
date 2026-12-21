@@ -2,16 +2,13 @@ from __future__ import annotations
 
 CUSTOMER_JOURNEY_CONTRACT_VERSION = "customer_journey_event.v1"
 
-ALLOWED_SURFACES = frozenset({"portal", "wordpress_editor"})
+ALLOWED_SURFACES = frozenset({"wordpress_editor"})
 ALLOWED_JOURNEYS = frozenset(
     {
-        "login",
-        "site_connect",
         "title_generation",
         "summary_generation",
         "rewrite",
         "save",
-        "support",
     }
 )
 ALLOWED_STEPS = frozenset(

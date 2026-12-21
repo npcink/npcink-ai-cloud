@@ -414,7 +414,7 @@ def seed_verified_capability_evidence_for_catalog(database_url: str) -> None:
             CatalogRepository(session).list_enabled_provider_connections()
         )
         for instance in session.query(CatalogInstance).all():
-            for capability in ("vision", "embedding", "image_generation", "audio_generation"):
+            for capability in ("vision", "embedding", "image_generation"):
                 route_fingerprint = capability_route_fingerprint(
                     capability=capability, instance=instance, route_identities=routes,
                 )

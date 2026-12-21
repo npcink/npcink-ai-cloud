@@ -22,7 +22,7 @@ from app.domain.commercial.customer_notifications import (
 )
 from app.domain.commercial.errors import CommercialServiceError
 
-router = APIRouter(prefix="/admin/customer-notifications", tags=["service"])
+router = APIRouter(prefix="/customer-notifications", tags=["service"])
 NoticeId = Annotated[str, StringConstraints(pattern=r"^notice_[a-f0-9]{32}$")]
 AccountId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=191)]
 

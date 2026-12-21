@@ -20,7 +20,6 @@ from .query import query_params, verify_window
 from .specs import CommandSpec
 
 KeychainLookup = Callable[[str], str] | None
-SERVICE_PATH_PREFIX = "/internal/service"
 
 
 @dataclass(slots=True)
@@ -97,7 +96,7 @@ def _capabilities(args: argparse.Namespace) -> int:
                 {
                     "command": f"{module.DOMAIN} {spec.name}".rstrip(),
                     "summary": spec.summary,
-                    "path": SERVICE_PATH_PREFIX + spec.path,
+                    "path": spec.path,
                     "method": CONTRACT_METHOD,
                     "arguments": [
                         {
@@ -158,7 +157,7 @@ def _execute(spec: CommandSpec, context: RuntimeContext, args: argparse.Namespac
         keychain_lookup=context.keychain_lookup,
     )
     client = ApiClient(base_url, token, context.transport, timeout=getattr(args, "timeout", 30.0))
-    request_path = f"{SERVICE_PATH_PREFIX}{spec.path}"
+    request_path = spec.path
     envelope = client.get(request_path, params)
     verify_window(envelope, params)
     command = str(getattr(args, "domain", ""))

@@ -45,7 +45,7 @@ another reservation or authorize another send. A provider timeout or unknown
 response retains the conservative reservation; this is not supplier billing
 or automated reconciliation.
 
-The existing `PATCH /internal/service/admin/service-settings/provider-account-spend-budget`
+The existing `PATCH /internal/admin/v1/service-settings/provider-account-spend-budget`
 accepts only explicit CNY limits and the `expected_revision` from GET (`null`
 only for initial creation). Example request:
 

@@ -1,10 +1,8 @@
 # Npcink AI Cloud
 
-SEO/AEO/GEO specialist runtime tasks are temporarily paused from 2026-10-18.
-New specialist requests fail before Provider execution, including the legacy
-and task-contract paths. Ordinary titles, excerpts, summaries, translation,
-slug suggestions, ALT and other general runtime remain supported. Existing
-records are retained; ownership permission below does not enable paused tasks.
+Dedicated specialist task IDs are retired, even with a projected task contract.
+WordPress decides which native features to expose. Standard text calls use
+`text_generation`; ALT and editorial notes still have bounded adapters.
 
 Npcink AI Cloud is the hosted runtime enhancement layer for Npcink AI. It
 owns hosted execution, provider adapters, usage and entitlement evidence,
@@ -14,17 +12,24 @@ It is not a second WordPress control plane, ability registry, workflow
 registry, prompt/preset source of truth, approval system, or final WordPress
 write owner.
 
-Operations Advisor is temporarily paused. New analysis and summary actions are
-unavailable; historical summary records remain readable through authenticated
-support interfaces. See [reversible pauses](docs/reversible-feature-pauses-v1.md).
+For internal development cleanup, Cloud is being narrowed to generic runtime
+execution, Provider/model access, usage/entitlement evidence and bounded
+operator/customer projections. WordPress AI / Ability owns editor task semantics
+(title, summary, translation, slug, ALT and rewrite); those names are caller
+metadata, not separate Cloud product services. See [Cloud Runtime Ownership](docs/engineering/cloud-runtime-ownership-v1.md) and the [runtime slimming inventory](docs/engineering/cloud-runtime-slimming-inventory-2026-12-21.md).
 
-Cloud nightly inspection, site-operations analysis, article audio generation,
-media optimization/derivative jobs, batch derivative planning and media governance
-audit are temporarily paused. Their product entrypoints are withdrawn and new
-execution, retry and queued work are rejected before Provider/processing work.
-Historical results, adopted media, backup recovery, retention and ordinary text,
-image, ALT, Site Knowledge and search services remain available. These source
-changes require separate deployment before they change production behavior.
+Operations Advisor and Portal AI insights have been removed, including history
+and review APIs. See [archived design](docs/paused-capabilities/operations-advisor.md).
+
+Cloud nightly inspection and site-operations execution have been removed.
+The [inspection history list](docs/paused-capabilities/nightly-inspection-site-operations.md) and dedicated audio probes are removed. Generic reads by run ID remain.
+See the [analytics caller inventory](docs/paused-capabilities/analytics-read-paths.md) for removed and retained statistics endpoints.
+Article narration, media batch planning, processing and governance execution
+have also been removed. See the [technical archive](docs/paused-capabilities/README.md).
+Single-image save-as-new, authenticated media delivery and lifecycle cleanup remain.
+Other advanced image transformations and WordPress image editing remain paused.
+The local candidate uses `/internal/admin/v1/*` for Admin APIs and `/v1/catalog/models`
+for the public model list. Browser URLs are unchanged. Deployment is separate.
 
 ## Current Focus
 
@@ -80,6 +85,10 @@ Start with:
 - [Single-Session Worktree Lifecycle](docs/single-session-worktree-lifecycle-v1.md)
 - [Parallel AI Collaboration Standard](docs/parallel-ai-collaboration-standard-v1.md) — read only when the operator explicitly enables multi-session work
 - [Cloud Content Generation Boundary](docs/cloud-content-generation-boundary-v1.md)
+- [Cloud Runtime Ownership](docs/engineering/cloud-runtime-ownership-v1.md)
+- [Cloud API Namespace](docs/engineering/cloud-api-namespace-v1.md)
+- [Cloud Runtime Slimming Inventory — 2026-12-21](docs/engineering/cloud-runtime-slimming-inventory-2026-12-21.md)
+- [Paused Capability Archive](docs/paused-capabilities/README.md)
 - [Cloud Production Release Policy](docs/cloud-production-release-policy-v1.md)
 - [M4 Preview AI Development Standard](docs/m4-preview-ai-development-standard-v1.md)
 - [Internal New-User Readiness Gate](docs/internal-new-user-readiness-gate-v1.md)

@@ -58,7 +58,7 @@ def test_site_billing_reads_period_once_for_all_sections(
         return aggregate(events, by_family=by_family)
 
     monkeypatch.setattr(service, "_aggregate_accounting_costs", collect_aggregate)
-    path = "/internal/service/admin/sites/site_alpha"
+    path = "/internal/admin/v1/sites/site_alpha"
     with client:
         assert client.get(path).status_code == 401
         engine = get_engine(url)

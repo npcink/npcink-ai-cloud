@@ -149,12 +149,11 @@ def test_catalog_routes_return_seeded_models(tmp_path: Path) -> None:
     dispose_engine(database_url)
 
 
-@pytest.mark.parametrize("route", ["models", "platform-models"])
 @pytest.mark.parametrize("profile", [
     "text.ai", "text.economy", "text.balanced", "text.quality", "text.free-gpt55",
 ])
 def test_catalog_routes_support_recommended_profile_filter(
-    tmp_path: Path, route: str, profile: str,
+    tmp_path: Path, profile: str,
 ) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
@@ -170,7 +169,7 @@ def test_catalog_routes_support_recommended_profile_filter(
     )
     client = TestClient(create_app(CloudServices(settings=settings)))
 
-    path = f"/v1/catalog/{route}"
+    path = "/v1/catalog/models"
     response = client.get(
         path,
         params={"recommended_for": profile},
@@ -198,8 +197,7 @@ def test_catalog_routes_support_recommended_profile_filter(
     dispose_engine(database_url)
 
 
-@pytest.mark.parametrize("route", ["models", "platform-models"])
-def test_catalog_detail_accepts_exact_namespaced_ids(tmp_path: Path, route: str) -> None:
+def test_catalog_detail_accepts_exact_namespaced_ids(tmp_path: Path) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     model_id = "qwen/Qwen/Max"
@@ -211,7 +209,7 @@ def test_catalog_detail_accepts_exact_namespaced_ids(tmp_path: Path, route: str)
     client = TestClient(create_app(CloudServices(settings=Settings(
         _env_file=None, environment="test", database_url=database_url,
     ))))
-    root = f"/v1/catalog/{route}"
+    root = "/v1/catalog/models"
     assert client.get(f"{root}/", follow_redirects=False).status_code == 307
     for value, status in [(model_id, 200), ("qwen/qwen/Max", 404), ("Max", 404)]:
         path = f"{root}/{value}"
@@ -223,7 +221,7 @@ def test_catalog_detail_accepts_exact_namespaced_ids(tmp_path: Path, route: str)
     dispose_engine(database_url)
 
 
-def test_catalog_platform_model_alias_routes_match_models_surface(tmp_path: Path) -> None:
+def test_catalog_models_and_revision_use_canonical_paths(tmp_path: Path) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     CatalogService(database_url).refresh_catalog()
@@ -251,28 +249,28 @@ def test_catalog_platform_model_alias_routes_match_models_surface(tmp_path: Path
     client = TestClient(create_app(CloudServices(settings=settings)))
 
     list_response = client.get(
-        "/v1/catalog/platform-models",
+        "/v1/catalog/models",
         headers=build_auth_headers(
             "GET",
-            "/v1/catalog/platform-models",
+            "/v1/catalog/models",
             site_id="site_catalog",
             trace_id="tracecatalogplatform001000000",
         ),
     )
     detail_response = client.get(
-        "/v1/catalog/platform-models/gpt-4.1-mini",
+        "/v1/catalog/models/gpt-4.1-mini",
         headers=build_auth_headers(
             "GET",
-            "/v1/catalog/platform-models/gpt-4.1-mini",
+            "/v1/catalog/models/gpt-4.1-mini",
             site_id="site_catalog",
             trace_id="tracecatalogplatform002000000",
         ),
     )
     revision_response = client.get(
-        "/v1/catalog/platform-models/revision",
+        "/v1/catalog/revision",
         headers=build_auth_headers(
             "GET",
-            "/v1/catalog/platform-models/revision",
+            "/v1/catalog/revision",
             site_id="site_catalog",
             trace_id="tracecatalogplatform003000000",
         ),
@@ -287,24 +285,25 @@ def test_catalog_platform_model_alias_routes_match_models_surface(tmp_path: Path
     assert list_response.json()["data"]["platform_models"]["surface"] == "platform_models"
     assert detail_response.json()["data"]["platform_model"]["surface"] == "platform_models"
 
-    for alias in ("models", "platform-models"):
-        path = f"/v1/catalog/{alias}"
-        detail = f"{path}/fixture/cny"
-        listed = client.get(path, headers=build_auth_headers("GET", path, site_id="site_catalog"))
-        loaded = client.get(
-            detail, headers=build_auth_headers("GET", detail, site_id="site_catalog"),
-        )
-        assert loaded.status_code == listed.status_code == 200
-        items = listed.json()["data"]["items"]
-        item = next(row for row in items if row["model_id"] == "fixture/cny")
-        assert "quote-private-marker" not in listed.text + loaded.text
-        assert item[TEXT_PRICE_CNY] == loaded.json()["data"][TEXT_PRICE_CNY] == {
-            "unit": "per_million_tokens_cny", "status": "ready", "is_free": False,
-            "rates": {"price_input": 2, "price_output": 8,
-                      "price_cache_read": None, "price_cache_write": None},
-        }
-        for model in (item, loaded.json()["data"]):
-            assert not {"price_input", "price_output"} & model.keys()
+    for suffix in ("", "/revision", "/gpt-4.1-mini"):
+        assert client.get("/v1/catalog/platform-models" + suffix).status_code == 404
+    path = "/v1/catalog/models"
+    detail = f"{path}/fixture/cny"
+    listed = client.get(path, headers=build_auth_headers("GET", path, site_id="site_catalog"))
+    loaded = client.get(
+        detail, headers=build_auth_headers("GET", detail, site_id="site_catalog"),
+    )
+    assert loaded.status_code == listed.status_code == 200
+    items = listed.json()["data"]["items"]
+    item = next(row for row in items if row["model_id"] == "fixture/cny")
+    assert "quote-private-marker" not in listed.text + loaded.text
+    assert item[TEXT_PRICE_CNY] == loaded.json()["data"][TEXT_PRICE_CNY] == {
+        "unit": "per_million_tokens_cny", "status": "ready", "is_free": False,
+        "rates": {"price_input": 2, "price_output": 8,
+                  "price_cache_read": None, "price_cache_write": None},
+    }
+    for model in (item, loaded.json()["data"]):
+        assert not {"price_input", "price_output"} & model.keys()
 
     dispose_engine(database_url)
 
@@ -519,7 +518,7 @@ def test_internal_portal_email_test_sends_message(tmp_path: Path) -> None:
         )
     )
     public_response = client.patch(
-        "/internal/service/admin/service-settings/portal-public",
+        "/internal/admin/v1/service-settings/portal-public",
         json={"public_base_url": "https://cloud.example.com"},
         headers=build_internal_headers(
             internal_token=TEST_INTERNAL_AUTH_TOKEN,

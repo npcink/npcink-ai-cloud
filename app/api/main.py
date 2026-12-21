@@ -36,6 +36,7 @@ from app.api.routes.portal_totp import router as portal_totp_router
 from app.api.routes.portal_totp import setup_router as portal_totp_setup_router
 from app.api.routes.runs import router as runs_router
 from app.api.routes.runtime import router as runtime_router
+from app.api.routes.service import admin_router
 from app.api.routes.service import router as service_router
 from app.api.routes.setup import router as setup_router
 from app.api.routes.stats import router as stats_router
@@ -226,7 +227,8 @@ def create_app(
     app.include_router(portal_totp_setup_router)
     app.include_router(service_router)
     app.include_router(admin_cli_auth_router)
-    app.include_router(economics_admin_router, prefix="/internal/service")
+    app.include_router(admin_router)
+    app.include_router(economics_admin_router, prefix="/internal/admin/v1")
     app.include_router(observability_router)
     app.include_router(customer_journey_router)
     app.include_router(runtime_router)

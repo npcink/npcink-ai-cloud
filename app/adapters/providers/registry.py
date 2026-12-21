@@ -7,7 +7,6 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.adapters.providers.base import ProviderAdapter
-from app.adapters.providers.minimax import MiniMaxProviderAdapter
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.adapters.providers.route_identity import provider_connection_route
 from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
@@ -301,7 +300,6 @@ def _instantiate_connection_adapter(
     ) and image_response_format not in ALLOWED_IMAGE_RESPONSE_FORMATS | {""}:
         return None
     image_output_hosts = _coerce_string_list(config.get("image_output_hosts"))
-    audio_output_hosts = _coerce_string_list(config.get("audio_output_hosts"))
 
     if kind in OPENAI_COMPATIBLE_CONNECTION_KINDS:
         return _with_connection_identity(
@@ -324,25 +322,6 @@ def _instantiate_connection_adapter(
                 or None,
                 prompt_cache_affinity_enabled=config.get("supports_prompt_cache_key") is True,
                 model_metadata_overrides=config.get("model_metadata_overrides"),
-            ),
-            provider_id=provider_id,
-            display_name=display_name,
-        )
-
-    if kind in {"minimax", "audio_provider", "minimax_audio"}:
-        return _with_connection_identity(
-            MiniMaxProviderAdapter(
-                base_url=base_url or settings.minimax_base_url,
-                api_key=credential or None,
-                group_id=_coerce_string(config.get("group_id")) or settings.minimax_group_id,
-                timeout_seconds=timeout_seconds,
-                default_voice_id=(
-                    _coerce_string(config.get("default_voice_id"))
-                    or settings.minimax_default_voice_id
-                ),
-                allow_sample_catalog=allow_sample_fallback,
-                allow_sample_execution=allow_sample_fallback,
-                audio_output_hosts=tuple(audio_output_hosts),
             ),
             provider_id=provider_id,
             display_name=display_name,
@@ -386,8 +365,6 @@ def _with_connection_identity(
 def _default_timeout_seconds(settings: Settings, kind: str) -> float:
     if kind in OPENAI_COMPATIBLE_CONNECTION_KINDS:
         return settings.openai_timeout_seconds
-    if kind in {"minimax", "audio_provider", "minimax_audio"}:
-        return settings.minimax_timeout_seconds
     if kind == "siliconflow":
         return settings.siliconflow_timeout_seconds
     return 30.0

@@ -82,7 +82,7 @@ def matching_support_event(
     payload = event.payload_json or {}
     return (
         event.method == method
-        and event.path == f"/internal/service/admin/support-requests/{request_id}{suffix}"
+        and event.path == f"/internal/admin/v1/support-requests/{request_id}{suffix}"
         and event.scope_id == request_id
         and event.event_kind == kind
         and payload.get("request_id") == request_id
@@ -105,7 +105,7 @@ def replay_event(
     method, suffix, _ = EVENTS[action]
     if (
         context.method.upper() != method
-        or context.path != f"/internal/service/admin/support-requests/{request_id}{suffix}"
+        or context.path != f"/internal/admin/v1/support-requests/{request_id}{suffix}"
     ):
         raise support_operation_conflict()
     events = find_support_events(session, context)

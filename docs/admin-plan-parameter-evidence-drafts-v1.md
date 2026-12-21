@@ -32,7 +32,7 @@ its original CAS baseline. The open editor survives background catalog changes.
 
 ## Exact confirmation contract
 
-`GET /internal/service/admin/plans/{plan_id}/parameter-operations/{operation_id}`
+`GET /internal/admin/v1/plans/{plan_id}/parameter-operations/{operation_id}`
 requires `source_revision`. The exact Admin proxy path retains
 `can_manage_catalog`. Valid internal auth or a real Admin cookie follows a
 SELECT-only business chain: no commit, explicit flush, audit success write,

@@ -19,11 +19,8 @@ from app.domain.runtime.detail_retention import cleanup_runtime_details
 from app.domain.runtime.service import RuntimeService
 from app.domain.site_knowledge.metrics import cleanup_site_knowledge_observability
 from app.domain.usage.rollup import UsageRollupService
-from app.workers.alert_provider_degradation import run_once as run_alert_provider_degradation
 from app.workers.heartbeat import WorkerHeartbeat
-from app.workers.latency_probe_summary import run_once as run_latency_probe_summary
 from app.workers.provider_healthcheck import run_once as run_provider_healthcheck
-from app.workers.router_diagnostics_summary import run_once as run_router_diagnostics_summary
 from app.workers.support import coerce_int, dict_value
 
 CADENCE_SCOPE_KIND = "ops_cadence"
@@ -150,52 +147,6 @@ def _run_editor_assist_quality_detection(settings: Settings) -> dict[str, object
     }
 
 
-def _run_router_diagnostics_summary(settings: Settings) -> dict[str, object]:
-    result = run_router_diagnostics_summary(settings)
-    return {
-        "sites_total": int(result.get("sites_total") or 0),
-        "stored_batches_total": int(result.get("stored_batches_total") or 0),
-        "callback_attempted_total": int(result.get("callback_attempted_total") or 0),
-        "callback_delivered_total": int(result.get("callback_delivered_total") or 0),
-        "callback_failed_total": int(result.get("callback_failed_total") or 0),
-        "callback_skipped_total": int(result.get("callback_skipped_total") or 0),
-        "rollup_scope_kind": str(result.get("rollup_scope_kind") or ""),
-    }
-
-
-def _run_latency_probe_summary(settings: Settings) -> dict[str, object]:
-    result = run_latency_probe_summary(settings)
-    return {
-        "sites_total": int(result.get("sites_total") or 0),
-        "stored_batches_total": int(result.get("stored_batches_total") or 0),
-        "instances_total": int(result.get("instances_total") or 0),
-        "ready_total": int(result.get("ready_total") or 0),
-        "healthy_total": int(result.get("healthy_total") or 0),
-        "rollup_scope_kind": str(result.get("rollup_scope_kind") or ""),
-    }
-
-
-def _run_alert_provider_degradation_summary(settings: Settings) -> dict[str, object]:
-    # Cover the configured schedule without doubling old 15-minute overrides.
-    # Keep the existing 24-hour query-window bound even for longer schedules.
-    window_minutes = min(
-        1440,
-        max(
-            settings.alert_worker_window_minutes,
-            (settings.alert_provider_degradation_interval_seconds + 59) // 60,
-        ),
-    )
-    effective_settings = settings.model_copy(update={"alert_worker_window_minutes": window_minutes})
-    result = run_alert_provider_degradation(effective_settings)
-    return {
-        "window_minutes": window_minutes,
-        "sites_total": int(result.get("sites_total") or 0),
-        "stored_batches_total": int(result.get("stored_batches_total") or 0),
-        "events_total": int(result.get("events_total") or 0),
-        "rollup_scope_kind": str(result.get("rollup_scope_kind") or ""),
-    }
-
-
 def _run_provider_health_scan(settings: Settings) -> dict[str, object]:
     result = run_provider_healthcheck(settings)
     return {
@@ -300,24 +251,6 @@ def cadence_task_specs() -> list[CadenceTaskSpec]:
             event_kind="editor_assist.quality_detection.cadence",
             interval_seconds=None,
             runner=_run_editor_assist_quality_detection,
-        ),
-        CadenceTaskSpec(
-            task_id="router_diagnostics_summary",
-            event_kind="router.diagnostics_summary_cadence",
-            interval_seconds=lambda settings: settings.router_diagnostics_interval_seconds,
-            runner=_run_router_diagnostics_summary,
-        ),
-        CadenceTaskSpec(
-            task_id="latency_probe_summary",
-            event_kind="latency.probe_summary_cadence",
-            interval_seconds=lambda settings: settings.latency_probe_interval_seconds,
-            runner=_run_latency_probe_summary,
-        ),
-        CadenceTaskSpec(
-            task_id="alert_provider_degradation",
-            event_kind="alert.provider_degradation_cadence",
-            interval_seconds=lambda settings: settings.alert_provider_degradation_interval_seconds,
-            runner=_run_alert_provider_degradation_summary,
         ),
         CadenceTaskSpec(
             task_id="provider_health_scan",

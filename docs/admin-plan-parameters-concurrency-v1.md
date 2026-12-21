@@ -10,7 +10,7 @@ new commercial features, payment writes or new eligibility rules.
 
 ## Read and write contract
 
-- `GET /internal/service/admin/plans/{plan_id}` adds `data.revision`, an opaque
+- `GET /internal/admin/v1/plans/{plan_id}` adds `data.revision`, an opaque
   `plan-v1:<sha256>` token. The Admin proxy passes it through unchanged.
 - `PATCH` on that path requires the exact read token in body `revision`, along
   with the existing nine parameters. Missing/empty token is HTTP 422; a token

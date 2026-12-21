@@ -10,7 +10,7 @@ Format = Literal["json", "table", "raw", "contract"]
 MAX_CELL_WIDTH = 48
 CONTRACT_VERSION = "npcink.cli.response.v1"
 CONTRACT_METHOD = "GET"
-CONTRACT_PATH_PREFIX = "/internal/service/"
+CONTRACT_PATH_PREFIX = ("/internal/admin/v1/", "/internal/service/")
 
 
 def render(

@@ -32,7 +32,7 @@ AUDIT = ServiceAuditContext(
     trace_id="support-notification",
     idempotency_key="support-notification",
     method="POST",
-    path="/internal/service/admin/support-requests/sr_reply/messages",
+    path="/internal/admin/v1/support-requests/sr_reply/messages",
 )
 
 
@@ -201,7 +201,7 @@ def test_http_reply_commits_before_mail_and_replay_cannot_duplicate(support_db, 
     with TestClient(
         create_app(CloudServices(settings=settings, portal_email_sender=sender))
     ) as client:
-        url = "/internal/service/admin/support-requests/sr_reply/messages"
+        url = "/internal/admin/v1/support-requests/sr_reply/messages"
         headers = build_internal_headers(idempotency_key="reply-replay")
         response = client.post(
             url, json={"body": "Here is your answer", "visibility": "public"}, headers=headers
@@ -251,7 +251,7 @@ def test_http_notification_failure_does_not_send_mail(support_db, monkeypatch):
         create_app(CloudServices(settings=settings, portal_email_sender=Sender()))
     ) as client:
         result = client.post(
-            "/internal/service/admin/support-requests/sr_reply/messages",
+            "/internal/admin/v1/support-requests/sr_reply/messages",
             json={"body": "Here is your answer"},
             headers=build_internal_headers(idempotency_key="reply-fail"),
         )

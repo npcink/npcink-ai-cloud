@@ -32,10 +32,6 @@ from app.domain.catalog.pricing import (
 )
 from app.domain.health.scoring import assess_instance_health
 from app.domain.hosted_model_defaults import (
-    AUDIO_NARRATION_MODEL_ID,
-    AUDIO_NARRATION_PROFILE_ID,
-    AUDIO_NARRATION_QUALITY_MODEL_ID,
-    AUDIO_NARRATION_QUALITY_PROFILE_ID,
     CATALOG_IMAGE_GENERATION_MODEL_ID,
     DEFAULT_MODEL_TIMEOUT_MS,
     LEGACY_IMAGE_GENERATION_PROFILE_ID,
@@ -58,7 +54,6 @@ from app.domain.provider_connections.model_identity import connection_runtime_pr
 from app.domain.wordpress_ai_connector.routing_profiles import (
     ADMIN_PROFILE_REVISION_PREFIX,
     TEXT_MODEL_CONSUMER_PROFILE_IDS,
-    WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID,
     WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
     WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID,
     WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
@@ -70,8 +65,6 @@ DEFAULT_RECOMMENDED_PROFILE_IDS = (
     TEXT_AI_PROFILE_ID,
     VISION_AI_PROFILE_ID,
     "vision.default",
-    AUDIO_NARRATION_PROFILE_ID,
-    AUDIO_NARRATION_QUALITY_PROFILE_ID,
     LEGACY_IMAGE_GENERATION_PROFILE_ID,
     "embed.default",
 )
@@ -79,16 +72,12 @@ DEFAULT_RECOMMENDED_PROFILE_IDS = (
 _PREFERRED_MODEL_BY_PROFILE = {
     LEGACY_IMAGE_GENERATION_PROFILE_ID: CATALOG_IMAGE_GENERATION_MODEL_ID,
     WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID: CATALOG_IMAGE_GENERATION_MODEL_ID,
-    AUDIO_NARRATION_PROFILE_ID: AUDIO_NARRATION_MODEL_ID,
-    WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID: AUDIO_NARRATION_MODEL_ID,
-    AUDIO_NARRATION_QUALITY_PROFILE_ID: AUDIO_NARRATION_QUALITY_MODEL_ID,
 }
 
 WP_AI_EXECUTION_CAPABILITY_BY_KIND = {
     "text": "text_generation",
     "vision": "vision",
     "image_generation": "image_generation",
-    "audio_generation": "audio_generation",
 }
 
 
@@ -716,14 +705,6 @@ class CatalogService:
         profile_specs: dict[str, tuple[str, list[str]]] = {
             TEXT_AI_PROFILE_ID: ("text", []),
             "vision.default": ("vision", ["default", "quality"]),
-            AUDIO_NARRATION_PROFILE_ID: (
-                "audio_generation",
-                ["default", "balanced", "narration"],
-            ),
-            AUDIO_NARRATION_QUALITY_PROFILE_ID: (
-                "audio_generation",
-                ["quality", "narration"],
-            ),
             LEGACY_IMAGE_GENERATION_PROFILE_ID: (
                 "image_generation",
                 ["z-image", "quality", "default"],

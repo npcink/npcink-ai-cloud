@@ -22,7 +22,7 @@ from tests.conftest import build_internal_headers
 
 def test_creation_confirmation_is_exact_and_read_only(tmp_path: Path) -> None:
     database_url, client = _build_client(tmp_path, providers={})
-    path = "/internal/service/admin/accounts/creation-operations/create_exact"
+    path = "/internal/admin/v1/accounts/creation-operations/create_exact"
     query = {"primary_email": "owner@example.com"}
     assert client.get(path, params=query).status_code in {401, 403}
     assert (
@@ -156,7 +156,7 @@ def test_creation_confirmation_does_not_guess_an_account(tmp_path: Path, damage:
         event.payload_json = payload
         session.commit()
     confirmed = client.get(
-        "/internal/service/admin/accounts/creation-operations/create_damage",
+        "/internal/admin/v1/accounts/creation-operations/create_damage",
         params={"primary_email": "owner@example.com"},
         headers=build_internal_headers(),
     )

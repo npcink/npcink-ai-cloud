@@ -5,7 +5,6 @@ from hashlib import sha256
 from typing import TYPE_CHECKING, Protocol
 
 from app.domain.model_capabilities.probes import (
-    audio_generation_probe_fingerprint,
     embedding_probe_fingerprint,
     image_generation_probe_fingerprint,
     text_model_probe_fingerprint,
@@ -66,7 +65,6 @@ _PROBE_FINGERPRINTS = {
     "vision": vision_probe_fingerprint,
     "embedding": embedding_probe_fingerprint,
     "image_generation": image_generation_probe_fingerprint,
-    "audio_generation": audio_generation_probe_fingerprint,
 }
 
 

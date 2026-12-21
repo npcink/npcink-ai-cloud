@@ -236,16 +236,15 @@ elif path == "/open/payments/alipay/return":
 elif path == "/open/payments/alipay/notify":
     status = "400"
 elif path == "/portal/v1/auth/code/request":
-    body = {"status": "ok", "data": {"delivery": "smtp", "member_ref": "user:member@example.test"}}
+    body = {"status": "ok", "data": {"delivery": "email"}}
 elif path == "/portal/v1/auth/code/verify":
-    body = {"status": "ok", "data": {"principal_id": "principal_1"}}
+    body = {"status": "ok", "data": {"email": "member@example.test"}}
 elif path == "/portal/v1/session":
     body = {
         "status": "ok",
         "data": {
-            "principal_id": "principal_1",
-            "member_ref": "user:member@example.test",
-            "site_id": "site_runtime",
+            "email": "member@example.test",
+            "selected_context": {"site": {"site_id": "site_runtime"}},
         },
     }
 elif path == "/admin/auth/login":
@@ -269,7 +268,8 @@ elif path.endswith("/entitlements"):
 elif path.endswith("/billing-snapshots/reconciliation"):
     body = {"status": "ok", "data": {"snapshot": {"totals": {"runs": 1}}}}
 elif path.endswith("/api-keys"):
-    body = {"status": "ok", "data": {"items": [{"key_id": "key_runtime"}]}}
+    status = "404"
+    body = {"detail": "Not Found"}
 
 # Model the production perimeter: an internal token never overrides the edge ACL.
 internal_path = path.startswith("/internal/") or path in {
@@ -1398,6 +1398,22 @@ raise SystemExit(64)
         )
     )
     assert portal.returncode == 0, evidence
+    calls = curl_log.read_text(encoding="utf-8")
+    assert "/portal/v1/auth/code/request" not in calls
+    assert "/portal/v1/sites/site_runtime/api-keys" in calls
+    assert "/portal/keys" not in calls and "/portal/overview" not in calls
+    wrong_account = subprocess.run(
+        portal.args,
+        cwd=fixture,
+        env={**portal_environment, "NPCINK_CLOUD_MEMBER_EMAIL": "other@example.test"},
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert wrong_account.returncode != 0
+    assert "portal session identity mismatch" in wrong_account.stderr
+    for value in ("member@example.test", "other@example.test", "portal-code-sentinel"):
+        assert value not in wrong_account.stdout + wrong_account.stderr
     assert "operational-token-sentinel" not in evidence
     assert "portal-code-sentinel" not in evidence
     assert "--header\t@" in curl_log.read_text(encoding="utf-8")

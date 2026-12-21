@@ -38,8 +38,8 @@ from tests.conftest import (
     seed_verified_text_model_evidence,
 )
 
-CONNECTIONS = "/internal/service/admin/provider-connections"
-RUNTIME_PROFILES = "/internal/service/admin/runtime-profiles"
+CONNECTIONS = "/internal/admin/v1/provider-connections"
+RUNTIME_PROFILES = "/internal/admin/v1/runtime-profiles"
 SHORT_TEXT = WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
 
 
@@ -316,7 +316,7 @@ def test_title_dispatch_matches_enabled_model_after_catalog_sync(
     assert profile["candidate_instance_ids"] == [instances[0]["instance_id"]]
 
     configured = client.patch(
-        "/internal/service/admin/service-settings/provider-account-spend-budget",
+        "/internal/admin/v1/service-settings/provider-account-spend-budget",
         headers=build_internal_headers(idempotency_key="title-cny-budget"),
         json={"expected_revision": None, "providers": [{
             "provider_id": "deepseek", "daily_cny": 1, "monthly_cny": 10,

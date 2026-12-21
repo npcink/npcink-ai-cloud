@@ -12,7 +12,7 @@ from tests.conftest import build_internal_headers
 @pytest.mark.parametrize("endpoint", ["usage-by-family", "revenue"])
 def test_economics_requires_internal_auth(tmp_path, endpoint):
     _, client = _build_client(tmp_path)
-    response = client.get(f"/internal/service/admin/economics/{endpoint}?month=2026-10")
+    response = client.get(f"/internal/admin/v1/economics/{endpoint}?month=2026-10")
     assert response.status_code == 401
 
 
@@ -29,7 +29,7 @@ def test_economics_rejects_invalid_month_before_query(tmp_path, monkeypatch, mon
     monkeypatch.setattr(economics_admin, "_load_usage_by_family", forbidden)
     monkeypatch.setattr(economics_admin, "_load_revenue", forbidden)
     response = client.get(
-        f"/internal/service/admin/economics/{endpoint}",
+        f"/internal/admin/v1/economics/{endpoint}",
         params={"month": month},
         headers=build_internal_headers(),
     )
@@ -54,7 +54,7 @@ def test_economics_get_envelope_and_utc_month(tmp_path, monkeypatch, endpoint, l
 
     monkeypatch.setattr(economics_admin, loader, query)
     response = client.get(
-        f"/internal/service/admin/economics/{endpoint}?month=2026-12",
+        f"/internal/admin/v1/economics/{endpoint}?month=2026-12",
         headers=build_internal_headers(),
     )
     assert response.status_code == 200
@@ -65,7 +65,7 @@ def test_economics_get_envelope_and_utc_month(tmp_path, monkeypatch, endpoint, l
     }
     assert (
         client.post(
-            f"/internal/service/admin/economics/{endpoint}",
+            f"/internal/admin/v1/economics/{endpoint}",
             headers=build_internal_headers(),
             json={"bill": "must never be accepted"},
         ).status_code

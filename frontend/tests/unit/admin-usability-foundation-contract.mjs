@@ -13,7 +13,6 @@ const supportSource = [
   read('src/features/admin/support-requests/SupportRequestsWorkspace.tsx'),
 ].join('\n');
 const overviewSource = read('src/app/admin/page.tsx');
-const advisorSource = read('src/app/admin/ai-advisor/page.tsx');
 const auditSummarySource = read('src/components/admin/AdminAuditSummaryPanel.tsx');
 const horizontalScrollSource = read('src/components/admin/AdminHorizontalScroll.tsx');
 const latestOperationSource = read('src/components/admin/AdminLatestOperationDialog.tsx');
@@ -44,10 +43,6 @@ assert.match(supportSource, /support_requests_topic_filter_label/, 'ticket topic
 assert.match(supportSource, /support_requests_search_label/, 'ticket search must have an accessible name');
 
 assert.doesNotMatch(overviewSource, /home_extended_evidence_title|<details/, 'overview routes to owner pages instead of retaining a second evidence view');
-assert.ok(
-  advisorSource.indexOf('<AdvisorEvaluationDetails>') < advisorSource.indexOf('<SignalPanel branch={data.ai} />'),
-  'advisor signal detail must stay inside the advanced evaluation disclosure'
-);
 
 assert.match(auditSummarySource, /role="alert"[\s\S]*setReloadKey/, 'audit summary failures must provide a local retry');
 assert.match(horizontalScrollSource, /role="region"[\s\S]*tabIndex=\{0\}/, 'wide admin data regions must be keyboard focusable');

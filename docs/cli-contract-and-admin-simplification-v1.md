@@ -54,7 +54,7 @@ npcink --format contract diagnostics runs --site-id site_123 --limit 20
 | `received_at` | CLI 本地接收时间，RFC3339 UTC `Z` 结尾 |
 | `command` | 非空 CLI 命令名，例如 `diagnostics runs` |
 | `request.method` | 当前固定为 `GET` |
-| `request.path` | 必须是 `/internal/service/` 下的无 query 受限路径 |
+| `request.path` | 必须是 `/internal/admin/v1/` 或 `/internal/service/audit-events` 下的无 query 白名单路径 |
 | `request.query` | 实际发送的字符串参数；不放 token、秘钥或任意参数 |
 | `status` | 服务端 envelope 状态 |
 | `error_code` / `message` | 服务端错误信息；成功时通常为空 |
@@ -70,7 +70,7 @@ npcink --format contract diagnostics runs --site-id site_123 --limit 20
   "command": "diagnostics runs",
   "request": {
     "method": "GET",
-    "path": "/internal/service/admin/runtime-telemetry/runs",
+    "path": "/internal/admin/v1/runtime-telemetry/runs",
     "query": {"site_id": "site_123", "limit": "20"}
   },
   "status": "ok",

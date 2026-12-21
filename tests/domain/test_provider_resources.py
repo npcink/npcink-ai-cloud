@@ -14,7 +14,6 @@ from app.core.models import (
     ProviderConnection,
     RoutingBinding,
 )
-from app.domain.hosted_model_defaults import AUDIO_NARRATION_MODEL_ID
 from app.domain.provider_resources import build_admin_ai_resource_projection
 
 
@@ -121,9 +120,7 @@ def test_text_resources_follow_only_the_shared_primary(tmp_path: Path, scenario:
     assert text["selected_model_id"] == model
     assert text["selected_connection_id"] == connection
     assert text["status"] == "missing_provider"  # Saved metadata is not a live adapter.
-    assert profiles["audio.summary.default"]["selected_model_id"] == (
-        f"{model} + {AUDIO_NARRATION_MODEL_ID}" if model else ""
-    )
+    assert "audio.summary.default" not in profiles
     resolution = next(
         row for row in data["runtime_resolution"] if row["selected_profile_id"] == "text.ai"
     )

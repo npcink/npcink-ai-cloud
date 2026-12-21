@@ -75,7 +75,7 @@ reproduces and diagnoses the problem from product and runtime evidence.
 
 The first useful journey evidence is limited to:
 
-- connection or login started, succeeded, failed, or retried;
+- connection or login failures from existing operational evidence, not a separate Portal journey upload;
 - generation started, succeeded, failed, retried, accepted, or rejected;
 - explicit save completion or a settled accepted-without-save session;
 - bounded duration, coarse error category/code, surface, browser family, and

@@ -91,7 +91,7 @@ try {
 
 	writeFile(
 		hardcodedAdminFile,
-		"export const agentId = 'internal_ops_advisor_agent';\n"
+		"export const agentId = 'site_knowledge_suggestion_agent';\n"
 	);
 	const hardcodedResult = checkCloudAntiDrift( {
 		contractPath,
@@ -104,7 +104,7 @@ try {
 	);
 	assert.match(
 		hardcodedResult.violations.metadata_projection_hardcoding.join( '\n' ),
-		/internal_ops_advisor_agent/u
+		/site_knowledge_suggestion_agent/u
 	);
 
 	writeFile(

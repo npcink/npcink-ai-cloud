@@ -1,4 +1,5 @@
 export type VectorProfile = {
+  article_draft?: { endpoint: string; token_configured: boolean };
   runtime?: {
     environment: string;
     provider_id: string;
@@ -77,6 +78,8 @@ export function readVectorProfile(value: unknown): VectorProfile {
   const numbers = (record: Record<string, unknown>, keys: string[]) => keys.every(key => typeof record[key] === 'number' && Number.isFinite(record[key]));
   if (!isRecord(value) || !strings(value, ['profile_id', 'model_id', 'metric', 'production_backend', 'local_test_backend', 'active_backend', 'status', 'reindex_policy'])
     || !numbers(value, ['dimensions']) || !Array.isArray(value.editable_fields) || !value.editable_fields.every(field => typeof field === 'string')) throw new Error('Invalid vector profile');
+  const draft = value.article_draft;
+  if (draft !== undefined && (!isRecord(draft) || !strings(draft, ['endpoint']) || !booleans(draft, ['token_configured']))) throw new Error('Invalid article draft');
   const { provider, vector_store: store, validation, runtime } = value;
   if (!isRecord(provider) || !strings(provider, ['provider_id', 'display_name', 'connection_id', 'status', 'last_tested_at']) || !booleans(provider, ['configured', 'verified'])
     || !isRecord(store) || !strings(store, ['provider_id', 'display_name', 'connection_id', 'status', 'settings_owner', 'endpoint', 'collection', 'last_tested_at']) || !booleans(store, ['configured', 'verified', 'token_configured'])

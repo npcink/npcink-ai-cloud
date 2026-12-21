@@ -159,29 +159,6 @@ export interface Site {
   relink_cooldown_until?: string;
 }
 
-export interface PortalCustomerJourneyEvent {
-  event_id: string;
-  anonymous_session_id: string;
-  surface: 'portal';
-  journey: 'login' | 'site_connect' | 'support';
-  step: 'started' | 'succeeded' | 'failed' | 'abandoned' | 'retried' | 'closed';
-  occurred_at: string;
-  browser_family?: 'chromium' | 'firefox' | 'safari' | 'other';
-  viewport_class?: 'desktop' | 'mobile';
-  duration_ms?: number;
-  error_category?: 'auth' | 'network' | 'validation' | 'storage' | 'security' | 'unknown';
-  error_code?: string;
-}
-
-export interface PortalCustomerJourneyIngestResult {
-  contract_version: 'customer_journey_event.v1';
-  accepted_count: number;
-  stored_count: number;
-  duplicate_count: number;
-  content_storage: 'omitted_metadata_only';
-  received_at: string;
-}
-
 export interface PortalSiteCapacity {
   active_count: number;
   active_limit: number;
@@ -576,109 +553,6 @@ export interface PortalAccountSiteKnowledgeUsagePayload
   indexed_document_limit: number;
 }
 
-export interface PortalPluginObservabilityTotals {
-  events_total: number;
-  ok_total: number;
-  error_total: number;
-  success_rate: number;
-  avg_latency_ms: number;
-  last_seen_at: string;
-}
-
-export interface PortalPluginObservabilityEventKind {
-  event_kind: string;
-  events_total: number;
-  error_total: number;
-  success_rate: number;
-  avg_latency_ms: number;
-  last_seen_at: string;
-}
-
-export interface PortalPluginObservabilityPlugin {
-  plugin_slug: string;
-  events_total: number;
-  ok_total: number;
-  error_total: number;
-  success_rate: number;
-  avg_latency_ms: number;
-  last_seen_at: string;
-  event_kinds: PortalPluginObservabilityEventKind[];
-}
-
-export interface PortalPluginObservabilityError {
-  plugin_slug: string;
-  event_kind: string;
-  error_code: string;
-  count: number;
-  last_seen_at: string;
-}
-
-export interface PortalPluginObservabilityRecentError {
-  plugin_slug: string;
-  event_kind: string;
-  error_code: string;
-  status: string;
-  ability_id: string;
-  proposal_id: string;
-  route: string;
-  received_at: string;
-}
-
-export interface PortalPluginObservabilityTimelinePoint {
-  bucket_start_at: string;
-  bucket_end_at: string;
-  bucket_hours: number;
-  events_total: number;
-  ok_total: number;
-  error_total: number;
-  success_rate: number;
-  avg_latency_ms: number;
-}
-
-export interface PortalPluginObservabilityHealth {
-  status: string;
-  score: number;
-  summary: string;
-  reasons: string[];
-}
-
-export interface PortalPluginObservabilityAttentionItem {
-  attention_key: string;
-  severity: string;
-  code: string;
-  title: string;
-  detail: string;
-  suggested_action: string;
-  workflow_status?: string;
-  state?: {
-    muted_until?: string;
-    operator_note?: string;
-    updated_at?: string;
-  };
-  site_id?: string;
-  plugin_slug?: string;
-  event_kind?: string;
-  error_code?: string;
-}
-
-export interface PortalPluginObservabilityAttentionWorkflow {
-  active: number;
-  acknowledged: number;
-  muted: number;
-  resolved: number;
-  total: number;
-  needs_attention: number;
-}
-
-export interface PortalPluginObservabilityDigest {
-  period_label: string;
-  window_hours: number;
-  headline: string;
-  bullets: string[];
-  top_plugin_slug: string;
-  top_error_code: string;
-}
-
 export interface PortalMonitoringOverviewQuotaMetric {
   used: number;
   limit: number;
@@ -742,131 +616,6 @@ export interface PortalMonitoringOverviewSummary {
     runtime_p95_latency_ms: number;
   };
   components: PortalMonitoringOverviewComponent[];
-}
-
-export interface PortalPluginObservabilitySummary {
-  contract_version: string;
-  site_id: string;
-  generated_at: string;
-  window: {
-    hours: number;
-    start_at: string;
-    end_at: string;
-  };
-  totals: PortalPluginObservabilityTotals;
-  health: PortalPluginObservabilityHealth;
-  attention: PortalPluginObservabilityAttentionItem[];
-  attention_workflow?: PortalPluginObservabilityAttentionWorkflow;
-  digest?: PortalPluginObservabilityDigest;
-  plugins: PortalPluginObservabilityPlugin[];
-  timeline: PortalPluginObservabilityTimelinePoint[];
-  errors: PortalPluginObservabilityError[];
-  recent_errors: PortalPluginObservabilityRecentError[];
-}
-
-export interface PortalMediaObservabilityTotals {
-  jobs_total: number;
-  succeeded_total: number;
-  failed_total: number;
-  success_rate: number;
-  avg_processing_duration_ms: number;
-  p95_processing_duration_ms: number;
-  avg_queue_wait_ms: number;
-  source_bytes_total: number;
-  output_bytes_total: number;
-  bytes_saved_total: number;
-  compression_ratio: number;
-  delivery_started_count: number;
-  delivery_stream_completed_count: number;
-  delivery_acknowledged_count: number;
-  stream_completion_rate: number;
-  acknowledgement_rate: number;
-  last_finished_at: string;
-  active_site_count: number;
-  active_account_count: number;
-  watermark_job_count: number;
-  active_artifact_count: number;
-  active_artifact_bytes: number;
-}
-
-export interface PortalMediaObservabilityHealth {
-  status: string;
-  score: number;
-  summary: string;
-}
-
-export interface PortalMediaObservabilityTimelinePoint {
-  bucket_start_at: string;
-  jobs_total: number;
-  failed_total: number;
-  bytes_saved_total: number;
-}
-
-export interface PortalMediaObservabilityFormat {
-  target_format: string;
-  jobs_total: number;
-  succeeded_total: number;
-  failed_total: number;
-  success_rate: number;
-  source_bytes_total: number;
-  output_bytes_total: number;
-  bytes_saved_total: number;
-  compression_ratio: number;
-  avg_processing_duration_ms: number;
-}
-
-export interface PortalMediaObservabilityError {
-  error_code: string;
-  count: number;
-  last_seen_at: string;
-}
-
-export interface PortalMediaObservabilityRecentFailure {
-  run_id: string;
-  site_id: string;
-  target_format: string;
-  error_code: string;
-  source_bytes: number;
-  queue_wait_ms: number;
-  processing_duration_ms: number;
-  finished_at: string;
-}
-
-export interface PortalWorkflowMetadata {
-  workflow_id: string;
-  workflow_version: string;
-  title: string;
-  summary: string;
-  ability_name: string;
-  contract: string;
-  owner: string;
-  handoff_owner: string;
-  execution_pattern: string;
-  storage_mode: string;
-  badges: Array<{ label: string; status: string }>;
-  steps: string[];
-  stop_conditions: string[];
-  direct_wordpress_write: boolean;
-  requires_operator_review: boolean;
-  fail_closed_behavior: string;
-}
-
-export interface PortalMediaObservabilitySummary {
-  contract_version: string;
-  site_id: string;
-  generated_at: string;
-  window: {
-    hours: number;
-    start_at: string;
-    end_at: string;
-  };
-  totals: PortalMediaObservabilityTotals;
-  health: PortalMediaObservabilityHealth;
-  timeline: PortalMediaObservabilityTimelinePoint[];
-  formats: PortalMediaObservabilityFormat[];
-  errors: PortalMediaObservabilityError[];
-  recent_failures: PortalMediaObservabilityRecentFailure[];
-  workflow_metadata: PortalWorkflowMetadata;
 }
 
 export interface PortalVectorObservabilityTotals {
@@ -958,105 +707,6 @@ export interface PortalVectorObservabilitySummary {
   intents: PortalVectorObservabilityIntent[];
   index_snapshots: PortalVectorObservabilitySnapshot[];
   errors: PortalVectorObservabilityError[];
-}
-
-export interface PortalAIInsightDisclosure {
-  version: string;
-  content_origin: string;
-  generated_by_ai: boolean;
-  ai_assisted: boolean;
-  visible_label_required: boolean;
-  visible_label: string;
-  brand_label: string;
-  visible_notice: string;
-  review_status: string;
-  reviewed_at: string;
-  source_generation_mode: string;
-}
-
-export interface PortalAIInsightGeneration {
-  mode: string;
-  error_code: string;
-  cache_status: string;
-  cache_hit: boolean;
-  cache_generated_at: string;
-  cache_expires_at: string;
-}
-
-export interface PortalAIInsightAgentHandoff {
-  agent_id: string;
-  agent_version: string;
-  agent_role: string;
-  handoff_type: string;
-  handoff_owner: string;
-  requires_operator_review: boolean;
-  direct_wordpress_write: boolean;
-  execution_pattern: string;
-  storage_mode: string;
-  allowed_actions: string[];
-  stop_conditions: string[];
-  forbidden_actions: string[];
-  fail_closed_behavior: string;
-}
-
-export interface PortalAIInsightAnalysis {
-  summary_version: string;
-  scope: string;
-  status: string;
-  severity: string;
-  headline: string;
-  operator_summary: string;
-  operator_next_step: string;
-  safety_note: string;
-  generated_at: string;
-  generation: PortalAIInsightGeneration;
-  ai_disclosure: PortalAIInsightDisclosure;
-  agent_handoff: PortalAIInsightAgentHandoff;
-  agent_metadata_projection: PortalAIInsightAgentHandoff;
-}
-
-export interface PortalAIInsightHistoryItem {
-  site_id: string;
-  scope: string;
-  status: string;
-  severity: string;
-  headline: string;
-  operator_summary: string;
-  operator_next_step: string;
-  generated_at: string;
-  fresh_until: string;
-  is_stale: boolean;
-  generation: PortalAIInsightGeneration;
-  ai_disclosure: PortalAIInsightDisclosure;
-  agent_handoff: PortalAIInsightAgentHandoff;
-  agent_metadata_projection: PortalAIInsightAgentHandoff;
-}
-
-export interface PortalAIInsightSafety {
-  manual_trigger_required: boolean;
-  prompt_saved: boolean;
-  raw_payload_saved: boolean;
-  wordpress_write_allowed: boolean;
-  provider_visible: boolean;
-  model_visible: boolean;
-  token_usage_visible: boolean;
-  cost_visible: boolean;
-  cache_key_visible: boolean;
-  customer_article_generation_allowed: boolean;
-}
-
-export interface PortalAIInsightResponse {
-  portal_ai_insight_version: string;
-  site_id: string;
-  analysis: PortalAIInsightAnalysis;
-  safety: PortalAIInsightSafety;
-}
-
-export interface PortalAIInsightHistoryResponse {
-  portal_ai_insight_version: string;
-  site_id: string;
-  items: PortalAIInsightHistoryItem[];
-  safety: PortalAIInsightSafety;
 }
 
 export interface PortalAuditEvent {
@@ -2113,16 +1763,6 @@ export class PortalClient {
     return this.request('POST', '/addon-connections', payload);
   }
 
-  async recordCustomerJourney(
-    siteId: string,
-    events: PortalCustomerJourneyEvent[]
-  ): Promise<PortalEnvelope<PortalCustomerJourneyIngestResult>> {
-    return this.request('POST', `/sites/${siteId}/customer-journey/events`, {
-      contract_version: 'customer_journey_event.v1',
-      events,
-    });
-  }
-
   async removeSite(siteId: string): Promise<PortalEnvelope<PortalSiteRemovalResult>> {
     return this.request('POST', `/sites/${siteId}/remove`, {});
   }
@@ -2180,44 +1820,6 @@ export class PortalClient {
     );
   }
 
-  async getPluginObservability(
-    siteId: string,
-    options?: {
-      windowHours?: number;
-      pluginSlug?: string;
-    }
-  ): Promise<PortalEnvelope<PortalPluginObservabilitySummary>> {
-    const params = new URLSearchParams();
-    params.set('window_hours', String(options?.windowHours || 24));
-    if (options?.pluginSlug) {
-      params.set('plugin_slug', options.pluginSlug);
-    }
-    return this.request(
-      'GET',
-      `/sites/${siteId}/plugin-observability?${params.toString()}`,
-      undefined
-    );
-  }
-
-  async getMediaObservability(
-    siteId: string,
-    options?: {
-      windowHours?: number;
-      targetFormat?: string;
-    }
-  ): Promise<PortalEnvelope<PortalMediaObservabilitySummary>> {
-    const params = new URLSearchParams();
-    params.set('window_hours', String(options?.windowHours || 24));
-    if (options?.targetFormat) {
-      params.set('target_format', options.targetFormat);
-    }
-    return this.request(
-      'GET',
-      `/sites/${siteId}/media-observability?${params.toString()}`,
-      undefined
-    );
-  }
-
   async getVectorObservability(
     siteId: string,
     options?: {
@@ -2230,34 +1832,6 @@ export class PortalClient {
       'GET',
       `/sites/${siteId}/vector-observability?${params.toString()}`,
       undefined
-    );
-  }
-
-  async listAIInsightHistory(
-    siteId: string,
-    options?: {
-      limit?: number;
-    }
-  ): Promise<PortalEnvelope<PortalAIInsightHistoryResponse>> {
-    const params = new URLSearchParams();
-    params.set('limit', String(options?.limit || 10));
-    return this.request(
-      'GET',
-      `/sites/${siteId}/ai-insights/history?${params.toString()}`,
-      undefined
-    );
-  }
-
-  async analyzeAIInsight(
-    siteId: string,
-    options?: {
-      forceRefresh?: boolean;
-    }
-  ): Promise<PortalEnvelope<PortalAIInsightResponse>> {
-    return this.request(
-      'POST',
-      `/sites/${siteId}/ai-insights/analyze`,
-      { force_refresh: Boolean(options?.forceRefresh) }
     );
   }
 

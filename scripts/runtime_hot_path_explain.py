@@ -10,8 +10,6 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Connection
 
 from app.core.config import Settings
-from app.domain.cloud_batch_runtime.contracts import CLOUD_BATCH_RUNTIME_EXECUTION_KIND
-from app.domain.image_sources.contracts import IMAGE_SOURCE_ABILITIES
 
 
 @dataclass(frozen=True)
@@ -27,23 +25,7 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def _image_source_ability_params() -> tuple[str, dict[str, object]]:
-    names = sorted(IMAGE_SOURCE_ABILITIES)
-    placeholders = ", ".join(f":image_source_ability_{index}" for index, _name in enumerate(names))
-    params = {
-        f"image_source_ability_{index}": name
-        for index, name in enumerate(names)
-    }
-    return placeholders, params
-
-
-def _build_queries(*, now: datetime, site_id: str, limit: int) -> list[HotPathQuery]:
-    image_ability_placeholders, image_ability_params = _image_source_ability_params()
-    image_metrics_params: dict[str, object] = {
-        "metrics_start_at": now - timedelta(hours=24),
-        "metrics_end_at": now,
-        **image_ability_params,
-    }
+def _build_queries(*, now: datetime, limit: int) -> list[HotPathQuery]:
     return [
         HotPathQuery(
             query_id="runtime_queue_claim_candidates",
@@ -110,50 +92,6 @@ def _build_queries(*, now: datetime, site_id: str, limit: int) -> list[HotPathQu
                 "limit": limit,
             },
             expected_indexes=("ix_run_records_callback_dispatching_lease",),
-        ),
-        HotPathQuery(
-            query_id="runtime_recent_nightly_runs",
-            purpose="public read path loads recent nightly inspection runs for one site",
-            sql="""
-                SELECT run_id
-                FROM run_records
-                WHERE site_id = :site_id
-                  AND execution_kind = :execution_kind
-                ORDER BY started_at DESC, run_id DESC
-                LIMIT :limit
-            """,
-            params={
-                "site_id": site_id,
-                "execution_kind": CLOUD_BATCH_RUNTIME_EXECUTION_KIND,
-                "limit": limit,
-            },
-        ),
-        HotPathQuery(
-            query_id="image_source_provider_metrics",
-            purpose="readonly image source metrics aggregate provider calls in SQL",
-            sql=f"""
-                SELECT
-                    provider_call_records.provider_id,
-                    count(provider_call_records.id) AS call_count,
-                    sum(CASE
-                        WHEN provider_call_records.error_code IS NOT NULL
-                         AND provider_call_records.error_code != ''
-                        THEN 1 ELSE 0
-                    END) AS error_count,
-                    sum(provider_call_records.latency_ms) AS latency_total_ms,
-                    sum(provider_call_records.cost) AS cost_total,
-                    max(provider_call_records.created_at) AS last_seen_at
-                FROM provider_call_records
-                JOIN run_records
-                  ON provider_call_records.run_id = run_records.run_id
-                WHERE run_records.ability_name IN ({image_ability_placeholders})
-                  AND run_records.started_at >= :metrics_start_at
-                  AND run_records.started_at <= :metrics_end_at
-                GROUP BY provider_call_records.provider_id
-                ORDER BY count(provider_call_records.id) DESC,
-                         provider_call_records.provider_id ASC
-            """,
-            params=image_metrics_params,
         ),
     ]
 
@@ -290,7 +228,6 @@ def _parse_args() -> argparse.Namespace:
         description="Run EXPLAIN baselines for Cloud runtime hot path queries.",
     )
     parser.add_argument("--database-url", default=None)
-    parser.add_argument("--site-id", default="site_smoke")
     parser.add_argument("--limit", type=int, default=50)
     parser.add_argument("--format", choices=("text", "json"), default="text")
     parser.add_argument("--analyze", dest="analyze", action="store_true", default=True)
@@ -309,7 +246,7 @@ def main() -> int:
     with engine.connect() as connection:
         dialect_name = connection.dialect.name
         available_indexes = _fetch_available_indexes(connection, dialect_name)
-        for query in _build_queries(now=now, site_id=args.site_id, limit=max(1, args.limit)):
+        for query in _build_queries(now=now, limit=max(1, args.limit)):
             checks.append(
                 _build_check_result(
                     connection=connection,
@@ -325,7 +262,6 @@ def main() -> int:
         "generated_at": now.isoformat().replace("+00:00", "Z"),
         "database_dialect": engine.dialect.name,
         "analyze": bool(args.analyze),
-        "site_id": str(args.site_id),
         "checks": checks,
         "boundary": {
             "cloud_role": "runtime_performance_detail",

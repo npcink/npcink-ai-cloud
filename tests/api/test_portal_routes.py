@@ -17,11 +17,6 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.engine import make_url
 
 from app.adapters.notifications.base import PortalEmailDeliveryError, PortalEmailSender
-from app.adapters.providers.base import (
-    ProviderCatalogSnapshot,
-    ProviderExecutionRequest,
-    ProviderExecutionResult,
-)
 from app.adapters.repositories.commercial_repository import CommercialRepository
 from app.api.auth import (
     PORTAL_LOGIN_CODE_REQUEST_SCOPE_EMAIL,
@@ -277,39 +272,6 @@ class FakePortalEmailSender(RecordingPortalEmailSender):
                 "portal_url": portal_url,
                 "locale": locale,
             }
-        )
-
-
-class _PortalDraftProvider:
-    allow_sample_execution = True
-    _http_enabled = False
-    provider_id = "fake_llm"
-    display_name = "Fake LLM"
-    adapter_type = "fake"
-
-    def __init__(self) -> None:
-        self.requests: list[ProviderExecutionRequest] = []
-
-    def fetch_catalog(self) -> ProviderCatalogSnapshot:
-        raise NotImplementedError
-
-    def execute(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
-        self.requests.append(request)
-        return ProviderExecutionResult(
-            output={
-                "output_text": json.dumps(
-                    {
-                        "operator_summary": "LLM summarized operations and usage pressure.",
-                        "support_draft": "Internal support draft is not shown in Portal.",
-                        "operator_next_step": "inspect_usage_and_runtime_health",
-                        "safety_note": "AI analysis only; no WordPress write is allowed.",
-                    }
-                )
-            },
-            latency_ms=15,
-            tokens_in=42,
-            tokens_out=21,
-            cost=0.0025,
         )
 
 
@@ -631,7 +593,7 @@ def _configure_portal_public_settings(
     idempotency_prefix: str = "portal-service-settings",
 ) -> None:
     response = client.patch(
-        "/internal/service/admin/service-settings/portal-public",
+        "/internal/admin/v1/service-settings/portal-public",
         json={"public_base_url": public_base_url},
         headers=build_internal_headers(idempotency_key=f"{idempotency_prefix}-public"),
     )
@@ -651,7 +613,7 @@ def _configure_portal_qq_settings(
         idempotency_prefix=idempotency_prefix,
     )
     response = client.patch(
-        "/internal/service/admin/service-settings/qq-login",
+        "/internal/admin/v1/service-settings/qq-login",
         json={
             "client_id": "qq-client-id",
             "client_secret": "qq-client-secret",
@@ -1162,7 +1124,7 @@ def test_portal_support_requests_flow_to_admin_queue(tmp_path: Path) -> None:
         ) == []
 
     admin_update_response = client.patch(
-        f"/internal/service/admin/support-requests/{request_id}",
+        f"/internal/admin/v1/support-requests/{request_id}",
         json={"status": "in_progress", "admin_note": "Checking payment provider event."},
         headers=build_internal_headers(idempotency_key="portal-support-admin-update-001"),
     )
@@ -1173,7 +1135,7 @@ def test_portal_support_requests_flow_to_admin_queue(tmp_path: Path) -> None:
     assert admin_update_request["first_operator_response_at"] is None
 
     admin_public_reply_response = client.post(
-        f"/internal/service/admin/support-requests/{request_id}/messages",
+        f"/internal/admin/v1/support-requests/{request_id}/messages",
         json={
             "body": "We found the provider confirmation and are updating the order.",
             "visibility": "public",
@@ -1191,7 +1153,7 @@ def test_portal_support_requests_flow_to_admin_queue(tmp_path: Path) -> None:
     assert fake_sender.messages[-1]["recipient_email"] == "portal-support@example.com"
 
     admin_internal_note_response = client.post(
-        f"/internal/service/admin/support-requests/{request_id}/messages",
+        f"/internal/admin/v1/support-requests/{request_id}/messages",
         json={
             "body": "Internal: payment event arrived after webhook retry.",
             "visibility": "internal",
@@ -1251,7 +1213,7 @@ def test_portal_support_requests_flow_to_admin_queue(tmp_path: Path) -> None:
     )
 
     waiting_list_response = client.get(
-        "/internal/service/admin/support-requests?attention=waiting_for_operator",
+        "/internal/admin/v1/support-requests?attention=waiting_for_operator",
         headers=build_internal_headers(),
     )
     assert waiting_list_response.status_code == 200, waiting_list_response.text
@@ -1260,7 +1222,7 @@ def test_portal_support_requests_flow_to_admin_queue(tmp_path: Path) -> None:
     }
 
     admin_attachment_response = client.post(
-        f"/internal/service/admin/support-requests/{request_id}/attachments",
+        f"/internal/admin/v1/support-requests/{request_id}/attachments",
         json={
             "filename": "operator-note.txt",
             "content_type": "text/plain",
@@ -1291,7 +1253,7 @@ def test_portal_support_requests_flow_to_admin_queue(tmp_path: Path) -> None:
     assert portal_internal_attachment_response.status_code == 404
 
     admin_detail_response = client.get(
-        f"/internal/service/admin/support-requests/{request_id}",
+        f"/internal/admin/v1/support-requests/{request_id}",
         headers=build_internal_headers(),
     )
     assert admin_detail_response.status_code == 200, admin_detail_response.text
@@ -1304,7 +1266,7 @@ def test_portal_support_requests_flow_to_admin_queue(tmp_path: Path) -> None:
     ]
 
     admin_list_response = client.get(
-        "/internal/service/admin/support-requests?status=in_progress",
+        "/internal/admin/v1/support-requests?status=in_progress",
         headers=build_internal_headers(),
     )
     assert admin_list_response.status_code == 200, admin_list_response.text
@@ -1312,7 +1274,7 @@ def test_portal_support_requests_flow_to_admin_queue(tmp_path: Path) -> None:
     assert [item["request_id"] for item in admin_items] == [request_id]
 
     admin_resolve_response = client.patch(
-        f"/internal/service/admin/support-requests/{request_id}",
+        f"/internal/admin/v1/support-requests/{request_id}",
         json={"status": "resolved", "admin_note": ""},
         headers=build_internal_headers(idempotency_key="portal-support-admin-resolve-001"),
     )
@@ -1344,7 +1306,7 @@ def test_portal_support_requests_flow_to_admin_queue(tmp_path: Path) -> None:
     assert portal_reopen_feedback_data["request"]["status"] == "open"
 
     reopened_admin_response = client.get(
-        f"/internal/service/admin/support-requests/{request_id}",
+        f"/internal/admin/v1/support-requests/{request_id}",
         headers=build_internal_headers(),
     )
     assert reopened_admin_response.status_code == 200, reopened_admin_response.text
@@ -1354,7 +1316,7 @@ def test_portal_support_requests_flow_to_admin_queue(tmp_path: Path) -> None:
 
     fake_sender.support_update_error = "SMTP authentication failed at smtp.internal:465"
     failed_notification_response = client.post(
-        f"/internal/service/admin/support-requests/{request_id}/messages",
+        f"/internal/admin/v1/support-requests/{request_id}/messages",
         json={
             "body": "We are retrying the payment-provider confirmation.",
             "visibility": "public",
@@ -2707,7 +2669,7 @@ def test_cross_account_addon_relink_waits_for_cooldown_and_keeps_free_account_ow
     assert blocked_response.json()["data"]["cooldown_days"] == 90
 
     disable_response = client.patch(
-        "/internal/service/admin/service-settings/site-relink-policy",
+        "/internal/admin/v1/service-settings/site-relink-policy",
         json={"enabled": False, "cooldown_days": 90},
         headers=build_internal_headers(idempotency_key="site-relink-disable"),
     )
@@ -2725,7 +2687,7 @@ def test_cross_account_addon_relink_waits_for_cooldown_and_keeps_free_account_ow
         "same_account_reconnect_allowed": True,
     }
     clear_response = client.patch(
-        "/internal/service/admin/sites/site_transfer-example-com/relink-cooldown",
+        "/internal/admin/v1/sites/site_transfer-example-com/relink-cooldown",
         json={"action": "clear", "reason": "verified ownership transfer"},
         headers=build_internal_headers(idempotency_key="site-relink-clear"),
     )
@@ -2749,7 +2711,7 @@ def test_cross_account_addon_relink_waits_for_cooldown_and_keeps_free_account_ow
         == "service.site_cross_account_relink_disabled"
     )
     enable_response = client.patch(
-        "/internal/service/admin/service-settings/site-relink-policy",
+        "/internal/admin/v1/service-settings/site-relink-policy",
         json={"enabled": True, "cooldown_days": 90},
         headers=build_internal_headers(idempotency_key="site-relink-enable"),
     )
@@ -2812,7 +2774,7 @@ def test_site_relink_policy_change_is_prospective_until_site_reset(
 ) -> None:
     database_url, client = _build_client(tmp_path)
     policy_response = client.patch(
-        "/internal/service/admin/service-settings/site-relink-policy",
+        "/internal/admin/v1/service-settings/site-relink-policy",
         json={"enabled": True, "cooldown_days": 180},
         headers=build_internal_headers(idempotency_key="site-relink-policy-180"),
     )
@@ -2858,7 +2820,7 @@ def test_site_relink_policy_change_is_prospective_until_site_reset(
         assert (released.relink_cooldown_until - released.ownership_released_at).days == 180
 
     policy_response = client.patch(
-        "/internal/service/admin/service-settings/site-relink-policy",
+        "/internal/admin/v1/service-settings/site-relink-policy",
         json={"enabled": True, "cooldown_days": 90},
         headers=build_internal_headers(idempotency_key="site-relink-policy-90"),
     )
@@ -2870,7 +2832,7 @@ def test_site_relink_policy_change_is_prospective_until_site_reset(
 
     exact_unlock = datetime.now(UTC) + timedelta(days=120)
     set_response = client.patch(
-        "/internal/service/admin/sites/site_policy-snapshot-example-com/relink-cooldown",
+        "/internal/admin/v1/sites/site_policy-snapshot-example-com/relink-cooldown",
         json={
             "action": "set",
             "cooldown_until": exact_unlock.isoformat(),
@@ -2892,7 +2854,7 @@ def test_site_relink_policy_change_is_prospective_until_site_reset(
         assert abs((normalized_stored_unlock - exact_unlock).total_seconds()) < 1
 
     reset_response = client.patch(
-        "/internal/service/admin/sites/site_policy-snapshot-example-com/relink-cooldown",
+        "/internal/admin/v1/sites/site_policy-snapshot-example-com/relink-cooldown",
         json={"action": "reset", "reason": "apply current default"},
         headers=build_internal_headers(idempotency_key="site-relink-policy-reset"),
     )
@@ -3051,316 +3013,6 @@ def test_portal_routes_require_portal_auth_configuration(tmp_path: Path) -> None
     dispose_engine(database_url)
 
 
-def _build_portal_ai_insights_client(
-    tmp_path: Path,
-) -> tuple[str, TestClient, _PortalDraftProvider, dict[str, object]]:
-    provider = _PortalDraftProvider()
-    database_url, client = _build_client(
-        tmp_path,
-        settings_overrides={
-            "internal_ops_summarizer_provider_allowlist": provider.provider_id,
-        },
-        providers={provider.provider_id: provider},
-    )
-
-    client.post(
-        "/internal/service/accounts",
-        json={"account_id": "acct_portal_ai", "name": "Portal AI Account"},
-        headers=build_internal_headers(idempotency_key="portal-ai-account-001"),
-    )
-    client.post(
-        "/internal/service/sites",
-        json={
-            "site_id": "site_portal_ai",
-            "account_id": "acct_portal_ai",
-            "name": "Portal AI Site",
-            "status": "active",
-        },
-        headers=build_internal_headers(idempotency_key="portal-ai-site-001"),
-    )
-    grant = _grant_account_member_access(
-        client,
-        site_id="site_portal_ai",
-        email="portal-admin@example.com",
-        idempotency_key="portal-ai-account-members-001",
-    )
-    return database_url, client, provider, grant
-
-
-def _enable_fixture_advisor(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Only historical cache/replay fixtures have an explicit synthetic selection.
-    monkeypatch.setattr(portal_routes, "OPERATIONS_ADVISOR_PAUSED", False)
-    summarize = portal_routes.InternalAIAdvisorService.get_ops_summary
-
-    def selected_summary(service, **kwargs):
-        assert not kwargs.get("provider_id") and not kwargs.get("model_id")
-        return summarize(service, **{
-            **kwargs, "provider_id": _PortalDraftProvider.provider_id, "model_id": "ops-fixture",
-        })
-
-    monkeypatch.setattr(portal_routes.InternalAIAdvisorService, "get_ops_summary", selected_summary)
-
-
-def test_portal_ai_insights_without_selection_never_dispatch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    database_url, client, provider, _ = _build_portal_ai_insights_client(tmp_path)
-    monkeypatch.setattr(portal_routes, "OPERATIONS_ADVISOR_PAUSED", False)
-    try:
-        response = client.post(
-            "/portal/v1/sites/site_portal_ai/ai-insights/analyze",
-            json={"force_refresh": True},
-            headers=build_portal_headers(idempotency_key="portal-no-model"),
-        )
-        assert response.status_code == 200, response.text
-        analysis = response.json()["data"]["analysis"]
-        assert analysis["generation"]["mode"] == "deterministic_fallback"
-        assert analysis["ai_disclosure"]["generated_by_ai"] is False
-        assert provider.requests == []
-    finally:
-        client.close()
-        dispose_engine(database_url)
-
-
-def test_portal_ai_insights_are_manual_cached_and_redacted(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    database_url, client, provider, grant = _build_portal_ai_insights_client(tmp_path)
-    _enable_fixture_advisor(monkeypatch)
-
-    initial_history = client.get(
-        "/portal/v1/sites/site_portal_ai/ai-insights/history",
-        headers=build_portal_headers(),
-    )
-    assert initial_history.status_code == 200
-    assert initial_history.json()["data"]["items"] == []
-    assert len(provider.requests) == 0
-
-    first = client.post(
-        "/portal/v1/sites/site_portal_ai/ai-insights/analyze",
-        json={"force_refresh": False},
-        headers=build_portal_headers(idempotency_key="portal-ai-analyze-001"),
-    )
-    assert first.status_code == 200, first.text
-    first_data = first.json()["data"]
-    analysis = first_data["analysis"]
-    assert analysis["generation"]["mode"] == "llm"
-    assert analysis["generation"]["cache_status"] == "miss"
-    assert analysis["ai_disclosure"]["generated_by_ai"] is True
-    assert analysis["ai_disclosure"]["brand_label"] == "Npcink AI"
-    assert analysis["agent_handoff"]["agent_id"] == "internal_ops_advisor_agent"
-    assert analysis["agent_handoff"]["handoff_type"] == "operator_recommendation"
-    assert analysis["agent_handoff"]["requires_operator_review"] is True
-    assert analysis["agent_handoff"]["direct_wordpress_write"] is False
-    assert "automatic_commercial_state_mutation" in analysis["agent_handoff"]["forbidden_actions"]
-    assert "agent_registry_metadata" not in analysis
-    assert analysis["agent_metadata_projection"]["agent_id"] == ("internal_ops_advisor_agent")
-    assert (
-        analysis["agent_metadata_projection"]["agent_role"]
-        == analysis["agent_handoff"]["agent_role"]
-    )
-    assert analysis["agent_metadata_projection"]["direct_wordpress_write"] is False
-    assert "cloud_workflow_truth" in analysis["agent_metadata_projection"]["forbidden_actions"]
-    assert first_data["safety"] == {
-        "manual_trigger_required": True,
-        "prompt_saved": False,
-        "raw_payload_saved": False,
-        "wordpress_write_allowed": False,
-        "provider_visible": False,
-        "model_visible": False,
-        "token_usage_visible": False,
-        "cost_visible": False,
-        "cache_key_visible": False,
-        "customer_article_generation_allowed": False,
-    }
-    serialized = json.dumps(first_data)
-    assert "provider_id" not in serialized
-    assert "model_id" not in serialized
-    assert "tokens_in" not in serialized
-    assert "tokens_out" not in serialized
-    assert '"cost":' not in serialized
-    assert '"cache_key":' not in serialized
-    assert "source_context" not in serialized
-    assert len(provider.requests) == 1
-    assert provider.requests[0].model_id == "ops-fixture"
-
-    replayed = client.post(
-        "/portal/v1/sites/site_portal_ai/ai-insights/analyze",
-        json={"force_refresh": False},
-        headers=build_portal_headers(idempotency_key="portal-ai-analyze-001"),
-    )
-    assert replayed.status_code == 200, replayed.text
-    assert replayed.json() == first.json()
-    assert len(provider.requests) == 1
-
-    second = client.post(
-        "/portal/v1/sites/site_portal_ai/ai-insights/analyze",
-        json={"force_refresh": False},
-        headers=build_portal_headers(idempotency_key="portal-ai-analyze-002"),
-    )
-    assert second.status_code == 200, second.text
-    second_data = second.json()["data"]
-    assert second_data["analysis"]["generation"]["mode"] == "llm_cached"
-    assert second_data["analysis"]["generation"]["cache_status"] == "hit"
-    assert second_data["analysis"]["generation"]["cache_hit"] is True
-    assert len(provider.requests) == 1
-
-    history = client.get(
-        "/portal/v1/sites/site_portal_ai/ai-insights/history",
-        headers=build_portal_headers(),
-    )
-    assert history.status_code == 200
-    history_data = history.json()["data"]
-    assert len(history_data["items"]) == 1
-    assert history_data["items"][0]["ai_disclosure"]["generated_by_ai"] is True
-    assert history_data["items"][0]["agent_handoff"]["agent_id"] == ("internal_ops_advisor_agent")
-    assert "agent_registry_metadata" not in history_data["items"][0]
-    assert history_data["items"][0]["agent_metadata_projection"]["agent_id"] == (
-        "internal_ops_advisor_agent"
-    )
-    history_serialized = json.dumps(history_data)
-    assert "provider_id" not in history_serialized
-    assert "model_id" not in history_serialized
-    assert "tokens_in" not in history_serialized
-    assert "tokens_out" not in history_serialized
-    assert '"cost":' not in history_serialized
-    assert '"cache_key":' not in history_serialized
-
-    forced = client.post(
-        "/portal/v1/sites/site_portal_ai/ai-insights/analyze",
-        json={"force_refresh": True},
-        headers=build_portal_headers(idempotency_key="portal-ai-force-001"),
-    )
-    assert forced.status_code == 200, forced.text
-    assert len(provider.requests) == 2
-
-    force_limited = client.post(
-        "/portal/v1/sites/site_portal_ai/ai-insights/analyze",
-        json={"force_refresh": True},
-        headers=build_portal_headers(idempotency_key="portal-ai-force-002"),
-    )
-    assert force_limited.status_code == 429
-    assert force_limited.json()["error_code"] == (
-        "portal.ai_insight_force_refresh_limited"
-    )
-    assert int(force_limited.headers["retry-after"]) > 0
-    assert len(provider.requests) == 2
-
-    with get_session(database_url) as session:
-        membership = session.scalar(
-            select(AccountUserMembership).where(
-                AccountUserMembership.principal_id == str(grant["principal_id"]),
-                AccountUserMembership.account_id == "acct_portal_ai",
-            )
-        )
-        assert membership is not None
-        membership.allowed_actions_json = ["view_sites"]
-        session.commit()
-
-    revoked_replay = client.post(
-        "/portal/v1/sites/site_portal_ai/ai-insights/analyze",
-        json={"force_refresh": False},
-        headers=build_portal_headers(idempotency_key="portal-ai-analyze-001"),
-    )
-    assert revoked_replay.status_code == 403
-    assert revoked_replay.json()["error_code"] == "service.portal_action_forbidden"
-    assert len(provider.requests) == 2
-
-    dispose_engine(database_url)
-
-
-def test_paused_portal_ai_insights_reject_new_requests_and_replay_but_keep_history(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    database_url, client, provider, grant = _build_portal_ai_insights_client(tmp_path)
-    analyze_url = "/portal/v1/sites/site_portal_ai/ai-insights/analyze"
-    history_url = "/portal/v1/sites/site_portal_ai/ai-insights/history"
-    replay_key = "portal-ai-before-pause"
-    fresh_key = "portal-ai-during-pause"
-
-    try:
-        # Seed a genuine prior receipt and history projection with the fake provider.
-        with monkeypatch.context() as unpaused:
-            _enable_fixture_advisor(unpaused)
-            before_pause = client.post(
-                analyze_url,
-                json={"force_refresh": False},
-                headers=build_portal_headers(idempotency_key=replay_key),
-            )
-        assert before_pause.status_code == 200, before_pause.text
-        history_before = client.get(history_url, headers=build_portal_headers())
-        assert history_before.status_code == 200
-        assert len(history_before.json()["data"]["items"]) == 1
-        provider.requests.clear()
-
-        def unexpected(*args: object, **kwargs: object) -> None:
-            pytest.fail("paused analysis must not construct the Advisor or consume analysis limits")
-
-        with monkeypatch.context() as paused:
-            paused.setattr(portal_routes, "_get_portal_advisor_service", unexpected)
-            paused.setattr(
-                portal_routes, "enforce_portal_ai_insight_request_rate_limit", unexpected
-            )
-            for key, force_refresh in ((replay_key, False), (fresh_key, True)):
-                response = client.post(
-                    analyze_url,
-                    json={"force_refresh": force_refresh},
-                    headers=build_portal_headers(idempotency_key=key),
-                )
-                assert response.status_code == 409, response.text
-                assert response.json()["error_code"] == "advisor.feature_paused"
-                assert response.json()["data"] == {
-                    "feature": "operations_advisor",
-                    "retryable": False,
-                }
-
-        history_after = client.get(history_url, headers=build_portal_headers())
-        assert history_after.status_code == 200
-        assert history_after.json()["data"] == history_before.json()["data"]
-        assert provider.requests == []
-        with get_session(database_url) as session:
-            assert session.scalar(
-                select(PortalMutationIdempotencyReceipt).where(
-                    PortalMutationIdempotencyReceipt.principal_id == str(grant["principal_id"]),
-                    PortalMutationIdempotencyReceipt.idempotency_key == fresh_key,
-                )
-            ) is None
-    finally:
-        client.close()
-        dispose_engine(database_url)
-
-
-def test_portal_ai_insights_reject_other_site(tmp_path: Path) -> None:
-    database_url, client = _build_client(tmp_path)
-
-    client.post(
-        "/internal/service/accounts",
-        json={"account_id": "acct_portal_ai_private", "name": "Portal AI Private"},
-        headers=build_internal_headers(idempotency_key="portal-ai-private-account-001"),
-    )
-    client.post(
-        "/internal/service/sites",
-        json={
-            "site_id": "site_portal_ai_private",
-            "account_id": "acct_portal_ai_private",
-            "name": "Portal AI Private Site",
-            "status": "active",
-        },
-        headers=build_internal_headers(idempotency_key="portal-ai-private-site-001"),
-    )
-
-    response = client.post(
-        "/portal/v1/sites/site_portal_ai_private/ai-insights/analyze",
-        json={"force_refresh": False},
-        headers=build_portal_headers(principal_id="principal:outsider@example.com"),
-    )
-
-    assert response.status_code == 401
-    assert response.json()["error_code"] == "auth.portal_session_revoked"
-
-    dispose_engine(database_url)
-
-
 def test_retired_portal_site_diagnostic_advisor_is_not_routed(tmp_path: Path) -> None:
     database_url, client = _build_client(tmp_path)
     try:
@@ -3507,7 +3159,7 @@ def test_disabled_principal_cannot_read_or_write(tmp_path: Path) -> None:
         assert identity is not None
         principal_id = str(identity.principal_id)
     disable_response = client.post(
-        f"/internal/service/admin/portal-users/{principal_id}/disable",
+        f"/internal/admin/v1/portal-users/{principal_id}/disable",
         json={"reason": "security review"},
         headers=build_internal_headers(idempotency_key="portal-disabled-principal-001"),
     )
@@ -3563,7 +3215,7 @@ def test_disabled_principal_cannot_reactivate_through_registration(tmp_path: Pat
         headers={"x-npcink-debug-portal-link": "1"},
     )
     disable_response = client.post(
-        f"/internal/service/admin/portal-users/{principal_id}/disable",
+        f"/internal/admin/v1/portal-users/{principal_id}/disable",
         json={"reason": "abuse review"},
         headers=build_internal_headers(
             idempotency_key="portal-registration-disabled-global-001"
@@ -4001,7 +3653,7 @@ def test_owner_membership_changes_preserve_global_principal_state(
         }
 
     disable_response = client.post(
-        f"/internal/service/admin/portal-users/{principal_id}/disable",
+        f"/internal/admin/v1/portal-users/{principal_id}/disable",
         json={"reason": "global block"},
         headers=build_internal_headers(
             idempotency_key="membership-isolation-global-disable"
@@ -4743,7 +4395,7 @@ def test_portal_qq_start_rejects_redirect_uri_outside_allowlist(tmp_path: Path) 
         idempotency_prefix="portal-qq-bad-redirect-settings",
     )
     bad_redirect_response = client.patch(
-        "/internal/service/admin/service-settings/qq-login",
+        "/internal/admin/v1/service-settings/qq-login",
         json={
             "client_id": "qq-client-id",
             "client_secret": "qq-client-secret",
@@ -6535,7 +6187,7 @@ def test_portal_shared_trial_and_admin_agency_quote_contract(tmp_path: Path) -> 
     assert agency_denied.status_code == 422, agency_denied.text
 
     quote = client.post(
-        f"/internal/service/admin/accounts/{account_id}/agency-quotes",
+        f"/internal/admin/v1/accounts/{account_id}/agency-quotes",
         json={
             "amount_cny": 499,
             "valid_days": 7,
@@ -6548,7 +6200,7 @@ def test_portal_shared_trial_and_admin_agency_quote_contract(tmp_path: Path) -> 
     offer_id = str(quote.json()["data"]["offer"]["offer_id"])
 
     agency_trial = client.post(
-        f"/internal/service/admin/accounts/{account_id}/agency-trial",
+        f"/internal/admin/v1/accounts/{account_id}/agency-trial",
         json={"principal_id": principal_id, "trial_ai_credit_limit": 12_000},
         headers=build_internal_headers(idempotency_key="admin-agency-trial-001"),
     )
@@ -6584,13 +6236,13 @@ def test_open_alipay_notify_marks_pro_monthly_order_paid(
         },
     )
     public_settings_response = client.patch(
-        "/internal/service/admin/service-settings/portal-public",
+        "/internal/admin/v1/service-settings/portal-public",
         json={"public_base_url": "http://testserver"},
         headers=build_internal_headers(idempotency_key="portal-real-alipay-public-001"),
     )
     assert public_settings_response.status_code == 200, public_settings_response.text
     alipay_settings_response = client.patch(
-        "/internal/service/admin/service-settings/alipay-payment",
+        "/internal/admin/v1/service-settings/alipay-payment",
         json={
             "enabled": True,
             "app_id": "2026000000000099",
@@ -7217,7 +6869,6 @@ def test_portal_session_sites_selection_and_logout_support_cookie_session(
                     "manage_billing",
                     "provision_sites",
                     "remove_sites",
-                    "run_ai_insights",
                     "view_audit",
                     "view_billing",
                     "view_sites",
@@ -7751,7 +7402,7 @@ def test_portal_entitlement_summary_keeps_credit_usage_separate_from_topups(
         ),
     )
     client.post(
-        "/internal/service/admin/accounts/acct_portal_credit_semantics/subscription",
+        "/internal/admin/v1/accounts/acct_portal_credit_semantics/subscription",
         json={
             "subscription_id": "sub_portal_credit_semantics",
             "account_id": "acct_portal_credit_semantics",
@@ -7916,7 +7567,7 @@ def test_portal_summary_usage_entitlements_and_audit_routes(tmp_path: Path) -> N
         headers=build_internal_headers(idempotency_key="portal-reads-plan-version-001"),
     )
     client.post(
-        "/internal/service/admin/accounts/acct_portal_reads/subscription",
+        "/internal/admin/v1/accounts/acct_portal_reads/subscription",
         json={
             "subscription_id": "sub_portal_reads",
             "account_id": "acct_portal_reads",

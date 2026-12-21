@@ -504,8 +504,7 @@ PY
 http_request "POST" "${BASE_URL%/}/portal/v1/auth/code/verify" "${PORTAL_COOKIE_JAR}" "${VERIFY_BODY}" \
 	"Origin: ${BASE_URL%/}"
 assert_status "${HTTP_STATUS}" "200" "portal login code verify should succeed"
-assert_json_non_empty "${HTTP_BODY}" "data.principal_id" "portal session should include principal_id"
-PORTAL_PRINCIPAL_REF="$(json_read_path "${HTTP_BODY}" "data.principal_id")"
+npcink_ai_cloud_portal_session_matches "${HTTP_BODY}" "${MEMBER_EMAIL}" || fail "portal session identity mismatch"
 
 SELECT_SITE_BODY="$(SITE_ID_VALUE="${SITE_ID}" python3 - <<'PY'
 import json
@@ -517,6 +516,7 @@ PY
 http_request "POST" "${BASE_URL%/}/portal/v1/session/site" "${PORTAL_COOKIE_JAR}" "${SELECT_SITE_BODY}" \
 	"Origin: ${BASE_URL%/}"
 assert_status "${HTTP_STATUS}" "200" "portal site selection should succeed"
+assert_json_equals "${HTTP_BODY}" "data.selected_context.site.site_id" "${SITE_ID}" "portal selection should match site"
 
 http_request "GET" "${BASE_URL%/}/portal/v1/sites/${SITE_ID}/summary" "${PORTAL_COOKIE_JAR}" ""
 assert_status "${HTTP_STATUS}" "200" "portal site summary should succeed"
@@ -526,8 +526,7 @@ http_request "GET" "${BASE_URL%/}/portal/v1/sites/${SITE_ID}/usage-summary" "${P
 assert_status "${HTTP_STATUS}" "200" "portal usage summary should succeed"
 
 http_request "GET" "${BASE_URL%/}/portal/v1/sites/${SITE_ID}/api-keys" "${PORTAL_COOKIE_JAR}" ""
-assert_status "${HTTP_STATUS}" "200" "portal API key list should succeed"
-assert_json_non_empty "${HTTP_BODY}" "data.items" "portal API key list should not be empty"
+assert_status "${HTTP_STATUS}" "404" "retired portal key list must remain unavailable"
 
 http_request "GET" "${BASE_URL%/}/admin/login" "${ADMIN_COOKIE_JAR}" ""
 assert_status "${HTTP_STATUS}" "200" "admin login page should load"
@@ -611,7 +610,6 @@ EVIDENCE_FILE="${EVIDENCE_DIR}/evidence-${IDEMPOTENCY_SUFFIX}.json"
 BASE_URL_VALUE="${BASE_URL}" \
 SITE_URL_VALUE="${SITE_URL}" \
 SITE_ID_VALUE="${SITE_ID}" \
-PORTAL_PRINCIPAL_REF_VALUE="${PORTAL_PRINCIPAL_REF}" \
 OPERATIONAL_READY_VALUE="${OPERATIONAL_READY_BODY}" \
 OBSERVABILITY_VALUE="${OBSERVABILITY_BODY}" \
 WORDPRESS_ADDON_VERIFIED_VALUE="true" \
@@ -641,7 +639,8 @@ evidence = {
     "site_url": os.environ["SITE_URL_VALUE"],
     "site_id": os.environ["SITE_ID_VALUE"],
     "portal": {
-        "principal_ref": os.environ["PORTAL_PRINCIPAL_REF_VALUE"],
+        "identity_verified": True,
+        "selected_site_verified": True,
     },
     "operational_ready": {
         "ok": operational_ready.get("ok"),

@@ -17,7 +17,6 @@ const siteKnowledgePagePath = resolve(root, 'src/app/portal/site-knowledge/page.
 const sitesSource = readFileSync(resolve(root, 'src/components/portal/PortalSitesWorkspace.tsx'), 'utf8');
 const portalHomeSource = readFileSync(resolve(root, 'src/app/portal/page.tsx'), 'utf8');
 const auditSource = readFileSync(resolve(root, 'src/app/portal/audit/PortalAuditClient.tsx'), 'utf8');
-const pluginMonitoringSource = readFileSync(resolve(root, 'src/components/portal/PortalPluginMonitoringPanel.tsx'), 'utf8');
 const siteInspectorSource = readFileSync(resolve(root, 'src/components/portal/PortalSiteInspectorDrawer.tsx'), 'utf8');
 const i18nSource = readFileSync(resolve(root, 'src/lib/i18n.ts'), 'utf8');
 
@@ -100,11 +99,6 @@ assert.doesNotMatch(
   siteKnowledgeSource,
   /(?:>\s*|portal\.vector_obs\.)(?:P95|p95_latency|embedding_provider|embedding_model|embedding_dimensions|vector_backend)\b|\{\s*(?:totals|snapshot)\??\.(?:p95_search_latency_ms|embedding_provider|embedding_model|embedding_dimensions|vector_backend)\s*\}/,
   'Portal knowledge guidance must not render raw vector configuration or latency fields'
-);
-assert.match(
-  pluginMonitoringSource,
-  /<details[\s\S]*support_event_types[\s\S]*eventKind\.event_kind[\s\S]*<\/details>/,
-  'Raw connection event kinds must stay behind a support detail disclosure'
 );
 assert.doesNotMatch(
   siteInspectorSource,

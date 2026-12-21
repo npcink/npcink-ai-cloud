@@ -10,20 +10,9 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.adapters.repositories.media_derivative_batch_slots import (
-    count_queued_batch_items,
-    lock_media_admission,
-)
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.db import get_session
 from app.core.models import MediaArtifact, RunRecord
-from app.domain.audio_generation.artifacts import (
-    AUDIO_ARTIFACT_DEFAULT_MAX_BYTES,
-    AUDIO_ARTIFACT_DEFAULT_TIMEOUT_SECONDS,
-    AUDIO_ARTIFACT_DEFAULT_TTL_MINUTES,
-    AudioArtifactMaterializationConfig,
-    materialize_audio_generation_candidates,
-)
 from app.domain.image_generation.materialization import (
     IMAGE_GENERATION_DEFAULT_MAX_RUN_BYTES,
     IMAGE_GENERATION_DEFAULT_TTL_MINUTES,
@@ -62,7 +51,6 @@ from app.domain.media_derivatives.errors import (
     MediaDerivativeProcessingFailedError,
     MediaDerivativeSourceDecodeFailedError,
     MediaDerivativeSourceTooLargeError,
-    MediaGovernanceStaleSourceError,
     MediaJobArtifactExpiredError,
     MediaJobArtifactNotFoundError,
     MediaJobArtifactUnavailableError,
@@ -71,27 +59,20 @@ from app.domain.media_derivatives.errors import (
 )
 from app.domain.media_derivatives.metrics import record_media_derivative_job_metric
 from app.domain.media_derivatives.processor import process_media_derivative
-from app.domain.media_governance.service import build_media_governance_canary_result
-from app.domain.runtime.models import RuntimeExecutionResponse, runtime_int
+from app.domain.runtime.models import RuntimeExecutionResponse
 from app.domain.runtime.run_lifecycle import RuntimeRunCreationCommand
 
 
 @dataclass(frozen=True, slots=True)
 class RuntimeArtifactCoordinationConfig:
-    audio_artifact_ttl_minutes: int = AUDIO_ARTIFACT_DEFAULT_TTL_MINUTES
-    audio_artifact_max_bytes: int = AUDIO_ARTIFACT_DEFAULT_MAX_BYTES
-    audio_artifact_download_timeout_seconds: float = AUDIO_ARTIFACT_DEFAULT_TIMEOUT_SECONDS
     image_generation_artifact_ttl_minutes: int = IMAGE_GENERATION_DEFAULT_TTL_MINUTES
     image_generation_max_image_bytes: int = PROVIDER_IMAGE_DEFAULT_MAX_BYTES
     image_generation_max_run_bytes: int = IMAGE_GENERATION_DEFAULT_MAX_RUN_BYTES
     image_generation_download_timeout_seconds: float = (
         PROVIDER_IMAGE_DEFAULT_TIMEOUT_SECONDS
     )
-    media_derivative_batch_default_chunk_size: int = 10
-    media_derivative_batch_max_chunk_size: int = 20
     media_derivative_site_queued_limit: int = 100
     media_derivative_site_running_limit: int = 2
-    media_batch_pilot_enabled: bool = False
 
 
 class RuntimeArtifactRunController(Protocol):
@@ -150,18 +131,6 @@ class RuntimeArtifactRunController(Protocol):
 
 class RuntimeExecutionInputLoader(Protocol):
     def __call__(self, run: RunRecord) -> dict[str, Any]: ...
-
-
-class AudioCandidateMaterializer(Protocol):
-    def __call__(
-        self,
-        *,
-        session: Session,
-        run: RunRecord,
-        result_json: dict[str, Any],
-        config: AudioArtifactMaterializationConfig,
-        artifact_store: ArtifactStore,
-    ) -> dict[str, Any]: ...
 
 
 class ImageGenerationCandidateMaterializer(Protocol):
@@ -259,7 +228,6 @@ class RuntimeArtifactCoordinationService:
         dependencies: RuntimeArtifactCoordinationDependencies,
         run_controller: RuntimeArtifactRunController,
         execution_input_loader: RuntimeExecutionInputLoader,
-        audio_candidate_materializer: AudioCandidateMaterializer | None = None,
         image_generation_candidate_materializer: (
             ImageGenerationCandidateMaterializer | None
         ) = None,
@@ -268,9 +236,6 @@ class RuntimeArtifactCoordinationService:
         self.dependencies = dependencies
         self.run_controller = run_controller
         self.execution_input_loader = execution_input_loader
-        self.audio_candidate_materializer = (
-            audio_candidate_materializer or materialize_audio_generation_candidates
-        )
         self.image_generation_candidate_materializer = (
             image_generation_candidate_materializer
             or materialize_image_generation_candidates
@@ -525,8 +490,6 @@ class RuntimeArtifactCoordinationService:
 
         with get_session(self.dependencies.database_url) as session:
             repository = RuntimeRepository(session)
-            if self.config.media_batch_pilot_enabled:
-                lock_media_admission(session, site_id)
             self.dependencies.active_site_guard(repository, site_id)
             source = self._find_job_artifact(
                 session,
@@ -534,11 +497,6 @@ class RuntimeArtifactCoordinationService:
                 artifact_id=str(input_payload["source_artifact_id"]),
                 role="source",
             )
-            governance = self._dict_or_empty(input_payload.get("governance"))
-            if governance and self._normalize_sha256(
-                governance.get("source_sha256")
-            ) != self._normalize_sha256(source.checksum):
-                raise MediaGovernanceStaleSourceError()
             watermark_id = str(input_payload.get("watermark_artifact_id") or "")
             watermark = (
                 self._find_job_artifact(
@@ -556,11 +514,8 @@ class RuntimeArtifactCoordinationService:
                 "source_artifact_id": input_payload["source_artifact_id"],
                 "watermark_artifact_id": input_payload.get("watermark_artifact_id"),
                 "params": fingerprint_params,
-                "batch_context": input_payload.get("batch_context"),
                 "result_ttl_minutes": input_payload["result_ttl_minutes"],
             }
-            if governance:
-                fingerprint_input["governance"] = governance
             if input_payload.get("processing_purpose") is not None:
                 fingerprint_input["processing_purpose"] = input_payload["processing_purpose"]
             request_fingerprint = self.run_controller.build_media_derivative_request_fingerprint(
@@ -595,8 +550,6 @@ class RuntimeArtifactCoordinationService:
                 )
             queue_counts = repository.summarize_media_derivative_queue_pressure(site_id)
             queued = int(queue_counts.get("queued") or 0)
-            if self.config.media_batch_pilot_enabled:
-                queued += count_queued_batch_items(session, site_id)
             if queued >= int(self.config.media_derivative_site_queued_limit):
                 raise MediaJobQueueFullError()
 
@@ -721,40 +674,12 @@ class RuntimeArtifactCoordinationService:
         input_payload: dict[str, Any],
     ) -> dict[str, object]:
         transform_params = self._dict_or_empty(input_payload.get("params"))
-        batch_context = self._dict_or_empty(input_payload.get("batch_context"))
-        governance = self._dict_or_empty(input_payload.get("governance"))
         return {
             "target_format": str(transform_params.get("target_format") or "webp"),
             "source_media_type": str(transform_params.get("source_media_type") or "image"),
-            "batch_context": {
-                "batch_id": str(batch_context.get("batch_id") or ""),
-                "item_index": runtime_int(batch_context.get("item_index"), default=1),
-                "item_count": runtime_int(batch_context.get("item_count"), default=1),
-                "chunk_size": runtime_int(
-                    batch_context.get("chunk_size"),
-                    default=int(self.config.media_derivative_batch_default_chunk_size),
-                ),
-                "explicit_avif": bool(batch_context.get("explicit_avif")),
-            }
-            if batch_context
-            else {},
-            "governance": {
-                "contract_version": str(governance.get("contract_version") or ""),
-                "candidate_id": str(governance.get("candidate_id") or ""),
-                "snapshot_id": str(governance.get("snapshot_id") or ""),
-                "evidence_revision": str(governance.get("evidence_revision") or ""),
-                "minimum_savings_basis_points": runtime_int(
-                    governance.get("minimum_savings_basis_points")
-                ),
-                "preview_only": True,
-                "retain_originals": True,
-            }
-            if governance
-            else {},
             "limits": {
                 "site_queued": int(self.config.media_derivative_site_queued_limit),
                 "site_running": int(self.config.media_derivative_site_running_limit),
-                "batch_max_chunk_size": int(self.config.media_derivative_batch_max_chunk_size),
             },
             "write_posture": "artifact_only",
             "direct_wordpress_write": False,
@@ -784,7 +709,6 @@ class RuntimeArtifactCoordinationService:
         quality = int(transform_params.get("quality", 82))
         optimization_mode = str(transform_params.get("mode") or "")
         optimization_profile = str(transform_params.get("optimization_profile") or "")
-        governance = self._dict_or_empty(media_input.get("governance"))
         crop_options = transform_params.get("crop")
         crop_options = crop_options if isinstance(crop_options, dict) else None
         watermark_options = transform_params.get("watermark")
@@ -817,16 +741,6 @@ class RuntimeArtifactCoordinationService:
                 repository,
                 run,
                 MediaJobArtifactUnavailableError("source"),
-                media_input=media_input,
-            )
-            return
-        if governance and self._normalize_sha256(
-            governance.get("source_sha256")
-        ) != self._normalize_sha256(source_artifact.checksum):
-            self._fail_media_job_input(
-                repository,
-                run,
-                MediaGovernanceStaleSourceError(),
                 media_input=media_input,
             )
             return
@@ -934,44 +848,6 @@ class RuntimeArtifactCoordinationService:
             )
             return
 
-        source_facts = {
-            "artifact_id": source_artifact.artifact_id,
-            "format": source_artifact.format,
-            "mime_type": source_artifact.content_type,
-            "width": source_artifact.width,
-            "height": source_artifact.height,
-            "filesize_bytes": source_artifact.byte_size,
-            "checksum": source_artifact.checksum,
-        }
-        if governance:
-            canary_result = build_media_governance_canary_result(
-                governance=governance,
-                source=source_facts,
-                derivative_result=result,
-                derivative_artifact=None,
-            )
-            if not bool(canary_result["validation"]["qualified"]):
-                self.run_controller.succeed_run(
-                    repository,
-                    run,
-                    result_json=canary_result,
-                    provider_id="media_derivative",
-                    model_id="pillow",
-                    instance_id="cloud-worker",
-                    fallback_used=False,
-                )
-                record_media_derivative_job_metric(
-                    session=repository.session,
-                    run=run,
-                    target_format=target_format,
-                    source_media_type=source_media_type,
-                    source_bytes=len(source_bytes),
-                    processing_started_at=processing_started_at,
-                    result=result,
-                    watermark_applied=False,
-                )
-                return
-
         artifact = create_artifact(
             session=repository.session,
             artifact_store=self.dependencies.artifact_store,
@@ -982,13 +858,6 @@ class RuntimeArtifactCoordinationService:
             ttl_minutes=ttl_minutes,
         )
         result_json = build_artifact_result_json(artifact)
-        if governance:
-            result_json = build_media_governance_canary_result(
-                governance=governance,
-                source=source_facts,
-                derivative_result=result,
-                derivative_artifact=result_json,
-            )
         self.run_controller.succeed_run(
             repository,
             run,
@@ -1083,36 +952,6 @@ class RuntimeArtifactCoordinationService:
             processing_started_at=datetime.now(UTC),
             error_code=error.error_code,
             watermark_applied=False,
-        )
-
-    def materialize_audio_generation_output(
-        self,
-        run: RunRecord,
-        *,
-        repository: RuntimeRepository,
-        provider_output: dict[str, Any],
-    ) -> dict[str, Any]:
-        allowed_hosts = tuple(
-            getattr(
-                self.dependencies.provider_lookup(str(run.selected_provider_id or "")),
-                "audio_output_hosts",
-                (),
-            )
-        )
-        return self.audio_candidate_materializer(
-            session=repository.session,
-            run=run,
-            result_json=provider_output,
-            config=AudioArtifactMaterializationConfig(
-                ttl_minutes=max(1, int(self.config.audio_artifact_ttl_minutes)),
-                max_bytes=max(1, int(self.config.audio_artifact_max_bytes)),
-                timeout_seconds=max(
-                    0.001,
-                    float(self.config.audio_artifact_download_timeout_seconds),
-                ),
-                allowed_hosts=allowed_hosts,
-            ),
-            artifact_store=self.dependencies.artifact_store,
         )
 
     def materialize_image_generation_output(

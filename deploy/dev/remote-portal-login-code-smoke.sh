@@ -88,6 +88,7 @@ PY
 	printf '%s\n' \
 		"Accept: application/json" \
 		"Content-Type: application/json" \
+		"Origin: ${BASE_URL%/}" \
 		"X-Npcink-Dev-Login-Code: 1" >"${REQUEST_HEADERS_FILE}"
 	chmod 0600 "${REQUEST_HEADERS_FILE}"
 	curl -sS \

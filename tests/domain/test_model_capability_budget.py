@@ -7,7 +7,6 @@ from app.adapters.providers.base import ProviderExecutionRequest, ProviderExecut
 from app.core.db import get_session, init_schema
 from app.core.models import ProviderBudgetClaim, ProviderBudgetCounter, ServiceSetting
 from app.domain.model_capabilities.probes import (
-    probe_audio_generation,
     probe_embedding,
     probe_text_model,
     probe_vision,
@@ -51,7 +50,6 @@ def _probe(provider, probe=probe_embedding, endpoint="embeddings", **kwargs):
     [
         (probe_embedding, "embeddings"),
         (probe_vision, "responses"),
-        (probe_audio_generation, "t2a_v2"),
     ],
 )
 @pytest.mark.parametrize("unit", ["usd", "cny"])

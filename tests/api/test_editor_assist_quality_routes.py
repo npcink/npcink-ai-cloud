@@ -67,7 +67,7 @@ def test_editor_assist_quality_summary_builds_problem_candidates(
     )
 
     response = client.get(
-        "/internal/service/admin/editor-assist-quality?window_hours=24",
+        "/internal/admin/v1/editor-assist-quality?window_hours=24",
         headers=build_internal_headers(
             trace_id="traceeditorquality0010000000000000"
         ),
@@ -155,7 +155,7 @@ def test_editor_assist_quality_summary_builds_problem_candidates(
 
 def test_editor_assist_quality_internal_route_requires_auth(tmp_path: Path) -> None:
     _, client = _build_client(tmp_path)
-    response = client.get("/internal/service/admin/editor-assist-quality")
+    response = client.get("/internal/admin/v1/editor-assist-quality")
     assert response.status_code in (401, 403)
     assert response.json()["status"] == "error"
 
@@ -540,10 +540,7 @@ def test_editor_assist_quality_attributes_sessions_to_model_and_profile(
         "p50_provider_latency_ms": 120,
         "p95_provider_latency_ms": 210,
     }
-    assert {item["router"] for item in summary["attribution"]["by_router"]} == {
-        "hosted_router.v1@site-knowledge-r1",
-        "hosted_router.v1@wp-ai-editorial-r1",
-    }
+    assert "by_router" not in summary["attribution"]
 
 
 def test_editor_assist_quality_attribution_prefers_the_matched_generation_run(

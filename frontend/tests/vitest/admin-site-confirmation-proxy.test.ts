@@ -15,7 +15,7 @@ it('requires existing site management capability, preserves the exact GET and bl
     const response = await GET(new NextRequest(url, { headers: { cookie: 'npcink_admin_session_token=test' } }), { params: Promise.resolve({ path }) });
     expect(response.status).toBe(allowed ? 200 : 403);
     expect(fetchMock).toHaveBeenCalledTimes(allowed ? 2 : 1);
-    if (allowed) expect(fetchMock).toHaveBeenLastCalledWith('http://api:8000/internal/service/admin/sites/site_a/operations/op_a?action=reset', expect.objectContaining({ method: 'GET' }));
+    if (allowed) expect(fetchMock).toHaveBeenLastCalledWith('http://api:8000/internal/admin/v1/sites/site_a/operations/op_a?action=reset', expect.objectContaining({ method: 'GET' }));
     for (const handler of [POST, PATCH]) {
       const write = await handler(new NextRequest(url, { method: handler === POST ? 'POST' : 'PATCH', headers: { cookie: 'npcink_admin_session_token=test' }, body: '{}' }), { params: Promise.resolve({ path }) });
       expect(write.status).toBe(404);

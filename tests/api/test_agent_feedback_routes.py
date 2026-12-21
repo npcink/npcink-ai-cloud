@@ -594,7 +594,7 @@ def test_agent_feedback_accepts_editor_content_support_feedback(tmp_path: Path) 
     assert summary["final_write_truth"] == "wordpress_local"
 
 
-def test_agent_feedback_accepts_nightly_inspection_feedback_summary(
+def test_historical_inspection_feedback_keeps_generic_counts_only(
     tmp_path: Path,
 ) -> None:
     database_url, client = _build_client(tmp_path)
@@ -708,41 +708,12 @@ def test_agent_feedback_accepts_nightly_inspection_feedback_summary(
     summary_response = _get_feedback_summary(client, window_hours=24)
 
     assert summary_response.status_code == 200
-    nightly = summary_response.json()["data"]["nightly_inspection"]
-    assert nightly["events_total"] == 4
-    assert nightly["action_feedback_total"] == 4
-    assert nightly["outcomes"]["accepted"] == 1
-    assert nightly["outcomes"]["rejected"] == 3
-    assert nightly["labels"]["wrong_priority"] == 1
-    assert nightly["labels"]["already_handled"] == 1
-    assert nightly["labels"]["wrong_next_step"] == 1
-    assert nightly["labels"]["not_relevant_to_site"] == 1
-    assert nightly["labels"]["duplicate_suggestion"] == 1
-    assert nightly["rejected_labels"] == [
-        {"label": "already_handled", "count": 1},
-        {"label": "duplicate_suggestion", "count": 1},
-        {"label": "not_relevant_to_site", "count": 1},
-        {"label": "operator_confidence_low", "count": 1},
-        {"label": "wrong_next_step", "count": 1},
-        {"label": "wrong_priority", "count": 1},
-    ]
-    assert nightly["reason_codes"]["missing_meta_description"] == 1
-    assert nightly["reason_codes"]["missing_internal_links"] == 1
-    assert nightly["reason_codes"]["stale_content"] == 3
-    assert nightly["rejected_reason_codes"] == [
-        {"label": "stale_content", "count": 2},
-        {"label": "missing_internal_links", "count": 1},
-        {"label": "thin_content", "count": 1},
-    ]
-    assert nightly["average_source_score"] == 58.75
-    assert nightly["rates"]["accepted_rate"] == 0.25
-    assert nightly["rates"]["rejected_rate"] == 0.75
-    assert nightly["rates"]["wrong_priority_rate"] == 0.25
-    assert nightly["rates"]["wrong_next_step_rate"] == 0.25
-    assert nightly["rates"]["already_handled_rate"] == 0.25
-    assert nightly["rates"]["not_relevant_to_site_rate"] == 0.25
-    assert nightly["rates"]["duplicate_suggestion_rate"] == 0.25
-    assert nightly["production_mutation"] is False
+    summary = summary_response.json()["data"]
+    assert "nightly_inspection" not in summary
+    assert summary["events_total"] == 4
+    assert summary["outcomes"]["accepted"] == 1
+    assert summary["outcomes"]["rejected"] == 3
+    assert summary["production_mutation"] is False
 
     with get_session(database_url) as session:
         events = list(session.scalars(select(UsageMeterEvent)))
@@ -800,7 +771,7 @@ def test_content_support_feedback_regression_samples_roll_up_expected_quality(
 
     summary_response = _get_feedback_summary(client, window_hours=24)
     admin_response = client.get(
-        "/internal/service/admin/agent-feedback?window_hours=24",
+        "/internal/admin/v1/agent-feedback?window_hours=24",
         headers=build_internal_headers(),
     )
 
@@ -1008,10 +979,10 @@ def test_admin_agent_feedback_summary_is_cross_site_read_only(tmp_path: Path) ->
     )
 
     response = client.get(
-        "/internal/service/admin/agent-feedback?window_hours=24",
+        "/internal/admin/v1/agent-feedback?window_hours=24",
         headers=build_internal_headers(),
     )
-    unauthenticated = client.get("/internal/service/admin/agent-feedback?window_hours=24")
+    unauthenticated = client.get("/internal/admin/v1/agent-feedback?window_hours=24")
 
     assert alpha.status_code == 200
     assert beta.status_code == 200
@@ -1047,7 +1018,7 @@ def test_admin_agent_feedback_summary_is_cross_site_read_only(tmp_path: Path) ->
     }
 
     site_filtered = client.get(
-        "/internal/service/admin/agent-feedback?window_hours=24&site_id=site_alpha",
+        "/internal/admin/v1/agent-feedback?window_hours=24&site_id=site_alpha",
         headers=build_internal_headers(),
     )
     assert site_filtered.status_code == 200

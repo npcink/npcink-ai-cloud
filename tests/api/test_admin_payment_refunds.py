@@ -25,7 +25,7 @@ def _setup(tmp_path: Path):
     service.list_account_plan_offers(account_id="acct_refund_admin")
     paid = _pay(service, account_id="acct_refund_admin", offer_id="plus_monthly_v1", key="admin")
     order_id = paid["order"]["order_id"]
-    path = "/internal/service/admin/accounts/acct_refund_admin/payment-orders"
+    path = "/internal/admin/v1/accounts/acct_refund_admin/payment-orders"
     return database_url, client, service, order_id, path
 
 

@@ -910,7 +910,7 @@ def test_internal_platform_admin_directory_routes_are_removed(tmp_path: Path) ->
     database_url, client = _build_client(tmp_path)
 
     list_response = client.get(
-        "/internal/service/admin/platform-admins",
+        "/internal/admin/v1/platform-admins",
         headers=build_internal_headers(),
     )
     create_response = client.post(

@@ -81,9 +81,9 @@ The only browser page is:
 The profile read/write endpoints are (capability probes are separate):
 
 ```text
-GET /internal/service/admin/runtime-profiles
-PUT /internal/service/admin/runtime-profiles
-PATCH /internal/service/admin/runtime-profiles
+GET /internal/admin/v1/runtime-profiles
+PUT /internal/admin/v1/runtime-profiles
+PATCH /internal/admin/v1/runtime-profiles
 ```
 
 The browser proxy exposes the exact matching `GET`, `PUT`, and `PATCH` methods at
@@ -204,9 +204,9 @@ This is not a statement about current usage or permission for further removals.
 The following surfaces were removed rather than aliased:
 
 - `/admin/ability-models`;
-- `GET /internal/service/admin/ability-models/runtime-projection`;
-- `GET|POST /internal/service/admin/ability-models/plugin-routing`;
-- `POST /internal/service/admin/ability-models/runtime-binding`.
+- `GET /internal/admin/v1/ability-models/runtime-projection`;
+- `GET|POST /internal/admin/v1/ability-models/plugin-routing`;
+- `POST /internal/admin/v1/ability-models/runtime-binding`.
 
 The read-only Cloud dependency projection is removed from this workspace.
 Site Knowledge embedding remains exclusively under `/admin/vector-settings`.

@@ -238,7 +238,7 @@ def test_admin_vector_observability_returns_cross_site_summary(tmp_path: Path) -
     database_url, client = _build_client(tmp_path)
     _seed_vector_metrics(database_url)
     response = client.get(
-        "/internal/service/admin/vector-observability?window_hours=24",
+        "/internal/admin/v1/vector-observability?window_hours=24",
         headers=build_internal_headers(trace_id="tracevector001000000000000000000"),
     )
     assert response.status_code == 200
@@ -260,7 +260,7 @@ def test_admin_vector_observability_filters_by_site_id(tmp_path: Path) -> None:
     database_url, client = _build_client(tmp_path)
     _seed_vector_metrics(database_url)
     response = client.get(
-        "/internal/service/admin/vector-observability?window_hours=24&site_id=site-vector-001",
+        "/internal/admin/v1/vector-observability?window_hours=24&site_id=site-vector-001",
         headers=build_internal_headers(trace_id="tracevector002000000000000000000"),
     )
     assert response.status_code == 200
@@ -273,7 +273,7 @@ def test_admin_vector_observability_filters_by_site_id(tmp_path: Path) -> None:
 
 def test_admin_vector_observability_rejects_without_internal_token(tmp_path: Path) -> None:
     _, client = _build_client(tmp_path)
-    response = client.get("/internal/service/admin/vector-observability?window_hours=24")
+    response = client.get("/internal/admin/v1/vector-observability?window_hours=24")
     assert response.status_code in (401, 403)
     assert response.json()["status"] == "error"
 
@@ -284,7 +284,7 @@ def test_admin_vector_observability_excludes_content_embedding_and_query_text(
     database_url, client = _build_client(tmp_path)
     _seed_vector_metrics(database_url)
     response = client.get(
-        "/internal/service/admin/vector-observability?window_hours=24",
+        "/internal/admin/v1/vector-observability?window_hours=24",
         headers=build_internal_headers(trace_id="tracevector003000000000000000000"),
     )
     assert response.status_code == 200
@@ -299,7 +299,7 @@ def test_admin_vector_observability_excludes_content_embedding_and_query_text(
 def test_admin_vector_observability_empty_data_returns_zero_counts(tmp_path: Path) -> None:
     _, client = _build_client(tmp_path)
     response = client.get(
-        "/internal/service/admin/vector-observability?window_hours=24",
+        "/internal/admin/v1/vector-observability?window_hours=24",
         headers=build_internal_headers(trace_id="tracevector004000000000000000000"),
     )
     assert response.status_code == 200
@@ -331,7 +331,7 @@ def test_vector_failures_without_codes_and_index_only_sites_are_visible(tmp_path
         ))
         session.commit()
     response = client.get(
-        "/internal/service/admin/vector-observability?window_hours=336",
+        "/internal/admin/v1/vector-observability?window_hours=336",
         headers=build_internal_headers(),
     )
     assert response.status_code == 200
@@ -372,7 +372,7 @@ def test_vector_bounded_groups_do_not_replace_full_failure_totals(tmp_path: Path
             ))
         session.commit()
     data = client.get(
-        "/internal/service/admin/vector-observability?window_hours=336",
+        "/internal/admin/v1/vector-observability?window_hours=336",
         headers=build_internal_headers(),
     ).json()["data"]
     assert data["totals"]["search_failed_total"] == 28

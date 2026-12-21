@@ -17,6 +17,7 @@ from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_SEARCH_ABILITY,
 )
 from app.domain.wordpress_ai_connector.contracts import (
+    EDITORIAL_REVIEW_TYPES,
     WORDPRESS_OPERATION_CONTRACT,
     WP_AI_STANDARD_TEXT_MAX_TOKENS,
     contains_inline_media_transport,
@@ -213,8 +214,8 @@ class WordPressOperationRuntime:
                 "suggestion. If an objective issue is present, an empty suggestions array "
                 "is invalid; return at least one actionable suggestion. An empty suggestions "
                 "array is valid only when there is no material, objective issue. "
-                "SEO/AEO/GEO review is paused. Review only readability, grammar, and "
-                "accessibility; never return search-ranking or AI-visibility suggestions."
+                "Review only readability, grammar and accessibility. Return suggestions "
+                "grounded in the supplied block and Ability schema."
             )
             review_types = request.get("review_types")
             if isinstance(review_types, list) and review_types:
@@ -593,7 +594,7 @@ class WordPressOperationRuntime:
             notes["suggestions"] = [
                 item for item in notes["suggestions"]
                 if isinstance(item, dict)
-                and str(item.get("review_type") or "").lower().strip() not in {"seo", "aeo", "geo"}
+                and str(item.get("review_type") or "").lower().strip() in EDITORIAL_REVIEW_TYPES
             ]
             output_text = json.dumps(notes, ensure_ascii=False, separators=(",", ":"))
         if not output_text:

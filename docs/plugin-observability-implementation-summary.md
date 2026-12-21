@@ -62,12 +62,12 @@ starts sending it.
 
 - `app/api/routes/service.py`
   - Admin-facing summary route:
-    `GET /admin/plugin-observability`
+    `GET /internal/admin/v1/plugin-observability`
   - Supports `window_hours`, `site_id`, and `plugin_slug` filters.
 
 - `app/api/routes/portal.py`
   - Portal-facing site route:
-    `GET /portal/v1/sites/{site_id}/plugin-observability`
+    `GET /portal/v1/sites/{site_id}/monitoring-overview`
   - Requires portal site access.
   - Returns only the authorized site's metadata summary.
 
@@ -80,16 +80,9 @@ starts sending it.
   - Lets operators filter watch items and mark them acknowledged, muted,
     resolved, or active again.
 
-- `frontend/src/app/portal/monitoring/page.tsx`
-  - Dedicated Portal monitoring page for a selected site.
-
-- `frontend/src/components/portal/PortalPluginMonitoringPanel.tsx`
-  - Reusable Portal panel used on the Portal workspace and the dedicated
-    monitoring page.
-  - Shows only site-scoped data.
-
-- `frontend/src/lib/portal-client.ts`
-  - Portal TypeScript types and API client method for plugin observability.
+- `frontend/src/hooks/usePortalSiteMonitoring.ts` reads the authorized site's
+  monitoring overview. The dedicated plugin summary, client and panel were
+  [retired](paused-capabilities/observability-and-operations-review.md).
 
 ## Health and Attention Rules
 

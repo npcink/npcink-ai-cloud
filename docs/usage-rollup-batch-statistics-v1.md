@@ -1,5 +1,8 @@
 # Usage Rollup Batch Statistics v1
 
+> 2026-12-21 local candidate: [retirement record](paused-capabilities/analytics-read-paths.md). Probe, degradation alerts, snapshots, router diagnostics, logs analytics, hosted discovery and recommendation sections and measurements are historical only. Ordinary usage rollups and provider health remain active.
+
+
 Status: active implementation contract.
 
 ## Scope and reason
@@ -50,7 +53,7 @@ Interactive statistics continue to use ordinary fresh readers. Cloud remains
 the owner of runtime/service evidence; no WordPress registry, approval, prompt,
 workflow, or final-write authority moves to Cloud.
 
-## Latency-probe instance discovery
+## Latency-probe instance discovery (retired)
 
 The hourly latency probe needs only the most recently used distinct instance
 IDs for each active site: defaults are a six-hour lookback and at most 20 IDs.
@@ -77,6 +80,8 @@ scoring window in SQL before loading them. It retains the existing scorer,
 selected-provider behavior, empty-instance handling and persisted reasons.
 Older and future calls cannot affect that scorer and are no longer loaded.
 This is a time-window bound, not a maximum recent-call row or byte budget.
+
+### Retired snapshots and logs analytics (historical)
 
 Router performance snapshots filter by call creation in the requested
 half-open window, without filtering the linked run's start time. Two streamed
@@ -122,8 +127,7 @@ the end of a successful round; a later failure rolls back earlier inserts and
 updates together. The existing `write` timing includes buffering, batch reads,
 flushes, and the final commit. Separate commit/flush/connection-occupancy
 measurements belong to the isolated experiment, not invented from that total.
-Other router/diagnostics/probe/alert projection writers keep the single-row
-saver. No schema, retention, cadence, metering, credit or callback changes.
+The separate router/diagnostics/probe/alert writers have since been removed. No schema, retention, cadence, metering, credit or callback changes.
 
 Driver `executemany` or multi-row insert grouping can reduce cursor events;
 report batch size, event count, parameter-set count, and actual affected rows

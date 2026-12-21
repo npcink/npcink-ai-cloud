@@ -9,10 +9,13 @@ from app.domain.runtime import availability
 from app.domain.runtime.errors import RuntimeErrorBase
 from app.domain.runtime.models import RuntimeRequest
 from app.domain.runtime.service import RuntimeService
-from tests.api.test_cloud_batch_runtime import _build_client, _get_result, _payload, _post_execute
+from tests.api.test_cloud_batch_runtime import _build_client, _get_result
 
 
-@pytest.mark.parametrize("marker", sorted(set().union(*availability._FEATURE_MARKERS.values())))
+@pytest.mark.parametrize(
+    "marker",
+    sorted(availability.RETIRED_MARKERS.union(*availability._FEATURE_MARKERS.values())),
+)
 @pytest.mark.parametrize(
     "field", ["ability_name", "execution_kind", "contract_version", "profile_id"]
 )
@@ -36,46 +39,47 @@ def test_pause_precedes_any_runtime_dependency(marker: str, field: str) -> None:
         service.resolve(request)
 
 
-def test_old_queued_inspection_fails_without_provider_calls(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+@pytest.mark.parametrize("status", ["queued", "succeeded"])
+def test_retired_inspection_queue_and_history(tmp_path: Path, status: str) -> None:
+    from app.adapters.repositories.runtime_repository import RuntimeRepository
+    from tests.domain.test_runtime_provider_execution import create_run
+
     database_url, settings, queue, client = _build_client(tmp_path)
+    run_id = "run_retired_inspection"
     try:
-        with monkeypatch.context() as old_release:
-            old_release.setattr(availability, "PAUSED_RUNTIME_FEATURES", frozenset())
-            response = _post_execute(client, _payload())
-        assert response.status_code == 200
-        run_id = response.json()["data"]["run_id"]
-        service = RuntimeService(database_url, settings=settings, runtime_queue=queue)
-        result = service.process_next_queued_run(timeout_seconds=0)
-        assert result is not None and result["status"] == "failed"
         with get_session(database_url) as session:
-            run = session.get(RunRecord, run_id)
-            assert run is not None and run.error_code == "runtime.feature_paused"
+            run = create_run(
+                RuntimeRepository(session), run_id=run_id, execution_kind="nightly_site_inspection"
+            )
+            run.ability_name = "npcink-toolbox/analyze-nightly-content-batch"
+            run.execution_pattern = "whole_run_offload"
+            run.status = status
+            if status == "succeeded":
+                run.result_json = {"execution_state": {"retry": {"retryable": True}}}
+            session.commit()
+        if status == "queued":
+            queue.publish(run_id)
+            service = RuntimeService(database_url, settings=settings, runtime_queue=queue)
+            result = service.process_next_queued_run(timeout_seconds=0)
+            assert result is not None and result["status"] == "failed"
+        else:
+            from tests.conftest import build_auth_headers
+
+            assert _get_result(client, run_id).status_code == 200
+            path = "/v1/runs/nightly-inspection/recent"
+            headers = build_auth_headers(
+                "GET",
+                path,
+                site_id="site_alpha",
+                key_id="key_default",
+                trace_id="cloudbatchrecent0000000000000",
+            )
+            response = client.get(path, headers=headers)
+            assert response.status_code == 404, response.text
+        with get_session(database_url) as session:
+            if status == "queued":
+                assert session.get_one(RunRecord, run_id).error_code == "runtime.feature_paused"
             assert list(session.scalars(select(ProviderCallRecord))) == []
-    finally:
-        client.close()
-        dispose_engine(database_url)
-
-
-def test_old_completed_inspection_result_is_readable(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    database_url, settings, queue, client = _build_client(tmp_path)
-    try:
-        with monkeypatch.context() as old_release:
-            old_release.setattr(availability, "PAUSED_RUNTIME_FEATURES", frozenset())
-            response = _post_execute(client, _payload())
-            assert response.status_code == 200
-            run_id = response.json()["data"]["run_id"]
-            RuntimeService(
-                database_url, settings=settings, runtime_queue=queue
-            ).process_next_queued_run(timeout_seconds=0)
-        assert _get_result(client, run_id).status_code == 200
-        response = _post_execute(client, _payload(), idempotency_key="paused-new-request")
-        assert response.status_code == 409
     finally:
         client.close()
         dispose_engine(database_url)

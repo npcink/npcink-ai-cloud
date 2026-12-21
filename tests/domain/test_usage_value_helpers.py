@@ -4,7 +4,6 @@ from app.domain.usage.value_helpers import (
     _calculate_percentile,
     _format_datetime,
     _format_datetime_or_empty,
-    _parse_logs_analytics_datetime,
     _safe_rate,
 )
 
@@ -16,7 +15,6 @@ def test_usage_value_helpers_preserve_time_and_rate_contracts() -> None:
     assert _format_datetime_or_empty(
         datetime.fromisoformat("2026-09-09T20:30:00+08:00")
     ) == _format_datetime(value)
-    assert _parse_logs_analytics_datetime('2026-09-09T12%3A30%3A00') == value
     assert _safe_rate(3, 4) == 0.75
     assert _safe_rate(1, 0) == 0.0
 

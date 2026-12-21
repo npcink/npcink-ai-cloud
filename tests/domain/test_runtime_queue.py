@@ -27,7 +27,6 @@ from app.core.models import (
 )
 from app.core.secrets import encrypt_runtime_terminal_callback_secret
 from app.domain.catalog.service import CatalogService
-from app.domain.media_derivatives.batch_contract import BATCH_KIND
 from app.domain.runtime.errors import (
     RuntimeCallbackConfigurationError,
     RuntimeExecutionContractError,
@@ -399,7 +398,7 @@ def test_claim_next_queued_run_uses_atomic_update_returning(tmp_path: Path) -> N
         run = session.get(RunRecord, queued.run_id)
         assert run is not None
         run.worker_eligible_at = datetime.now(UTC) - timedelta(seconds=1)
-        run.execution_kind = BATCH_KIND
+        run.execution_kind = "media_derivative_batch"
         session.flush()
         repository = RuntimeRepository(session)
         assert repository.claim_run_if_queued(queued.run_id) is None

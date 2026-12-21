@@ -27,7 +27,7 @@ it.each([
     expect(response.status).toBe(allowed ? 200 : 403);
     expect(fetchMock).toHaveBeenCalledTimes(allowed ? 2 : 1);
     if (allowed) expect(fetchMock).toHaveBeenLastCalledWith(
-      `http://api:8000/internal/service/admin/${suffix}`, expect.objectContaining({ method }),
+      `http://api:8000/internal/admin/v1/${suffix}`, expect.objectContaining({ method }),
     );
   }
 });

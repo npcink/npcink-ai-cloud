@@ -39,7 +39,6 @@ const unifiedOperationalHeaderSources = [
   ['accounts', 'src/app/admin/accounts/page.tsx'],
   ['account detail', 'src/app/admin/accounts/[accountId]/page.tsx'],
   ['AI resources', 'src/app/admin/ai-resources/page.tsx'],
-  ['AI advisor', 'src/app/admin/ai-advisor/page.tsx'],
   ['coverage', 'src/app/admin/coverage/page.tsx'],
   ['plans', 'src/app/admin/plans/page.tsx'],
   ['site detail', 'src/app/admin/sites/[siteId]/page.tsx'],
@@ -287,7 +286,7 @@ assert.match(
 );
 assert.match(
   vectorSettingsPageSource,
-  /<BackofficeConfigurationHeader[\s\S]*secondaryAction=\{[\s\S]*href="\/admin\/vector-observability"[\s\S]*summaryItems=\{\[/,
+  /<BackofficeConfigurationHeader[\s\S]*secondaryAction=\{[\s\S]*href="\/admin\/vector-observability"[\s\S]*summaryItems=\{articleDraft \? \[\] : \[[\s\S]*admin\.vector_settings\.retrieval_check/,
   'vector settings must keep diagnostics secondary to configuration work'
 );
 assert.match(

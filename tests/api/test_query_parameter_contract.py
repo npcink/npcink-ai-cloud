@@ -33,7 +33,7 @@ def test_subscription_scalar_query_contract(
     try:
         with client:
             response = client.get(
-                "/internal/service/admin/subscriptions",
+                "/internal/admin/v1/subscriptions",
                 params=params,
                 headers=build_internal_headers(),
             )
@@ -58,13 +58,13 @@ def test_subscription_scalar_query_contract(
         dispose_engine(database_url)
 
 
-def test_openapi_preserves_scalar_nullability_constraints_and_query_alias(tmp_path: Path) -> None:
+def test_openapi_preserves_scalar_nullability_and_constraints(tmp_path: Path) -> None:
     database_url, client = _build_client(tmp_path)
     try:
         schema = client.app.openapi()
         parameters = {
             item["name"]: item
-            for item in schema["paths"]["/internal/service/admin/subscriptions"]["get"][
+            for item in schema["paths"]["/internal/admin/v1/subscriptions"]["get"][
                 "parameters"
             ]
         }
@@ -78,14 +78,5 @@ def test_openapi_preserves_scalar_nullability_constraints_and_query_alias(tmp_pa
         assert parameters["sort"]["schema"]["enum"] == ["priority", "expiry", "customer"]
         assert parameters["limit"]["schema"]["minimum"] == 1
         assert parameters["limit"]["schema"]["maximum"] == 500
-        # The paused route stays paused; its public parameter name must still be stable.
-        alias_parameters = schema["paths"]["/internal/service/advisor/operations"]["get"][
-            "parameters"
-        ]
-        aliases = {item["name"]: item for item in alias_parameters}
-        assert "range_filter" not in aliases
-        assert aliases["range"]["in"] == "query"
-        assert aliases["range"]["required"] is False
-        assert aliases["range"]["schema"]["default"] == "24h"
     finally:
         dispose_engine(database_url)

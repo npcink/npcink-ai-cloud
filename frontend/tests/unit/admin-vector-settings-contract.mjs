@@ -83,7 +83,7 @@ assert.match(
 );
 assert.match(
   page,
-  /<BackofficeConfigurationHeader[\s\S]*secondaryAction=\{[\s\S]*\/admin\/vector-observability[\s\S]*summaryItems=\{\[/,
+  /<BackofficeConfigurationHeader[\s\S]*secondaryAction=\{[\s\S]*\/admin\/vector-observability[\s\S]*summaryItems=\{articleDraft \? \[\] : \[/,
   'Vector settings must keep diagnostics and status in a compact runtime-style header'
 );
 assert.match(

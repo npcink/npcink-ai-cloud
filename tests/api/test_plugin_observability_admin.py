@@ -53,7 +53,7 @@ def test_admin_record_scope_filters_all_aggregates_without_hiding_unknown_plugin
 
     for scope, expected, sites in [("all", 3, 2), ("operational", 1, 1), ("test", 2, 1)]:
         response = client.get(
-            f"/internal/service/admin/plugin-observability?record_scope={scope}",
+            f"/internal/admin/v1/plugin-observability?record_scope={scope}",
             headers=build_internal_headers(trace_id="traceadminscope0000000000000000"),
         )
         assert response.status_code == 200
@@ -161,7 +161,7 @@ def test_admin_plugin_observability_returns_cross_site_aggregation(tmp_path: Pat
     database_url, client = _build_client(tmp_path)
     _seed_plugin_events(database_url)
     response = client.get(
-        "/internal/service/admin/plugin-observability?window_hours=24",
+        "/internal/admin/v1/plugin-observability?window_hours=24",
         headers=build_internal_headers(trace_id="traceadmin0010000000000000000000"),
     )
     assert response.status_code == 200
@@ -211,7 +211,7 @@ def test_admin_plugin_observability_returns_cross_site_aggregation(tmp_path: Pat
 def test_admin_plugin_observability_rejects_without_internal_token(tmp_path: Path) -> None:
     _, client = _build_client(tmp_path)
     response = client.get(
-        "/internal/service/admin/plugin-observability?window_hours=24",
+        "/internal/admin/v1/plugin-observability?window_hours=24",
         headers={},
     )
     assert response.status_code in (401, 403)
@@ -222,7 +222,7 @@ def test_admin_plugin_observability_site_id_filter(tmp_path: Path) -> None:
     database_url, client = _build_client(tmp_path)
     _seed_plugin_events(database_url)
     response = client.get(
-        "/internal/service/admin/plugin-observability?window_hours=24&site_id=site-001",
+        "/internal/admin/v1/plugin-observability?window_hours=24&site_id=site-001",
         headers=build_internal_headers(trace_id="traceadmin0020000000000000000000"),
     )
     assert response.status_code == 200
@@ -255,7 +255,7 @@ def test_admin_plugin_observability_keeps_site_id_without_record(tmp_path: Path)
         session.commit()
 
     response = client.get(
-        "/internal/service/admin/plugin-observability?window_hours=24",
+        "/internal/admin/v1/plugin-observability?window_hours=24",
         headers=build_internal_headers(trace_id="traceadmin0025000000000000000000"),
     )
     assert response.status_code == 200
@@ -270,7 +270,7 @@ def test_admin_plugin_observability_plugin_slug_filter(tmp_path: Path) -> None:
     database_url, client = _build_client(tmp_path)
     _seed_plugin_events(database_url)
     response = client.get(
-        "/internal/service/admin/plugin-observability?window_hours=24&plugin_slug=npcink-abilities-toolkit",
+        "/internal/admin/v1/plugin-observability?window_hours=24&plugin_slug=npcink-abilities-toolkit",
         headers=build_internal_headers(trace_id="traceadmin0030000000000000000000"),
     )
     assert response.status_code == 200
@@ -283,7 +283,7 @@ def test_admin_plugin_observability_errors_exclude_payload_json(tmp_path: Path) 
     database_url, client = _build_client(tmp_path)
     _seed_plugin_events(database_url)
     response = client.get(
-        "/internal/service/admin/plugin-observability?window_hours=24",
+        "/internal/admin/v1/plugin-observability?window_hours=24",
         headers=build_internal_headers(trace_id="traceadmin0040000000000000000000"),
     )
     assert response.status_code == 200
@@ -300,7 +300,7 @@ def test_admin_plugin_observability_errors_exclude_payload_json(tmp_path: Path) 
 def test_admin_plugin_observability_empty_data_returns_zero_counts(tmp_path: Path) -> None:
     _, client = _build_client(tmp_path)
     response = client.get(
-        "/internal/service/admin/plugin-observability?window_hours=24",
+        "/internal/admin/v1/plugin-observability?window_hours=24",
         headers=build_internal_headers(trace_id="traceadmin0050000000000000000000"),
     )
     assert response.status_code == 200
@@ -323,13 +323,13 @@ def test_admin_plugin_observability_attention_state_lifecycle(tmp_path: Path) ->
     database_url, client = _build_client(tmp_path)
     _seed_plugin_events(database_url)
     summary_response = client.get(
-        "/internal/service/admin/plugin-observability?window_hours=24",
+        "/internal/admin/v1/plugin-observability?window_hours=24",
         headers=build_internal_headers(trace_id="traceadmin0070000000000000000000"),
     )
     attention_item = summary_response.json()["data"]["attention"][0]
 
     ack_response = client.post(
-        "/internal/service/admin/plugin-observability/attention-state",
+        "/internal/admin/v1/plugin-observability/attention-state",
         headers=build_internal_headers(
             idempotency_key="idem-plugin-attention-ack",
             trace_id="traceadmin0080000000000000000000",
@@ -349,7 +349,7 @@ def test_admin_plugin_observability_attention_state_lifecycle(tmp_path: Path) ->
     assert ack_response.json()["data"]["workflow_status"] == "acknowledged"
 
     muted_response = client.post(
-        "/internal/service/admin/plugin-observability/attention-state",
+        "/internal/admin/v1/plugin-observability/attention-state",
         headers=build_internal_headers(
             idempotency_key="idem-plugin-attention-mute",
             trace_id="traceadmin0090000000000000000000",
@@ -366,7 +366,7 @@ def test_admin_plugin_observability_attention_state_lifecycle(tmp_path: Path) ->
     assert muted_response.json()["data"]["muted_until"]
 
     updated_summary = client.get(
-        "/internal/service/admin/plugin-observability?window_hours=24",
+        "/internal/admin/v1/plugin-observability?window_hours=24",
         headers=build_internal_headers(trace_id="traceadmin0100000000000000000000"),
     ).json()["data"]
     updated_item = next(
@@ -378,7 +378,7 @@ def test_admin_plugin_observability_attention_state_lifecycle(tmp_path: Path) ->
     assert updated_summary["attention_workflow"]["muted"] == 1
 
     clear_response = client.post(
-        "/internal/service/admin/plugin-observability/attention-state",
+        "/internal/admin/v1/plugin-observability/attention-state",
         headers=build_internal_headers(
             idempotency_key="idem-plugin-attention-clear",
             trace_id="traceadmin0110000000000000000000",
@@ -398,7 +398,7 @@ def test_admin_plugin_observability_attention_state_requires_idempotency(
 ) -> None:
     _, client = _build_client(tmp_path)
     response = client.post(
-        "/internal/service/admin/plugin-observability/attention-state",
+        "/internal/admin/v1/plugin-observability/attention-state",
         headers=build_internal_headers(trace_id="traceadmin0120000000000000000000"),
         json={
             "attention_key": "attention-key-without-idempotency",
@@ -413,7 +413,7 @@ def test_admin_plugin_observability_attention_state_requires_idempotency(
 def test_admin_plugin_observability_invalid_window_hours(tmp_path: Path) -> None:
     _, client = _build_client(tmp_path)
     response = client.get(
-        "/internal/service/admin/plugin-observability?window_hours=2161",
+        "/internal/admin/v1/plugin-observability?window_hours=2161",
         headers=build_internal_headers(trace_id="traceadmin0060000000000000000000"),
     )
     assert response.status_code == 422
@@ -440,7 +440,7 @@ def test_recent_activity_links_only_same_site_runs_without_content(tmp_path: Pat
             ))
         session.commit()
     response = client.get(
-        "/internal/service/admin/plugin-observability?site_id=site-001",
+        "/internal/admin/v1/plugin-observability?site_id=site-001",
         headers=build_internal_headers(trace_id="traceadminlinked000000000000000"),
     )
     assert response.status_code == 200
@@ -455,7 +455,7 @@ def test_recent_activity_links_only_same_site_runs_without_content(tmp_path: Pat
     assert "private-input" not in response.text
     assert "private-result" not in response.text
     other = client.get(
-        "/internal/service/admin/plugin-observability?site_id=site-002",
+        "/internal/admin/v1/plugin-observability?site_id=site-002",
         headers=build_internal_headers(trace_id="traceadminlinked000000000000000"),
     )
     assert other.json()["data"]["recent_activity"][0]["run"] is None
@@ -486,7 +486,7 @@ def test_failure_statuses_agree_across_summary_groups_timeline_and_history(tmp_p
         session.commit()
 
     response = client.get(
-        "/internal/service/admin/plugin-observability?window_hours=24",
+        "/internal/admin/v1/plugin-observability?window_hours=24",
         headers=build_internal_headers(trace_id="tracefailurestatuses0000000000000"),
     )
     assert response.status_code == 200

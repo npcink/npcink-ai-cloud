@@ -15,7 +15,7 @@ from app.core.security import extract_trace_id
 from app.domain.commercial.errors import CommercialServiceError
 from app.domain.commercial.service import ServiceAuditContext
 
-router = APIRouter(prefix="/admin", tags=["service"])
+router = APIRouter(prefix="", tags=["service"])
 
 
 class PlanSalesStatusPayload(BaseModel):

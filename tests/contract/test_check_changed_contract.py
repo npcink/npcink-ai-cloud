@@ -509,7 +509,7 @@ def test_metadata_source_gate_does_not_require_a_live_browser_runtime() -> None:
     assert "agent_workflow_metadata" in plan["domains"]
     assert [
         ".venv/bin/python", "-m", "pytest",
-        "tests/api/test_service_advisor_routes.py::test_admin_agent_workflow_metadata_projection_is_read_only",
+        "tests/api/test_agent_workflow_metadata.py::test_admin_agent_workflow_metadata_projection_is_read_only",
         "-q",
     ] in plan["specialized_commands"]
     assert ["pnpm", "run", "check:agent-workflow-metadata"] not in plan["specialized_commands"]

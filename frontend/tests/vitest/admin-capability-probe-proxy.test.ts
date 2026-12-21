@@ -106,7 +106,7 @@ describe('Admin capability probe deadline', () => {
     expect(JSON.stringify(payload)).not.toContain('private upstream');
     expect(mock).toHaveBeenCalledTimes(2); // One session read and one probe.
     expect(mock).toHaveBeenLastCalledWith(
-      'http://api:8000/internal/service/admin/runtime-profiles/capability-probe',
+      'http://api:8000/internal/admin/v1/runtime-profiles/capability-probe',
       expect.objectContaining({ cache: 'no-store', headers: expect.objectContaining({
         'X-Npcink-Internal-Token': 'test-internal-token', 'Idempotency-Key': expect.any(String),
       }) }),

@@ -74,7 +74,6 @@ async function expectDesktopRouteBaseline(page: Page, route: RouteAcceptance) {
     '/admin/vector-observability': '/admin/usage-statistics',
     '/admin/audit': '/admin/troubleshooting',
     '/admin/agent-feedback': '/admin/troubleshooting',
-    '/admin/ai-advisor': '/admin/troubleshooting',
     '/admin/login': '/admin',
   };
   const parent = contextualParents[route.routePattern] || route.routePattern;
@@ -84,12 +83,11 @@ async function expectDesktopRouteBaseline(page: Page, route: RouteAcceptance) {
   await expect(page.locator('[data-ui="admin-route-breadcrumb"]')).toHaveCount(0);
 
   if (!route.routePattern.includes('[') && route.routePattern !== '/admin/login') {
-    // Active pages are discoverable; a paused bookmark must stay withdrawn.
+    // Every active page must be discoverable.
     await page.getByRole('button', { name: /打开快速跳转|Open quick switcher/i }).click();
     const command = page.getByRole('dialog');
     const entry = command.locator(`a[href="${route.routePattern}"]`);
-    if (route.routePattern === '/admin/ai-advisor') await expect(entry).toHaveCount(0);
-    else await expect(entry).toBeVisible();
+    await expect(entry).toBeVisible();
     await page.keyboard.press('Escape');
   }
 }

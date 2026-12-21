@@ -6,7 +6,7 @@ from app.core.models import ProviderCallRecord, UsageMeterEvent
 from tests.api import test_media_observability_admin as media
 from tests.conftest import build_internal_headers
 
-BASE = "/internal/service/admin/runtime-telemetry"
+BASE = "/internal/admin/v1/runtime-telemetry"
 
 
 def test_exact_window_replays_the_same_run_and_event_range(tmp_path: Path) -> None:

@@ -107,9 +107,6 @@ def test_ops_cadence_worker_records_managed_task_audit_and_respects_intervals(
         retention_cleanup_batch_size=2,
         plugin_observability_cleanup_interval_seconds=60,
         usage_rollup_interval_seconds=60,
-        router_diagnostics_interval_seconds=60,
-        latency_probe_interval_seconds=60,
-        alert_provider_degradation_interval_seconds=60,
         provider_health_scan_interval_seconds=60,
         artifact_cleanup_interval_seconds=60,
         artifact_store_root=str(artifact_root),
@@ -124,9 +121,6 @@ def test_ops_cadence_worker_records_managed_task_audit_and_respects_intervals(
         "plugin_observability_cleanup",
         "usage_rollup",
         "site_knowledge_observability_cleanup",
-        "router_diagnostics_summary",
-        "latency_probe_summary",
-        "alert_provider_degradation",
         "provider_health_scan",
         "artifact_cleanup",
         "artifact_inventory_reconciliation",
@@ -201,7 +195,7 @@ def test_ops_cadence_worker_records_managed_task_audit_and_respects_intervals(
         limit=20,
         include_payload=True,
     )["items"]
-    assert len(first_events) == 12
+    assert len(first_events) == 9
     usage_event = next(
         item for item in first_events if item["event_kind"] == "usage.rollup_cadence"
     )
@@ -225,15 +219,12 @@ def test_ops_cadence_worker_records_managed_task_audit_and_respects_intervals(
     assert second_results == []
 
     third_results = run_due_tasks(settings, now=latest_created_at + timedelta(seconds=61))
-    assert len(third_results) == 11
+    assert len(third_results) == 8
     assert {item["task_id"] for item in third_results} == {
         "retention_cleanup",
         "plugin_observability_cleanup",
         "site_knowledge_observability_cleanup",
         "usage_rollup",
-        "router_diagnostics_summary",
-        "latency_probe_summary",
-        "alert_provider_degradation",
         "provider_health_scan",
         "artifact_cleanup",
         "artifact_inventory_reconciliation",
@@ -246,9 +237,6 @@ def test_ops_cadence_worker_records_managed_task_audit_and_respects_intervals(
         "plugin_observability_cleanup",
         "site_knowledge_observability_cleanup",
         "usage_rollup",
-        "router_diagnostics_summary",
-        "latency_probe_summary",
-        "alert_provider_degradation",
         "provider_health_scan",
         "artifact_cleanup",
         "artifact_inventory_reconciliation",
@@ -261,9 +249,6 @@ def test_ops_cadence_worker_records_managed_task_audit_and_respects_intervals(
         "plugin_observability_cleanup",
         "site_knowledge_observability_cleanup",
         "usage_rollup",
-        "router_diagnostics_summary",
-        "latency_probe_summary",
-        "alert_provider_degradation",
         "provider_health_scan",
         "artifact_cleanup",
         "artifact_inventory_reconciliation",
@@ -554,15 +539,8 @@ def test_artifact_reconciliation_store_construction_error_is_redacted(
     dispose_engine(database_url)
 
 
-def test_optional_diagnostics_default_to_hourly_without_changing_core_cadences() -> None:
+def test_core_cadence_defaults_after_retiring_optional_diagnostics() -> None:
     settings = Settings(_env_file=None, environment="test")
-    for field in (
-        "router_diagnostics_interval_seconds",
-        "latency_probe_interval_seconds",
-        "alert_provider_degradation_interval_seconds",
-    ):
-        assert getattr(settings, field) == 3600
-    assert settings.alert_worker_window_minutes == 30
     assert settings.provider_health_scan_interval_seconds == 900
     assert settings.usage_rollup_interval_seconds == 3600
     assert settings.usage_rollup_retention_days == 270
@@ -603,7 +581,8 @@ def test_due_tasks_obey_hourly_schedule_and_never_auto_run_quality(
     run_due_tasks(settings, now=now + timedelta(seconds=elapsed))
     assert "editor_assist_quality_detection" not in called
     optional = {"router_diagnostics_summary", "latency_probe_summary", "alert_provider_degradation"}
-    assert optional.intersection(called) == (optional if elapsed >= 3600 else set())
+    assert optional.isdisjoint(spec.task_id for spec in specs)
+    assert optional.isdisjoint(called)
     if elapsed >= 3600:
         assert {
             "usage_rollup",
@@ -628,7 +607,7 @@ def test_manual_quality_is_reported_separately_without_stale_health_failure(
 
     monkeypatch.setattr(ops_cadence_module, "_latest_event", event)
     report = build_cadence_summary(settings, now=now)
-    assert report["totals"]["tasks_total"] == 12
+    assert report["totals"]["tasks_total"] == 9
     assert report["totals"]["non_fresh_total"] == 0
     assert report["manual_tasks"] == [
         {
@@ -684,44 +663,3 @@ def test_manual_command_rejects_scheduled_tasks_before_loading_runtime(
     with pytest.raises(SystemExit) as error:
         ops_cadence_module.main()
     assert error.value.code == 2
-
-
-@pytest.mark.parametrize(
-    ("interval", "configured_window", "expected_window"),
-    [
-        (900, None, 30),
-        (3600, None, 60),
-        (900, 30, 30),
-        (3600, 30, 60),
-        (3600, 120, 120),
-        (3600, 60, 60),
-        (3601, 30, 61),
-        (172800, 30, 1440),
-    ],
-)
-def test_degradation_window_covers_schedule_and_preserves_legacy_override_cost(
-    monkeypatch: pytest.MonkeyPatch,
-    interval: int,
-    configured_window: int | None,
-    expected_window: int,
-) -> None:
-    overrides = (
-        {"alert_worker_window_minutes": configured_window} if configured_window is not None else {}
-    )
-    settings = Settings(
-        _env_file=None,
-        environment="test",
-        alert_provider_degradation_interval_seconds=interval,
-        **overrides,
-    )
-    observed = []
-
-    def run(effective_settings: Settings) -> dict:
-        observed.append(effective_settings.alert_worker_window_minutes)
-        return {}
-
-    monkeypatch.setattr(ops_cadence_module, "run_alert_provider_degradation", run)
-    result = ops_cadence_module._run_alert_provider_degradation_summary(settings)
-    assert observed == [expected_window]
-    assert result["window_minutes"] == expected_window
-    assert settings.alert_worker_window_minutes == (configured_window or 30)

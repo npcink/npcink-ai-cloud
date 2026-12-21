@@ -2,14 +2,6 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
-from app.domain.audio_generation.contracts import (
-    AudioGenerationContractViolation,
-    validate_audio_generation_runtime_contract,
-)
-from app.domain.cloud_batch_runtime.contracts import (
-    CloudBatchRuntimeContractViolation,
-    validate_cloud_batch_runtime_contract,
-)
 from app.domain.connector_runtime.contracts import (
     CONNECTOR_RUNTIME_ABILITIES,
     CONNECTOR_RUNTIME_CHANNEL,
@@ -28,14 +20,6 @@ from app.domain.image_generation.contracts import (
 from app.domain.image_sources.contracts import (
     ImageSourceContractViolation,
     validate_image_source_runtime_contract,
-)
-from app.domain.media_batch_plans.contracts import (
-    MediaBatchPlanContractViolation,
-    validate_media_batch_plan_runtime_contract,
-)
-from app.domain.media_governance.contracts import (
-    MediaGovernanceAuditContractViolation,
-    validate_media_governance_audit_runtime_contract,
 )
 from app.domain.routing.models import RoutingResolution
 from app.domain.runtime.data_guard import find_runtime_data_guard_finding
@@ -56,10 +40,6 @@ from app.domain.runtime.models import (
 from app.domain.site_knowledge.contracts import (
     SiteKnowledgeContractViolation,
     validate_site_knowledge_runtime_contract,
-)
-from app.domain.site_ops_analysis.contracts import (
-    SiteOpsAnalysisContractViolation,
-    validate_site_ops_analysis_runtime_contract,
 )
 from app.domain.web_search.contracts import (
     WebSearchContractViolation,
@@ -169,22 +149,6 @@ class RuntimeContractValidator:
             raise RuntimeExecutionContractError(error.error_code, error.message) from error
         self._validate_common_limits(request)
 
-    def validate_cloud_batch_runtime_contract(self, request: RuntimeRequest) -> None:
-        try:
-            validate_cloud_batch_runtime_contract(
-                ability_name=request.ability_name,
-                contract_version=request.contract_version,
-                input_payload=request.input_payload,
-            )
-        except CloudBatchRuntimeContractViolation as error:
-            raise RuntimeExecutionContractError(error.error_code, error.message) from error
-        if request.execution_pattern not in {"inline", "whole_run_offload"}:
-            raise RuntimeExecutionContractError(
-                "cloud_batch_runtime.execution_pattern_invalid",
-                "cloud batch runtime supports inline or whole_run_offload execution",
-            )
-        self._validate_common_limits(request)
-
     def validate_image_source_contract(self, request: RuntimeRequest) -> None:
         try:
             validate_image_source_runtime_contract(
@@ -198,22 +162,6 @@ class RuntimeContractValidator:
             raise RuntimeExecutionContractError(
                 "image_source.inline_required",
                 "image source currently supports inline-compatible execution only",
-            )
-        self._validate_common_limits(request)
-
-    def validate_audio_generation_contract(self, request: RuntimeRequest) -> None:
-        try:
-            validate_audio_generation_runtime_contract(
-                ability_name=request.ability_name,
-                contract_version=request.contract_version,
-                input_payload=request.input_payload,
-            )
-        except AudioGenerationContractViolation as error:
-            raise RuntimeExecutionContractError(error.error_code, error.message) from error
-        if request.execution_pattern not in {"inline", "whole_run_offload"}:
-            raise RuntimeExecutionContractError(
-                "audio_generation.execution_pattern_invalid",
-                "audio generation supports inline or whole_run_offload execution",
             )
         self._validate_common_limits(request)
 
@@ -233,53 +181,6 @@ class RuntimeContractValidator:
             )
         self._validate_common_limits(request)
 
-    def validate_media_batch_plan_contract(self, request: RuntimeRequest) -> None:
-        try:
-            validate_media_batch_plan_runtime_contract(
-                ability_name=request.ability_name,
-                contract_version=request.contract_version,
-                input_payload=request.input_payload,
-            )
-        except MediaBatchPlanContractViolation as error:
-            raise RuntimeExecutionContractError(error.error_code, error.message) from error
-        if request.execution_pattern != "inline":
-            raise RuntimeExecutionContractError(
-                "media_batch_plan.inline_required",
-                "media batch plan currently supports inline execution only",
-            )
-        self._validate_common_limits(request)
-
-    def validate_media_governance_audit_contract(self, request: RuntimeRequest) -> None:
-        try:
-            validate_media_governance_audit_runtime_contract(
-                ability_name=request.ability_name,
-                contract_version=request.contract_version,
-                input_payload=request.input_payload,
-            )
-        except MediaGovernanceAuditContractViolation as error:
-            raise RuntimeExecutionContractError(error.error_code, error.message) from error
-        if request.execution_pattern != "inline":
-            raise RuntimeExecutionContractError(
-                "media_governance_audit.inline_required",
-                "media governance audit currently supports inline execution only",
-            )
-        self._validate_common_limits(request)
-
-    def validate_site_ops_analysis_contract(self, request: RuntimeRequest) -> None:
-        try:
-            validate_site_ops_analysis_runtime_contract(
-                ability_name=request.ability_name,
-                contract_version=request.contract_version,
-                input_payload=request.input_payload,
-            )
-        except SiteOpsAnalysisContractViolation as error:
-            raise RuntimeExecutionContractError(error.error_code, error.message) from error
-        if request.execution_pattern not in {"inline", "whole_run_offload"}:
-            raise RuntimeExecutionContractError(
-                "site_ops_analysis.execution_pattern_unsupported",
-                "site ops analysis supports inline or whole_run_offload execution",
-            )
-        self._validate_common_limits(request)
 
     def validate_image_context_evidence_contract(self, request: RuntimeRequest) -> None:
         try:

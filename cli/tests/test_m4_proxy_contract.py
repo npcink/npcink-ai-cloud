@@ -6,31 +6,32 @@ from pathlib import Path
 from npcink_cli.commands import DOMAINS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-PREFIX = "/internal/service"
+PREFIX = "/internal/admin/v1"
 
 
 def test_m4_proxy_only_forwards_cli_bearer_gets_for_the_registered_routes() -> None:
     config = (REPO_ROOT / "deploy/nginx.m4-preview.conf").read_text(encoding="utf-8")
-    start = config.index('    location ~ "^/internal/service/')
+    start = config.index('    location ~ "^/internal/(')
     end = config.index("\n    }", start)
     location = config[start:end]
     pattern = re.compile(location.split('"', 2)[1])
-    cli_paths = {f"{PREFIX}{spec.path}" for module in DOMAINS for spec in module.SPECS}
+    cli_paths = {spec.path for module in DOMAINS for spec in module.SPECS}
     for path in cli_paths:
         assert pattern.fullmatch(path), path
         assert not pattern.fullmatch(f"{path}/"), path
         assert not pattern.fullmatch(f"{path}/more"), path
     for path in (
         "/internal/health",
+        "/internal/service/admin/overview",
         "/v1/agent-feedback/events",
         "/v1/agent-feedback/summary",
-        f"{PREFIX}/admin/overview-extra",
-        f"{PREFIX}/admin/agent-feedback-extra",
-        f"{PREFIX}/admin/agent-workflow-metadata",
-        f"{PREFIX}/admin/editor-assist-quality",
-        f"{PREFIX}/admin/cli-tokens",
-        f"{PREFIX}/admin/accounts",
-        f"{PREFIX}/admin/provider-connections",
+        f"{PREFIX}/overview-extra",
+        f"{PREFIX}/agent-feedback-extra",
+        f"{PREFIX}/agent-workflow-metadata",
+        f"{PREFIX}/editor-assist-quality",
+        f"{PREFIX}/cli-tokens",
+        f"{PREFIX}/accounts",
+        f"{PREFIX}/provider-connections",
         f"{PREFIX}/advisor/ops-summary",
     ):
         assert not pattern.fullmatch(path), path

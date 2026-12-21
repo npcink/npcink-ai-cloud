@@ -1,10 +1,8 @@
 # Cloud Content Generation Boundary v1
 
-SEO/AEO/GEO specialist runtime tasks are temporarily paused from 2026-10-18.
-New specialist requests fail before Provider execution, including the legacy
-and task-contract paths. Ordinary titles, excerpts, summaries, translation,
-slug suggestions, ALT and other general runtime remain supported. Existing
-records are retained; ownership permission below does not enable paused tasks.
+Dedicated specialist task IDs are retired, even with a projected task contract.
+WordPress decides which native features to expose. Standard text calls use
+`text_generation`; ALT and editorial notes still have bounded adapters.
 
 Status: active.
 
@@ -44,6 +42,23 @@ Current ownership remains:
 Cloud may execute a content-related runtime request only as a bounded hosted
 runtime task. WordPress writes and final publication decisions must return to
 the local plugin/Core path.
+
+### Internal development ownership clarification (2026-12-21)
+
+Cloud does not own editor task products. WordPress AI / Ability owns the task
+name, editor experience, prompt/context, output schema, review and final save.
+Cloud receives a generic runtime operation such as `text_generation` or
+`image_generation`; a WordPress task identifier may remain in metadata for
+correlation and evidence. Title, summary, translation, slug, ALT and selected
+text rewrite are examples of caller tasks, not separate Cloud services.
+
+Because this repository is still in internal development with no external user
+compatibility commitment, paused specialist, advisor, nightly/site-operations,
+audio, media-batch and media-governance implementations are candidates for
+removal after the controlled cross-repository caller scan. Their design history
+and recovery context are recorded in the [Paused Capability Archive](paused-capabilities/README.md).
+The shared runtime, Provider, usage, entitlement, authentication, run and
+artifact primitives remain in scope when active paths use them.
 
 ### Reuse existing AI capabilities
 

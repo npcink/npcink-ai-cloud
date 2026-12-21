@@ -56,7 +56,7 @@ def _build_admin_client(
 
 def _issue_token(client: TestClient, *, label: str = "local-ai") -> dict[str, Any]:
     response = client.post(
-        "/internal/service/admin/cli-tokens",
+        "/internal/admin/v1/cli-tokens",
         json={"label": label},
         headers=build_internal_headers(idempotency_key=f"cli-issue-{label}"),
     )
@@ -111,7 +111,7 @@ def test_listing_prioritizes_older_active_tokens_before_bounded_history(tmp_path
             session.commit()
 
         response = client.get(
-            "/internal/service/admin/cli-tokens", headers=build_internal_headers()
+            "/internal/admin/v1/cli-tokens", headers=build_internal_headers()
         )
         assert response.status_code == 200
         tokens = response.json()["data"]["tokens"]
@@ -143,7 +143,7 @@ def test_issue_returns_plaintext_once_and_stores_only_hash(tmp_path: Path) -> No
             assert record.created_by == ADMIN_PRINCIPAL
 
         listed = client.get(
-            "/internal/service/admin/cli-tokens",
+            "/internal/admin/v1/cli-tokens",
             headers=build_internal_headers(),
         )
         assert listed.status_code == 200
@@ -185,29 +185,27 @@ def test_readonly_token_allowlist_is_operational_metadata_only(tmp_path: Path) -
     try:
         headers = _cli_headers(str(_issue_token(client)["token"]))
         for path in (
-            "/admin/overview",
-            "/admin/runtime-telemetry",
-            "/admin/runtime-telemetry?history_days=270",
-            "/admin/runtime-telemetry/runs",
-            "/admin/agent-feedback",
-            "/audit-events",
-            "/audit-events/summary",
+            "/internal/admin/v1/overview",
+            "/internal/admin/v1/runtime-telemetry",
+            "/internal/admin/v1/runtime-telemetry?history_days=270",
+            "/internal/admin/v1/runtime-telemetry/runs",
+            "/internal/admin/v1/agent-feedback",
+            "/internal/service/audit-events",
+            "/internal/service/audit-events/summary",
         ):
-            response = client.get(f"/internal/service{path}", headers=headers)
+            response = client.get(path, headers=headers)
             assert response.status_code == 200, (path, response.text)
 
         for path in (
-            "/admin/accounts",
-            "/admin/accounts/acc_1/credit-ledger",
-            "/admin/accounts/acc_1/payment-orders",
-            "/admin/support-requests/req_1/attachments/attachment_1",
-            "/admin/provider-connections",
-            "/admin/agent-workflow-metadata",
-            "/admin/editor-assist-quality",
-            "/advisor/ops-summary",
-            "/advisor/ops-summary-preview",
+            "/internal/admin/v1/accounts",
+            "/internal/admin/v1/accounts/acc_1/credit-ledger",
+            "/internal/admin/v1/accounts/acc_1/payment-orders",
+            "/internal/admin/v1/support-requests/req_1/attachments/attachment_1",
+            "/internal/admin/v1/provider-connections",
+            "/internal/admin/v1/agent-workflow-metadata",
+            "/internal/admin/v1/editor-assist-quality",
         ):
-            response = client.get(f"/internal/service{path}", headers=headers)
+            response = client.get(path, headers=headers)
             assert response.status_code == 403, (path, response.text)
             assert response.json()["error_code"] == "auth.admin_cli_token_route_forbidden"
 
@@ -228,7 +226,7 @@ def test_readonly_token_allowlist_is_operational_metadata_only(tmp_path: Path) -
 
 def test_readonly_token_reads_only_bounded_feedback_summary(tmp_path: Path) -> None:
     database_url, client = _build_admin_client(tmp_path)
-    path = "/internal/service/admin/agent-feedback"
+    path = "/internal/admin/v1/agent-feedback"
     note = "private note not part of the feedback summary"
     try:
         token = str(_issue_token(client)["token"])
@@ -300,28 +298,28 @@ def test_readonly_token_is_rejected_on_every_write_method(tmp_path: Path) -> Non
         matrix_app = FastAPI()
         matrix_app.state.services = client.app.state.services
 
-        @matrix_app.post("/internal/service/admin/matrix")
+        @matrix_app.post("/internal/admin/v1/matrix")
         async def matrix_post(request: Request) -> Any:
             auth = await authorize_internal_request(request, require_idempotency=True)
             if auth is not None:
                 return auth
             return {"status": "written"}
 
-        @matrix_app.put("/internal/service/admin/matrix")
+        @matrix_app.put("/internal/admin/v1/matrix")
         async def matrix_put(request: Request) -> Any:
             auth = await authorize_internal_request(request, require_idempotency=True)
             if auth is not None:
                 return auth
             return {"status": "written"}
 
-        @matrix_app.patch("/internal/service/admin/matrix")
+        @matrix_app.patch("/internal/admin/v1/matrix")
         async def matrix_patch(request: Request) -> Any:
             auth = await authorize_internal_request(request, require_idempotency=True)
             if auth is not None:
                 return auth
             return {"status": "written"}
 
-        @matrix_app.delete("/internal/service/admin/matrix")
+        @matrix_app.delete("/internal/admin/v1/matrix")
         async def matrix_delete(request: Request) -> Any:
             auth = await authorize_internal_request(request, require_idempotency=True)
             if auth is not None:
@@ -331,7 +329,7 @@ def test_readonly_token_is_rejected_on_every_write_method(tmp_path: Path) -> Non
         matrix_client = TestClient(matrix_app)
         for method in ("post", "put", "patch", "delete"):
             response = getattr(matrix_client, method)(
-                "/internal/service/admin/matrix",
+                "/internal/admin/v1/matrix",
                 headers={**_cli_headers(token), "Idempotency-Key": f"matrix-{method}"},
             )
             assert response.status_code == 403, (method, response.text)
@@ -339,7 +337,7 @@ def test_readonly_token_is_rejected_on_every_write_method(tmp_path: Path) -> Non
 
         # 真实写端点同样被拒绝（在业务逻辑执行前）。
         real_write = client.post(
-            "/internal/service/admin/accounts/acc_matrix/suspend",
+            "/internal/admin/v1/accounts/acc_matrix/suspend",
             headers={**_cli_headers(token), "Idempotency-Key": "matrix-real-suspend"},
         )
         assert real_write.status_code == 403, real_write.text
@@ -355,11 +353,11 @@ def test_readonly_token_cannot_call_confirm_endpoints_or_unknown_reads(
     try:
         token = str(_issue_token(client)["token"])
         for path in (
-            "/internal/service/admin/accounts/creation-operations/op_1"
+            "/internal/admin/v1/accounts/creation-operations/op_1"
             "?primary_email=operator%40example.com",
-            "/internal/service/admin/plans/plan_1/parameter-operations/op_1?source_revision=rev_1",
-            "/internal/service/admin/sites/site_1/operations/op_1?action=activate",
-            "/internal/service/admin/accounts/acc_1/credit-ledger/adjustments/op_1",
+            "/internal/admin/v1/plans/plan_1/parameter-operations/op_1?source_revision=rev_1",
+            "/internal/admin/v1/sites/site_1/operations/op_1?action=activate",
+            "/internal/admin/v1/accounts/acc_1/credit-ledger/adjustments/op_1",
         ):
             response = client.get(path, headers=_cli_headers(token))
             assert response.status_code == 403, (path, response.text)
@@ -374,7 +372,7 @@ def test_revoked_and_expired_tokens_are_rejected(tmp_path: Path) -> None:
         issued = _issue_token(client)
         token = str(issued["token"])
         revoke = client.post(
-            f"/internal/service/admin/cli-tokens/{issued['token_id']}/revoke",
+            f"/internal/admin/v1/cli-tokens/{issued['token_id']}/revoke",
             json={},
             headers=build_internal_headers(idempotency_key="cli-revoke-001"),
         )
@@ -446,7 +444,7 @@ def test_token_cannot_issue_or_revoke_tokens(tmp_path: Path) -> None:
         issued = _issue_token(client)
         token = str(issued["token"])
         issue_attempt = client.post(
-            "/internal/service/admin/cli-tokens",
+            "/internal/admin/v1/cli-tokens",
             json={"label": "escalation"},
             headers={**_cli_headers(token), "Idempotency-Key": "cli-escalation-issue"},
         )
@@ -454,7 +452,7 @@ def test_token_cannot_issue_or_revoke_tokens(tmp_path: Path) -> None:
         assert issue_attempt.json()["error_code"] == "auth.admin_cli_token_read_only"
 
         revoke_attempt = client.post(
-            f"/internal/service/admin/cli-tokens/{issued['token_id']}/revoke",
+            f"/internal/admin/v1/cli-tokens/{issued['token_id']}/revoke",
             json={},
             headers={**_cli_headers(token), "Idempotency-Key": "cli-escalation-revoke"},
         )
@@ -475,7 +473,7 @@ def test_issuance_requires_platform_admin_cookie_session(tmp_path: Path) -> None
     )
     try:
         without_cookie = client.post(
-            "/internal/service/admin/cli-tokens",
+            "/internal/admin/v1/cli-tokens",
             json={"label": "no-session"},
             headers=build_internal_headers(idempotency_key="cli-no-session-001"),
         )
@@ -490,7 +488,7 @@ def test_cli_adoption_is_bounded_and_aggregate_only(tmp_path: Path, monkeypatch)
     from tests.api.test_editor_assist_quality_routes import _fixture_events
 
     url, client = _build_admin_client(tmp_path)
-    path = "/internal/service/admin/editor-adoption"
+    path = "/internal/admin/v1/editor-adoption"
     try:
         headers = _cli_headers(str(_issue_token(client)["token"]))
         client.cookies.clear()
@@ -533,7 +531,7 @@ def test_cli_admission_separates_guard_and_denial_from_runs(tmp_path: Path) -> N
     from tests.api.test_media_observability_admin import _run_record
 
     url, client = _build_admin_client(tmp_path)
-    path = "/internal/service/admin/runtime-telemetry"
+    path = "/internal/admin/v1/runtime-telemetry"
     try:
         headers = _cli_headers(str(_issue_token(client)["token"]))
         client.cookies.clear()
@@ -639,7 +637,7 @@ def test_diagnostic_events_scope_privacy_and_cursor(tmp_path: Path) -> None:
     from tests.api.test_media_observability_admin import _run_record
 
     db, client = _build_admin_client(tmp_path)
-    path = "/internal/service/admin/diagnostic-events"
+    path = "/internal/admin/v1/diagnostic-events"
     now = datetime.now(UTC) - timedelta(minutes=1)
     window = {"since": (now - timedelta(hours=1)).isoformat(), "until": now.isoformat()}
     try:

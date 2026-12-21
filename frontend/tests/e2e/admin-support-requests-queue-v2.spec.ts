@@ -207,7 +207,7 @@ async function installSupportQueueMocks(page: Page, initial = initialTickets()) 
         operation_id: route.request().headers()['idempotency-key'], request_id: requestId, action: 'status',
         digest: createHash('sha256').update(JSON.stringify({ action: 'status', values: { admin_note: payload.admin_note, status: payload.status } })).digest('hex'),
         actor_kind: 'platform_admin', actor_ref: 'platform:operator-e2e', method: 'PATCH',
-        path: `/internal/service/admin/support-requests/${requestId}`, event_kind: 'support_request.updated', event_id: 1,
+        path: `/internal/admin/v1/support-requests/${requestId}`, event_kind: 'support_request.updated', event_id: 1,
         created_at: '2026-07-12T07:00:00Z',
       } })),
     });

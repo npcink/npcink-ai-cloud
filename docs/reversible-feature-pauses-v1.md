@@ -1,5 +1,7 @@
 # Reversible Feature Pauses v1
 
+> 内部开发更新：下文是原暂停设计。运营顾问、专项 SEO、巡检/运营分析、文章音频、批处理和媒体治理已不再是可恢复的开关。当前执行与只读边界以[移除记录](paused-capabilities/README.md)为准。
+
 Status: merged to `master`; M4 development preview accepted, 2026-10-19; cross-repo对照 added 2026-10-20. Does not claim the production server has loaded these pauses, and does not authorize plugin distribution or any pause unfreeze. Authoritative closeout: [reversible-pauses-final-closeout-and-cleanup-2026-10-19](history/engineering/2026/reversible-pauses-final-closeout-and-cleanup-2026-10-19.md). SEO specialist detail: [seo-specialist-pause-v1.md](seo-specialist-pause-v1.md).
 
 ## Policy

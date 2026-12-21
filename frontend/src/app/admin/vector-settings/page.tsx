@@ -57,6 +57,7 @@ export default function VectorSettingsPage() {
     [t, zh]
   );
   const [profile, setProfile] = useState<VectorProfile | null>(null);
+  const articleDraft = profile?.article_draft;
   const [credential, setCredential] = useState('');
   const [zillizEndpoint, setZillizEndpoint] = useState('');
   const [zillizToken, setZillizToken] = useState('');
@@ -76,6 +77,7 @@ export default function VectorSettingsPage() {
     editorDirty, setPendingNavigationHref, href => router.push(href),
   );
   const operation = useRef<'save' | 'rebuild' | null>(null);
+  const draftMode = useRef<boolean | null>(null);
   const readRevision = useRef(0);
   const readInFlight = useRef(false);
   const [saving, setSaving] = useState(false);
@@ -98,13 +100,19 @@ export default function VectorSettingsPage() {
       );
       const nextProfile = readVectorProfile(response.data);
       if (revision !== readRevision.current) return null;
+      // Never reinterpret an unsent draft as a verified legacy write after a refresh.
+      if (draftMode.current !== null && draftMode.current !== Boolean(nextProfile.article_draft)) {
+        throw new Error('Vector settings mode changed; reload the page.');
+      }
+      draftMode.current = Boolean(nextProfile.article_draft);
       setProfile(nextProfile);
       setSnapshotCurrent(true);
-      setEndpointBaseline(nextProfile.vector_store.endpoint);
-      if (!draftState.current.endpointDirty) setZillizEndpoint(nextProfile.vector_store.endpoint);
+      const store = nextProfile.article_draft ?? nextProfile.vector_store;
+      setEndpointBaseline(store.endpoint);
+      if (!draftState.current.endpointDirty) setZillizEndpoint(store.endpoint);
       // Revealing a field is not a modification; never hide a nonempty draft.
       if (!nextProfile.provider.configured) setProviderCredentialRevealed(true);
-      if (!nextProfile.vector_store.token_configured) setZillizTokenRevealed(true);
+      if (!store.token_configured) setZillizTokenRevealed(true);
       return nextProfile;
     } catch (loadFailure) {
       if (revision !== readRevision.current) return null;
@@ -161,7 +169,7 @@ export default function VectorSettingsPage() {
   }
 
   async function saveAndVerifyVectorStore() {
-    if (!zillizEndpoint.trim() || (!zillizToken.trim() && !profile?.vector_store.token_configured))
+    if (!zillizEndpoint.trim() || (!zillizToken.trim() && !(articleDraft ?? profile?.vector_store)?.token_configured))
       throw new Error('vector store credentials required');
     setSavingVectorStore(true);
     try {
@@ -170,15 +178,18 @@ export default function VectorSettingsPage() {
         {
           method: 'PUT',
           body: {
+            ...(articleDraft ? { mode: 'article_draft' } : {}),
             endpoint: zillizEndpoint.trim(),
             token: zillizToken.trim() || null
           }
         }
       );
       const nextProfile = readVectorProfile(response.data);
+      if (articleDraft && !nextProfile.article_draft?.token_configured) throw new Error('Draft unconfirmed');
       setProfile(nextProfile);
-      setEndpointBaseline(nextProfile.vector_store.endpoint);
-      setZillizEndpoint(nextProfile.vector_store.endpoint);
+      const store = nextProfile.article_draft ?? nextProfile.vector_store;
+      setEndpointBaseline(store.endpoint);
+      setZillizEndpoint(store.endpoint);
       setZillizToken('');
       setZillizTokenRevealed(false);
     } finally {
@@ -189,14 +200,15 @@ export default function VectorSettingsPage() {
   async function saveConfiguration(startAt: ConfigurationSaveStep = 'embedding') {
     // A replacement typed after a partial save invalidates the old embedding
     // receipt. An unchanged failed store can still retry without another probe.
-    if (credential) startAt = 'embedding';
+    if (articleDraft) startAt = 'vector_store';
+    else if (credential) startAt = 'embedding';
     if (!snapshotCurrent || operation.current || indexInProgress) return;
     if ((credential && !credential.trim()) || (zillizToken && !zillizToken.trim())) {
       setError(copy('admin.vector_settings.credential_blank', '密钥或 Token 不能只有空白字符，请填写或取消替换。', 'A key or token cannot contain only whitespace. Enter a value or cancel replacement.'));
       setRecoveryAction(null);
       return;
     }
-    if (!credential.trim() && !profile?.provider.configured) {
+    if (!articleDraft && !credential.trim() && !profile?.provider.configured) {
       setError(
         copy(
           'admin.vector_settings.credential_required',
@@ -216,7 +228,7 @@ export default function VectorSettingsPage() {
       );
       return;
     }
-    if (!zillizToken.trim() && !profile?.vector_store.token_configured) {
+    if (!zillizToken.trim() && ((articleDraft && endpointDirty) || !(articleDraft ?? profile?.vector_store)?.token_configured)) {
       setError(
         copy(
           'admin.vector_settings.zilliz_token_required',
@@ -250,6 +262,11 @@ export default function VectorSettingsPage() {
       }
       activeStep = 'vector_store';
       await saveAndVerifyVectorStore();
+      if (articleDraft) {
+        setConfigurationReceipt(null);
+        setMessage(zh ? '连接已保存，尚未验证或启用。' : 'Connection saved. Not verified or enabled.');
+        return;
+      }
       setConfigurationReceipt({
         embedding: 'succeeded',
         vectorStore: 'succeeded',
@@ -537,7 +554,7 @@ export default function VectorSettingsPage() {
     <BackofficePageStack data-page-model="configuration">
       <BackofficeConfigurationHeader
         title={copy('admin.vector_settings.title', '站点向量服务', 'Site vector service')}
-        description={localRuntime
+        description={articleDraft ? (zh ? '这里只保存测试连接，不创建集合，也不切换现有搜索。' : 'Save a test connection without creating a collection or switching search.') : localRuntime
           ? (zh
               ? '本地通过 Ollama 提供图文向量；下方生产连接配置在发布时单独使用。'
               : 'Ollama provides local text and image embeddings. Production connections below are configured separately for release.')
@@ -555,7 +572,7 @@ export default function VectorSettingsPage() {
             )}
           </Link>
         }
-        summaryItems={[
+        summaryItems={articleDraft ? [] : [
           {
             label: copy('admin.vector_settings.current_status', '当前状态', 'Current status'),
             value: localRuntime ? runtimeStatusLabel : status.label,
@@ -572,6 +589,7 @@ export default function VectorSettingsPage() {
         ]}
       />
 
+      {!articleDraft && <>
       <div data-ui="vector-configuration-next-step" className="space-y-1 text-sm text-slate-600 dark:text-slate-300">
         <p className="inline-flex items-start gap-1.5">
           <span>{copy('admin.vector_settings.production_validation_title', '生产连接与索引验证', 'Production connection and index validation')}: {status.description}</span>
@@ -589,6 +607,7 @@ export default function VectorSettingsPage() {
         <p className="mt-2 break-all">{profile.runtime.model_id} · {profile.runtime.dimensions}D · {formatBackend(profile.runtime.backend)}</p>
       </details> : null}
 
+      </>}
       {loadError ? <BackofficeDiagnosticNotice message={loadError} retryLabel={copy('common.retry', '重试', 'Retry')} onRetry={() => void loadProfile()} /> : null}
       {!snapshotCurrent ? <p role="status" className="text-sm text-amber-800 dark:text-amber-200">{copy('admin.vector_settings.stale_snapshot', '以下为上次读取的快照，最新状态未确认。请重试读取后再保存或重建。', 'The last read snapshot is shown below. The latest state is unconfirmed. Retry reading before saving or rebuilding.')}</p> : null}
       {error ? (
@@ -611,7 +630,7 @@ export default function VectorSettingsPage() {
         />
       ) : null}
       {editorDirty ? <p role="status" data-ui="vector-unsaved-draft" className="text-sm text-amber-800 dark:text-amber-200">{copy('admin.vector_settings.unsaved_draft', '有未保存的修改。步骤回执仅对应已提交的配置。', 'There are unsaved changes. Step receipts describe the submitted configuration only.')}</p> : null}
-      {message ? (
+      {message && !(articleDraft && editorDirty) ? (
         <p
           role="status"
           className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200"
@@ -624,21 +643,23 @@ export default function VectorSettingsPage() {
         <div className="flex flex-col gap-3 border-b border-slate-200 pb-4 dark:border-slate-800 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex items-center gap-1">
             <h2 className="text-base font-semibold text-slate-950 dark:text-white">
-              {localRuntime ? (zh ? '生产向量配置' : 'Production vector configuration') : copy(
+              {articleDraft ? (zh ? '文章搜索 · Zilliz 测试连接' : 'Article search · Zilliz test connection') : localRuntime ? (zh ? '生产向量配置' : 'Production vector configuration') : copy(
                 'admin.vector_settings.configuration_title',
                 '向量配置',
                 'Vector configuration'
               )}
             </h2>
-            <AdminHelpTip label={copy('admin.vector_settings.configuration_scope', '配置范围', 'Configuration scope')}>
+            {!articleDraft && <AdminHelpTip label={copy('admin.vector_settings.configuration_scope', '配置范围', 'Configuration scope')}>
               {copy(
                 'admin.vector_settings.configuration_desc',
                 '固定档案由平台维护；只填写连接凭据并保存。',
                 'The platform owns the fixed profile; only connection values can be saved here.'
               )}
-            </AdminHelpTip>
+            </AdminHelpTip>}
           </div>
-          <BackofficeStatusBadge label={status.label} status={status.tone} />
+          {articleDraft ? <BackofficeStatusBadge status="warning" label={articleDraft.token_configured
+            ? (zh ? '已保存，未验证' : 'Saved, unverified') : (zh ? '未配置' : 'Not configured')} />
+            : <BackofficeStatusBadge label={status.label} status={status.tone} />}
         </div>
         <fieldset disabled={actionBusy} className="mt-3 min-w-0" data-density="compact" data-vector-section="fixed-profile">
           <AdminConfigurationTable
@@ -660,6 +681,11 @@ export default function VectorSettingsPage() {
               'Status / note'
             )}
           >
+            {articleDraft ? <AdminConfigurationRow
+              rowId="article-provider" label="SiliconFlow"
+              value={<Link className="underline" href="/admin/ai-resources">{zh ? '在 AI 资源中管理' : 'Manage in AI resources'}</Link>}
+              detail={zh ? '无需重复填写模型密钥。' : 'No additional model key is needed.'}
+            /> : <>
             <AdminConfigurationRow
               rowId="fixed-profile"
               label={copy(
@@ -732,6 +758,7 @@ export default function VectorSettingsPage() {
                     )
               }
             />
+            </>}
             <AdminConfigurationRow
               rowId="zilliz-endpoint"
               label="Zilliz Endpoint"
@@ -758,7 +785,7 @@ export default function VectorSettingsPage() {
               label="Zilliz Token"
               value={
                 <AdminCredentialField
-                  mode={profile?.vector_store.token_configured ? 'edit' : 'create'}
+                  mode={articleDraft ? (articleDraft.token_configured ? 'edit' : 'create') : profile?.vector_store.token_configured ? 'edit' : 'create'}
                   revealed={zillizTokenRevealed}
                   value={zillizToken}
                   label="Zilliz Token"
@@ -793,7 +820,7 @@ export default function VectorSettingsPage() {
                 />
               }
               detail={
-                profile?.vector_store.verified
+                articleDraft ? (zh ? '更换集群时需填写新 Token。' : 'Enter a new token when changing clusters.') : profile?.vector_store.verified
                   ? copy(
                       'admin.vector_settings.store_verified',
                       '已保存并通过固定 Collection 检测。',
@@ -806,7 +833,7 @@ export default function VectorSettingsPage() {
                     )
               }
             />
-            <AdminConfigurationRow
+            {!articleDraft && <AdminConfigurationRow
               rowId="fixed-collection"
               label="Collection"
               value={
@@ -819,7 +846,7 @@ export default function VectorSettingsPage() {
                 '固定为 1024 维 COSINE；不兼容时不会修改。',
                 'Fixed to 1024-dimension COSINE; incompatible collections are not changed.'
               )}
-            />
+            />}
           </AdminConfigurationTable>
         </fieldset>
         <div className="mt-4 flex justify-end">
@@ -834,7 +861,7 @@ export default function VectorSettingsPage() {
               : copy('admin.vector_settings.save_configuration', '保存配置', 'Save configuration')}
           </button>
         </div>
-        {configurationReceipt ? (
+        {!articleDraft && configurationReceipt ? (
           <div
             className="mt-4 border-t border-slate-200 pt-4 dark:border-slate-800"
             data-ui="vector-configuration-save-receipt"
@@ -863,6 +890,7 @@ export default function VectorSettingsPage() {
         ) : null}
       </BackofficeSectionPanel>
 
+      {!articleDraft && <>
       <BackofficeSectionPanel data-vector-section="validation">
         <div className="border-b border-slate-200 pb-4 dark:border-slate-800">
           <h2 className="text-base font-semibold text-slate-950 dark:text-white">
@@ -1078,6 +1106,7 @@ export default function VectorSettingsPage() {
           )}
         </p>
       </AdminSettingsDisclosure>
+      </>}
       <ConfirmModal
         isOpen={Boolean(pendingNavigationHref)}
         title={copy('admin.vector_settings.discard_title', '放弃未保存的修改？', 'Discard unsaved changes?')}
