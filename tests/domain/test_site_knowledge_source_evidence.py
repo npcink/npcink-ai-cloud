@@ -343,3 +343,35 @@ def test_long_body_tail_is_searchable_and_completeness_is_retained(seeded):
         }, run_id="tail-search")
         assert any(row["post_id"] == 44 and "蓝鲸计划" in row["chunk"] for row in result["results"])
         assert any(row["post_id"] == 44 and row["chunk_index"] > 1 for row in result["results"])
+
+
+@pytest.mark.parametrize(
+    ("length", "limit", "truncated"),
+    [
+        (900, 1, False),
+        (901, 1, True),
+        (1680, 2, False),
+        (1681, 2, True),
+        (50001, 64, False),
+        (50041, 64, True),
+    ],
+)
+def test_chunk_limit_reports_only_uncovered_text(length, limit, truncated):
+    class Stub:
+        local_multimodal_embedding = False
+        embedding_space_id = "test"
+
+        def _embed_text(self, text, **kwargs):
+            return []
+
+    chunks = SiteKnowledgeService._build_chunks(
+        Stub(),
+        {"title": "题" * 500, "content_excerpt": "文" * (length - 502) + "尾"},
+        site_id="test",
+        run_id="test",
+        ability_name="test",
+        max_chunks=limit,
+    )
+    assert len(chunks) == limit
+    assert chunks[-1]["chunk_text"].endswith("尾") is not truncated
+    assert all(c["metadata"].get("chunk_limit_truncated", False) is truncated for c in chunks)
