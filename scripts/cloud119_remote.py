@@ -23,6 +23,7 @@ DIR = Path.home() / "npcink/dev119"
 CONF = DIR / "cloud.json"
 HISTORY = DIR / "last-code.json"
 GROUPS = {"api": ["api", "worker", "callback-worker", "ops-worker"], "frontend": ["frontend"]}
+CLOUD_SERVICES = {"model", "postgres", "redis", "proxy", *GROUPS["api"], "frontend"}
 TAGS = {"api": "npcink-cloud-119-runtime:", "frontend": "npcink-cloud-119-frontend:"}
 KEYS = {
     "api": "NPCINK_CLOUD_DEPLOYMENT_SOURCE_REVISION",
@@ -117,7 +118,7 @@ def snapshot(config):
     vs = version(config)
     names = set(config["services"]) | {"model"}
     check(
-        names == {"model", "postgres", "redis", "proxy", *GROUPS["api"], "frontend"},
+        names == CLOUD_SERVICES,
         "项目服务集合不符",
     )
     fmt = (
@@ -191,7 +192,7 @@ def budget():
 
 def check_limits(rows):
     expected = {
-        PROJECT: {"model", "postgres", "redis", "proxy", *GROUPS["api"], "frontend"},
+        PROJECT: CLOUD_SERVICES,
         "npcink-wp119-rehearsal": {"wp", "db", "edge"},
         "npcink-article-milvus-dev": {"milvus"},
     }
@@ -537,6 +538,8 @@ def run(req):
             before["budget"] = budget()
         except Stop as exc:
             before["blocked"] = str(exc)
+        except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+            before["blocked"] = "无法完整核实资源上限"
         print(json.dumps(before))
         return
     check(before == req["expected"], "现场已变化，请重新规划")

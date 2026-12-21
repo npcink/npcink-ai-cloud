@@ -5,7 +5,7 @@
 **已切换：M5 `http://127.0.0.1:18010` → 119。** M5 负责代码与 Git，119 跑 Cloud，M4 提供 Ollama。开发数据以 119 为准，不重启旧 M4 Cloud，不复跑旧演练脚本。Cloudflare 已放弃。
 
 - 切换时前后端均为 `88dbfc0d`（基线 `3a8a5449`）。实时版本用 `pnpm run dev119:status`，不是工作区实时挂载。仅使用指向 `scripts/cloud119.py` 的新命令；缺少此脚本的旧工作树不能同步，勿改用 M4 或旧演练命令。
-- M5：`curl --noproxy '*' -fsS http://127.0.0.1:18010/api/health`。核对前后端 revision 和状态；隧道为 `com.npcink.cloud-119-dev-tunnel`。WordPress 仍走本机入口，索引计划已恢复。
+- M5：`curl --noproxy '*' -fsS http://127.0.0.1:18010/api/health`。核对前后端 revision 和状态；隧道为 `com.npcink.cloud-119-dev-tunnel`。WordPress 使用 119 的本机转发入口 `http://127.0.0.1:18020`，先用 `wp119 option get home` 核对。Cloud 同步不接管 WordPress 调度或索引。
 - 119：按[共享机限制](119-rootless-development-pilot-v1.md)使用专用身份，`cd ~/npcink/dev119 && docker --context rootless compose -f model.yml -f cloud.json ps`。只查状态，勿打印 `cloud.json`、完整 config 或环境。正式项目 `npcink-cloud-119-dev` 共 9 个服务，无发布端口；`egress` 是普通出站网络，不是域名白名单。API 内[模型代理](119-m4-ollama-channel-v1.md)健康 200，不等于模型推理、向量或付费供应商验收。
 - 已有新写入；故障先修 119，必要时停写核对增量，不直接切回旧库。[切换步骤](#data-cutover)只作记录。
 
@@ -19,6 +19,8 @@ pnpm run dev119:sync --apply   # 获准更新时执行这一条即可
 pnpm run dev119:status         # 核对运行版本及上一组可回退版本
 ```
 
+- `status` 和同步计划显示构建余量。只认当前三个 Compose 项目：Cloud 9、WordPress 3、Milvus 1，逐项检查项目、服务、运行状态和正数限额，不以容器数量代替身份。Cloud 更新只切换指定 Cloud 服务。不要暂停其他项目来绕过检查。
+- 个人上限 12 核 / 24 GiB，串行构建按最大一次 4 核 / 6 GiB 预留，另留 0.5 核 / 1 GiB。全部常驻服务配置上限合计不得超过 7.5 核 / 17 GiB，Cloud 自身仍不超过 13 GiB。按配置上限而非瞬时用量判断。资源不足时仍可查版本、有条件回退；同步构建前和切换前复查，工具不自动改配额。
 - 仅打包 Git 提交中的应用源码。`app` 变化更新 API 和三个 Worker；前端源码、public 或支持的构建配置变化只更新 frontend。两端版本可以不同。没有源码变化不构建、不重启。指定 `--build-only` 可单独验证两端镜像（写入镜像缓存，不切换服务）。
 - 复用固定依赖镜像和 Next.js 缓存，限额串行构建。镜像按版本保留，不自动清理。依赖、数据库迁移、容器或部署配置变化不走此命令，`119-manual` 表示需另行处理，不是命令。不要绕过分支、队列或资源检查。
 - 切换可能短暂中断请求，选空闲时段。检查代理健康和两个版本，另测本次改动页面或接口。切换检查失败会尝试恢复旧镜像。中断或恢复失败先核实现场，不盲重试。`pnpm run dev119:rollback` 查看上一次成功切换的回退目标，获准后加 `--apply`；只换应用镜像，不回滚数据库、文件或 Git。首次成功切换前没有回退记录。
