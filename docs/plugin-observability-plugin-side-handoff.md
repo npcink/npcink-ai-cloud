@@ -1,15 +1,12 @@
 # Plugin Observability Plugin-Side Handoff
 
-Status: handoff prompts
+Status: historical examples, not current implementation instructions.
+Do not replay these prompts or broaden event collection. Check the
+[current contract](plugin-observability-v1.md) and [sampling decision](paused-capabilities/plugin-event-facts.md).
 
 Date: 2026-06-03
 
-Use this document when delegating the remaining WordPress plugin-side work to
-separate AI sessions. The Cloud implementation is already able to ingest and
-display real metadata-only events. The next work is to make each plugin provide
-stable, low-noise trigger coverage and tests.
-
-## Current Real-Chain Evidence
+## Historical Real-Chain Evidence
 
 Local smoke site:
 

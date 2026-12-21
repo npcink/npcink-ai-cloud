@@ -20,6 +20,12 @@ Documents:
 - [Nightly Inspection and Site Operations](nightly-inspection-site-operations.md)
 - [Media Batch, Audio and Governance](media-batch-audio-governance.md)
 
+## 后续简化决策
+
+- V15–26：[反馈与编辑质量](feedback-slimming.md) · [看板](plugin-observation-retirement.md) · [插件事件](plugin-event-facts.md) · [门户和用量](observation-reduction-v23.md)
+- V27–38：[普通请求](runtime-request-reduction-v27.md) · [模型目录](runtime-catalog-reduction-v31.md) · [积分批次](credit-grant-reconciliation-v35.md)
+- V39–42：[工具、测试与验证记录](engineering-closeout-v39.md) · [停止与重开条件](../engineering/system-simplification.md#simplification-stop)
+
 ## 内部开发批次记录
 
 | 批次 | 当前处置 | 不能误删的边界 |

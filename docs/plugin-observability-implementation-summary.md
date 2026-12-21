@@ -4,13 +4,7 @@
 > 当前决策见 [V18 插件观测退役](paused-capabilities/plugin-observation-retirement.md)。下文独立看板与人工提醒处置仅供历史回溯。
 
 
-Status: implemented
-
-Date: 2026-06-02
-
-This note summarizes the current Cloud-side implementation so future agents can
-continue without rediscovering the monitoring boundaries, entry points, and
-verification commands.
+Status: historical implementation snapshot (2026-06-02), not a runbook.
 
 ## What Shipped
 
@@ -115,58 +109,11 @@ Current attention codes:
 Attention items are capped so the dashboard stays usable. They are diagnostic
 signals, not control-plane decisions.
 
-## Demo Data
+## Verification today
 
-Use the local seed helper to create demo data for visual smoke tests:
-
-```bash
-uv run python -m app.dev.seed_plugin_observability_demo --scenario warning
-uv run python -m app.dev.seed_plugin_observability_demo --scenario error
-```
-
-Add `--init-schema` only for disposable local SQLite fixtures. Do not use it as
-a substitute for migrations in shared environments.
-
-## Verification
-
-Run the focused backend checks:
-
-```bash
-uv run --extra dev ruff check app/domain/observability/plugin_events.py tests/api/test_plugin_observability_admin.py tests/api/test_plugin_observability_portal.py
-uv run --extra dev pytest tests/api/test_plugin_observability_admin.py tests/api/test_plugin_observability_portal.py
-```
-
-Run the frontend checks:
-
-```bash
-pnpm --dir frontend run lint
-pnpm --dir frontend run type-check
-```
-
-Run the whitespace check:
-
-```bash
-git diff --check
-```
-
-Run the local Cloud Addon to Cloud smoke flow:
-
-```bash
-scripts/plugin-observability-smoke.sh
-```
-
-The smoke script flushes the verified local Cloud Addon buffer, refreshes the
-cached Cloud summary, prints sent/stored/duplicate counters, and prints the
-Portal/Admin smoke URLs. It defaults to the current LocalWP and Docker Compose
-dev environment; override `MAGICK_WP_PATH`, `MAGICK_WP_PHP`,
-`MAGICK_WP_CLI`, or `NPCINK_CLOUD_POSTGRES_CONTAINER` when needed.
-
-For local visual smoke testing, use:
-
-```bash
-http://127.0.0.1:8010/admin/dev-entry?redirect=%2Fadmin%2Fplugin-observability
-http://127.0.0.1:8010/portal/dev-entry?redirect=%2Fportal%2Fmonitoring
-```
+The LocalWP buffer flush, demo seeder, dashboard checks and proposed alert
+workflow are historical only. See [retirement evidence and offline checks](paused-capabilities/engineering-closeout-v39.md).
+Use [current development access](119-development-migration-v1.md) only under separate authorization.
 
 ## Guardrails For Future Agents
 
@@ -183,41 +130,3 @@ http://127.0.0.1:8010/portal/dev-entry?redirect=%2Fportal%2Fmonitoring
   is 180 days and should not be replaced by indefinite raw event storage.
 - Prefer new stable `event_kind`, `error_code`, or `attention` entries over
   ad-hoc display-only strings when adding high-value signals.
-
-## Recommended Next Layer
-
-The next high-value layer is alerting and operator workflow:
-
-- persist alert acknowledgements and mute windows
-- allow filtering attention by site, plugin, severity, and code
-- add daily/weekly digest generation for site owners
-- add a small synthetic-monitoring fixture for seeded demo data
-- document emitter examples for `npcink-abilities-toolkit`, `npcink-governance-core`, and
-  `npcink-ai-client-adapter`
-
-## AI Handoff Checklist
-
-When another AI continues this work, start in this order:
-
-1. Read `docs/plugin-observability-v1.md`.
-2. Read `docs/plugin-observability-event-catalog.md`.
-3. Read this implementation summary.
-4. Inspect `PluginObservabilityService.get_summary()` and
-   `PluginObservabilityService.get_admin_summary()` before changing response
-   shape.
-5. Read `history/trials/2026/plugin-observability-dedupe-smoke-2026-06-03.md` before changing
-   ingestion dedupe logic or plugin-side `event_id` generation.
-6. Run the focused backend and frontend verification commands listed above.
-7. Use the local Portal and Admin smoke-test URLs before claiming the monitoring
-   UI is visible.
-8. Use `docs/plugin-observability-emitter-examples.md` before asking plugin-side
-   agents to add or adjust emitters.
-9. Use `docs/plugin-observability-e2e-acceptance.md` before claiming real
-   plugin-side monitoring is complete.
-10. Use `docs/plugin-observability-plugin-side-handoff.md` when delegating
-   Abilities, Core, Adapter, or Cloud Addon follow-up work to another AI
-   session.
-
-Do not start by adding new charts. First confirm whether the signal is already
-represented as an event kind, error code, health reason, or attention code. If
-the signal is new, extend the catalog and tests before changing the UI.

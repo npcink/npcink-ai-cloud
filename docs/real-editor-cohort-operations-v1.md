@@ -4,7 +4,10 @@
 
 > V15 supersedes the journey and implicit-save steps below. Do not run legacy collection or require its summary. Use reviewed WordPress outcomes and authorized runtime receipts; missing evidence is unknown.
 
-Status: active preparation and observation runbook.
+Status: retain budget, consent, stop conditions and human review requirements.
+LocalWP and M4 Cloud instructions are historical, not executable guidance.
+Use [119 development access](119-development-migration-v1.md) only with authorization.
+See [engineering closeout](paused-capabilities/engineering-closeout-v39.md).
 
 Purpose: prepare and run bounded editor-assist observation across independent
 Local WordPress sites without turning Cloud telemetry into content analytics,
@@ -175,7 +178,6 @@ in an earlier one.
 
 ### Layer A: source and deterministic contracts
 
-- Cloud: `pnpm run check:editor-assist-quality`.
 - Cloud: `bash scripts/check-feedback-status.sh`.
 - Cloud: focused Provider-call ledger tests.
 - Addon: focused editor-assist and observability behavior tests.
@@ -326,30 +328,16 @@ On a deployed Cloud host, use the governed container wrapper:
 bash deploy/remote-feedback-status.sh --window-hours 168
 ```
 
-Inspect editor-assist detail through the existing read-only internal endpoint:
-
-```text
-GET /internal/admin/v1/editor-assist-quality?window_hours=168
-```
-
-For a local operator status check that includes the seven-day window and the
-50-session manual-decision gate, use the read-only command:
-
-```bash
-python3 -m app.ops.editor_assist_quality_status --window-hours 168
-```
-
-Its `pilot.next_action` remains `continue_natural_observation` until the
-threshold is met. The command explicitly marks synthetic fixture sessions as
-ineligible for natural-traffic evidence and never changes a prompt, model, or
-router.
+The former editor quality endpoint, CLI and automatic cohort threshold were
+retired in [V16](paused-capabilities/feedback-slimming.md). Record human outcomes
+separately. Operational counts do not establish adoption.
 
 Keep these sample units separate:
 
 - Provider calls;
 - Cloud runs;
 - plugin observability events;
-- editor-assist quality sessions;
+- historical editor-assist quality sessions (not collected today);
 - human task observations.
 
 Never add them into one misleading total.
