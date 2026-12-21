@@ -248,6 +248,25 @@ class CatalogRepository:
             if instance_id in instances_by_id
         ]
 
+    def routing_catalog(
+        self, instance_ids: list[str],
+    ) -> tuple[list[CatalogInstance], dict[str, CatalogModel]]:
+        """Keep binding order and distinguish a missing model from a missing instance."""
+        if not instance_ids:
+            return [], {}
+        statement = (
+            select(CatalogInstance, CatalogModel)
+            .outerjoin(CatalogModel, CatalogModel.model_id == CatalogInstance.model_id)
+            .where(CatalogInstance.instance_id.in_(instance_ids))
+        )
+        instances = {}
+        models = {}
+        for instance, model in self.session.execute(statement):
+            instances[instance.instance_id] = instance
+            if model is not None:
+                models[model.model_id] = model
+        return [instances[key] for key in instance_ids if key in instances], models
+
     def models_by_id(self, model_ids: Collection[str]) -> dict[str, CatalogModel]:
         if not model_ids:
             return {}

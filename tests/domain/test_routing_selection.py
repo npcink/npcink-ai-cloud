@@ -4,9 +4,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from app.adapters.providers.route_identity import provider_connection_route
+from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.core.db import dispose_engine, get_session, init_schema
 from app.core.models import (
     CatalogCapabilityEvidence,
@@ -28,6 +29,38 @@ from tests.conftest import (
 
 def _sqlite_url(tmp_path: Path) -> str:
     return f"sqlite+pysqlite:///{tmp_path / 'routing-domain.sqlite3'}"
+
+
+def test_routing_catalog_preserves_binding_order_in_one_read(tmp_path: Path) -> None:
+    database_url = _sqlite_url(tmp_path)
+    init_schema(database_url)
+    CatalogService(database_url).refresh_catalog()
+    with get_session(database_url) as session:
+        repository = CatalogRepository(session)
+        first, second = session.scalars(
+            select(CatalogInstance.instance_id).order_by(CatalogInstance.instance_id).limit(2)
+        )
+        reads = []
+
+        @event.listens_for(session.connection(), "before_cursor_execute")
+        def record(conn, cursor, statement, *args):
+            reads.append(statement)
+
+        assert repository.routing_catalog([]) == ([], {})
+        assert not reads
+        instances, models = repository.routing_catalog([second, "missing", first, second])
+        assert [row.instance_id for row in instances] == [second, first, second]
+        assert set(models) == {row.model_id for row in instances}
+        assert len(reads) == 1
+
+        # Simulate an incomplete local catalog, not an unknown instance ID.
+        instances[0].model_id = "missing-model"
+        session.flush()
+        remaining, models = repository.routing_catalog([second])
+        assert [row.instance_id for row in remaining] == [second]
+        assert models == {}
+        session.rollback()
+    dispose_engine(database_url)
 
 
 @pytest.mark.parametrize(

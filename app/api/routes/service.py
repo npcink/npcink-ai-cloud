@@ -1713,7 +1713,7 @@ def _validate_hosted_runtime_profile_payload(
                     return [], f"profile {profile_id} uses the canonical text model chain"
                 continue
 
-            instances = repository.list_instances_by_ids(candidate_instance_ids)
+            instances, models_by_id = repository.routing_catalog(candidate_instance_ids)
             if len(instances) != len(candidate_instance_ids):
                 found_ids = {instance.instance_id for instance in instances}
                 missing = next(
@@ -1722,7 +1722,6 @@ def _validate_hosted_runtime_profile_payload(
                 )
                 return [], f"profile {profile_id} references unknown instance: {missing}"
 
-            models_by_id = repository.models_by_id({row.model_id for row in instances})
             evidence_capability = spec.execution_kind
             verified = verified_route_instance_ids(
                 repository, instances=instances, capability=evidence_capability,
