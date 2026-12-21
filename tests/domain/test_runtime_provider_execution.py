@@ -211,6 +211,10 @@ def test_records_success_evidence_before_usage_with_all_fields(database_url: str
             command=command,
         )
 
+        assert repository.list_provider_token_counts("other_run") == []
+        counts = repository.list_provider_token_counts(run.run_id)
+        assert counts == [(11, 7)]
+        assert tuple(counts[0]._mapping) == ("tokens_in", "tokens_out")
         assert provider_call.id is not None
         assert (
             provider_call.run_id,
@@ -421,6 +425,7 @@ def test_candidate_engine_retries_then_falls_back_and_succeeds(database_url: str
             input_payload={"messages": []},
         )
 
+        assert controller.cancel_checks == 3
         assert primary.attempts == [0, 1]
         assert fallback.attempts == [0]
         assert run.status == "succeeded"
@@ -970,6 +975,27 @@ def test_finalization_failure_follows_success_evidence_and_cancel_stops_attempts
         )
         assert canceled_run.status == "canceled"
         assert canceled_provider.attempts == []
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_cancel_before_retry_or_empty_chain(database_url: str, empty: bool) -> None:
+    provider = SequenceProvider(
+        "primary", [ProviderExecutionError("provider.rate_limited", "retry")]
+    )
+    controller = RecordingRunController(cancel_on_check=1 if empty else 2)
+    service = execution_service(providers={"primary": provider}, controller=controller)
+    with get_session(database_url) as session:
+        repository = RuntimeRepository(session)
+        run = create_run(
+            repository, run_id="run_cancel_before_retry", policy={"max_retries": 1},
+            execution_kind="vision" if empty else "text",
+        )
+        execute_chain(
+            service, repository=repository, run=run, input_payload={},
+            candidates=[] if empty else [Candidate("primary", "model", "instance")],
+        )
+        assert run.status == "canceled"
+        assert provider.attempts == ([] if empty else [0])
 
 
 def test_provider_evidence_command_is_frozen() -> None:

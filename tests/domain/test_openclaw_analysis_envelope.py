@@ -66,3 +66,21 @@ def test_build_analysis_result_envelope_corrects_unknown_analysis_type_to_report
         input_payload={},
     )
     assert result["analysis_type"] == "report"
+
+
+def test_single_pass_protects_structured_claim_and_preserves_local_handoff():
+    result = build_analysis_result_envelope(
+        {
+            "analysis_type": "report", "summary": "Changes saved",
+            "requires_local_approval": False, "proposal_handoff": {"proposal_id": "existing"},
+            "_cloud_raw_result": {"messages": ["private"], "output_text": "Changes saved"},
+        },
+        ability_family="openclaw",
+        ability_name="openclaw.site_audit",
+        input_payload={"proposal_id": "other", "correlation_id": "local"},
+    )
+    assert result["analysis_type"] == "proposal_input"
+    assert result["requires_local_approval"] is True
+    assert "Changes saved" not in result["summary"]
+    assert result["_cloud_raw_result"] == {}
+    assert result["proposal_handoff"] == {"proposal_id": "existing", "correlation_id": "local"}

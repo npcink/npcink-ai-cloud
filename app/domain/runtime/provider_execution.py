@@ -625,7 +625,8 @@ class RuntimeProviderExecutionService:
         remaining_ms = timeout_ms
         deadline_ns: int | None = None
 
-        if controller.cancel_if_requested(repository=repository, run=run):
+        # Non-empty chains check cancellation immediately before each attempt.
+        if not candidates and controller.cancel_if_requested(repository=repository, run=run):
             return
 
         for candidate_index, candidate in enumerate(candidates):
