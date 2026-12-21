@@ -1,0 +1,294 @@
+"""Opt-in VL retrieval projection. SQL remains the publication and visibility authority."""
+
+from __future__ import annotations
+
+import logging
+import math
+from hashlib import sha256
+from pathlib import Path
+
+from sqlalchemy import event, or_, select
+from sqlalchemy.orm import Session, defer
+
+from app.core.config import Settings
+from app.core.models import RunRecord, Site
+from app.core.models import SiteKnowledgeChunk as Chunk
+from app.domain.runtime.errors import RuntimeErrorBase
+from app.domain.site_knowledge.article_embedding import ARTICLE_SPACE, _configured_reader
+from app.domain.site_knowledge.article_vectors import ArticleVectors
+from app.domain.site_knowledge.backends import (
+    SiteKnowledgeBackendError,
+    ZillizCloudSiteKnowledgeBackend,
+    _escape_expr_string,
+    _extract_hit_entity,
+)
+from app.domain.site_knowledge.vector_profile_contract import VL_DIMENSIONS, VL_METRIC, VL_SPACE_ID
+
+COLLECTION = "native_articles_qwen3_vl_4096_v1"
+PENDING = "article_projection_pending"
+
+
+def _invalid() -> SiteKnowledgeBackendError:
+    return SiteKnowledgeBackendError(
+        "site_knowledge.index_not_ready", "Article projection not ready"
+    )
+
+
+# Never take an internal endpoint, database or credentials from a site, an Admin
+# draft or a cloud provider slot. Only the isolated 119 service has this mount.
+SECRET = Path("/run/secrets/native_article_milvus")
+
+
+def _backend(settings: Settings) -> ZillizCloudSiteKnowledgeBackend:
+    if settings.environment not in ("development", "test"):
+        raise _invalid()
+    try:
+        password = SECRET.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        raise _invalid() from None
+    if len(password) != 32 or any(c not in "0123456789abcdef" for c in password):
+        raise _invalid()
+    scoped = settings.model_copy(
+        update={
+            "site_knowledge_zilliz_uri": "http://milvus:19530",
+            "site_knowledge_zilliz_database": "default",
+            "site_knowledge_zilliz_token": "article_runtime:" + password,
+            "site_knowledge_zilliz_collection": COLLECTION,
+            "site_knowledge_embedding_dimensions": VL_DIMENSIONS,
+            "site_knowledge_vector_metric_type": VL_METRIC,
+        }
+    )
+    return ZillizCloudSiteKnowledgeBackend(scoped, required_index="FLAT")
+
+
+def _stamp(row: Chunk) -> str:
+    # No post text, title, URL or provider credentials in the projection.
+    return sha256(f"{row.embedding_model}:{row.content_hash}:{row.chunk_text}".encode()).hexdigest()
+
+
+def _scope(session: Session, source: str, binding: dict[str, str], *, lock: bool = False) -> Site:
+    if not binding.get("index") or binding.get("retrieval") != "milvus":
+        raise _invalid()
+    site = session.get(Site, binding["index"], with_for_update=lock, populate_existing=True)
+
+    try:
+        reader = _configured_reader(session, source)
+    except RuntimeErrorBase as exc:
+        raise _invalid() from exc
+    if (
+        not site
+        or not reader
+        or (lock and not reader.incremental)
+        or reader.binding != binding
+        or reader.retrieval != "milvus"
+        or not reader.owns_index(session, source)
+    ):
+        raise _invalid()
+    return site
+
+
+def reconcile(
+    session: Session, settings: Settings, source: str, binding: dict[str, str], post: int
+) -> None:
+    """Serialize projections against the current SQL version, never against a queued payload."""
+    if type(post) is not int or post <= 0:
+        raise _invalid()
+    site = _scope(session, source, binding, lock=True)
+    rows = list(
+        session.scalars(
+            select(Chunk)
+            .where(
+                Chunk.site_id == site.site_id,
+                Chunk.source_type == "post",
+                Chunk.source_id == post,
+            )
+            .order_by(Chunk.chunk_index)
+        )
+    )
+    chunks = []
+    for i, row in enumerate(rows):
+        vector = row.embedding_json
+        if (
+            row.post_id != post
+            or row.chunk_index != i
+            or row.post_type != "post"
+            or row.post_status != "publish"
+            or row.embedding_model != VL_SPACE_ID
+            or not isinstance(vector, list)
+            or len(vector) != VL_DIMENSIONS
+            or not all(type(v) in (float, int) and math.isfinite(v) for v in vector)
+            or not 0 < math.hypot(*vector) < math.inf
+        ):
+            raise _invalid()
+        chunks.append(
+            dict(
+                post_id=post,
+                post_type="post",
+                post_status="publish",
+                chunk_index=i,
+                content_hash=_stamp(row),
+                embedding=vector,
+                title="",
+                url="",
+                chunk_text="",
+            )
+        )
+    backend = _backend(settings)
+    if chunks:
+        backend.upsert_chunks(site_id=site.site_id, chunks=chunks)
+    else:
+        backend.delete_source_index(site.site_id, "post", post)
+    meta = dict(site.metadata_json or {})
+    meta[PENDING] = [p for p in meta.get(PENDING, []) if p != post]
+    site.metadata_json = meta
+    session.flush()
+
+
+def on_change(session: Session, settings: Settings, run: RunRecord, post: int) -> None:
+    binding = (run.policy_json or {}).get(ARTICLE_SPACE, {})
+    enabled = binding.get("retrieval") == "milvus"
+    if not enabled:
+        # A rollback revokes remote access. Remember edits/withdrawals for repair
+        # without continuing to transmit after the operator disabled retrieval.
+        index = binding.get("index")
+        prior = (
+            session.get(Site, index, with_for_update=True, populate_existing=True)
+            if index
+            else None
+        )
+        if not prior or PENDING not in (prior.metadata_json or {}):
+            return
+        prior_meta = dict(prior.metadata_json or {})
+        prior_meta[PENDING] = sorted({*prior_meta[PENDING], post})
+        prior.metadata_json = prior_meta
+        session.flush()
+        return
+    if session.in_nested_transaction():
+        raise _invalid()
+    source = run.site_id
+    site = _scope(session, source, binding, lock=True)
+    meta = dict(site.metadata_json or {})
+    meta[PENDING] = sorted({*meta.get(PENDING, []), post})
+    site.metadata_json = meta
+    session.flush()
+    transaction = session.get_transaction()
+    engine = session.get_bind().engine
+
+    @event.listens_for(session, "after_commit", once=True)
+    def project(committed: Session) -> None:
+        if committed.get_transaction() is not transaction or committed.in_nested_transaction():
+            return
+        try:
+            with Session(engine) as fresh, fresh.begin():
+                reconcile(fresh, settings, source, binding, post)
+        except Exception:
+            # SQL is already durable. Leave the marker for explicit repair, never rebill.
+            logging.getLogger(__name__).warning("Native article projection pending repair")
+
+
+def ready(
+    session: Session, settings: Settings, source: str, binding: dict[str, str]
+) -> ZillizCloudSiteKnowledgeBackend:
+    site = _scope(session, source, binding)
+    # A successful incremental write is not proof of a verified initial import.
+    meta = site.metadata_json or {}
+    if meta.get("milvus_manifest") != binding["manifest"] or meta.get(PENDING) != []:
+        raise _invalid()
+    return _backend(settings)
+
+
+def candidates(
+    session: Session,
+    backend: ZillizCloudSiteKnowledgeBackend,
+    index: str,
+    vector: list[float],
+    query: str,
+    pairs: list[tuple[str, str]],
+    current_post_id: int = 0,
+) -> tuple[list[Chunk], dict[int, float]]:
+    if len(vector) != VL_DIMENSIONS or not 0 < math.hypot(*vector) < math.inf:
+        raise _invalid()
+    exclude = f" and post_id != {current_post_id}" if current_post_id > 0 else ""
+    try:
+        result = backend.client.search(
+            collection_name=backend.collection,
+            data=[vector],
+            limit=80,
+            consistency_level="Strong",
+            filter=f'site_id == "{_escape_expr_string(index)}" and source_type == "post" '
+            'and post_type == "post" and post_status == "publish"' + exclude,
+            output_fields=["site_id", "post_id", "source_id", "chunk_index", "content_hash"],
+        )
+    except Exception as exc:
+        raise SiteKnowledgeBackendError(
+            "site_knowledge.zilliz_search_failed", "Article retrieval failed"
+        ) from exc
+    if (
+        not isinstance(result, list)
+        or len(result) != 1
+        or not isinstance(result[0], list)
+        or len(result[0]) > 80
+    ):
+        raise _invalid()
+    scores = {}
+    for hit in result[0]:
+        entity = _extract_hit_entity(hit)
+        if entity.get("site_id") != index or not callable(getattr(hit, "get", None)):
+            raise _invalid()
+        post, chunk = entity.get("post_id"), entity.get("chunk_index")
+        score = hit.get("distance")
+        if (
+            type(post) is not int
+            or post <= 0
+            or type(entity.get("source_id")) is not int
+            or entity["source_id"] != post
+            or type(chunk) is not int
+            or chunk < 0
+            or type(score) not in (float, int)
+            or not -1.00001 <= score <= 1.00001
+            or (post, chunk) in scores
+            or not isinstance(entity.get("content_hash"), str)
+        ):
+            raise _invalid()
+        scores[post, chunk] = (entity["content_hash"], max(0.0, min(1.0, (score + 1) / 2)))
+    # Only SQL can supply the text passed to ranking. Stale/withdrawn hits never qualify.
+    eligible = (
+        select(Chunk)
+        .where(
+            Chunk.site_id == index,
+            Chunk.source_type == "post",
+            Chunk.post_type == "post",
+            Chunk.post_status == "publish",
+            Chunk.source_id == Chunk.post_id,
+            Chunk.embedding_model == VL_SPACE_ID,
+        )
+        .options(defer(Chunk.embedding_json, raiseload=True))
+        .execution_options(populate_existing=True)
+    )
+    if current_post_id > 0:
+        eligible = eligible.where(Chunk.post_id != current_post_id)
+    rows = list(session.scalars(eligible.where(Chunk.post_id.in_({k[0] for k in scores}))))
+    matched = [r for r in rows if scores.get((r.post_id, r.chunk_index), ("",))[0] == _stamp(r)]
+    if not matched:
+        if session.scalar(eligible.limit(1)) is not None:
+            raise _invalid()
+        return [], {}
+    values = {r.id: scores[r.post_id, r.chunk_index][1] for r in matched}
+    # Preserve exact and ordered lexical candidates outside ANN, without a full vector scan.
+    clauses = []
+    for field in (Chunk.title, Chunk.chunk_text):
+        clauses.append(field.icontains(query, autoescape=True))
+        for left, right in pairs:
+            clauses.append(
+                field.icontains(left, autoescape=True) & field.icontains(right, autoescape=True)
+            )
+    extra = list(
+        session.scalars(
+            eligible.where(~Chunk.id.in_(values.keys()), or_(*clauses))
+            .order_by(Chunk.indexed_at.desc(), Chunk.id)
+            .limit(16)
+        )
+    )
+    if extra:
+        values.update(ArticleVectors().scores(session, index, extra, vector))
+    return matched + extra, values

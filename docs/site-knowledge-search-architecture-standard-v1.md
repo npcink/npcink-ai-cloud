@@ -344,3 +344,42 @@ Before approving a retrieval proposal, answer:
 
 If these questions do not have evidence-backed answers, investigation may
 continue, but implementation approval should stop.
+
+## Native article projection — 119 development only
+
+Keep `site_knowledge_vector_backend=postgres_json`: SQL owns publication,
+visibility, revisions and recovery. Only the host-managed native article reader
+may select `retrieval=milvus` instead of the default `postgres_json`. This is
+not a site request parameter, a generic vector setting or an Admin draft.
+No media, Smart Ask or production switch is implied. Reuse the same PyMilvus
+backend. A local connection is not evidence of Zilliz production performance.
+
+1. Prepare `native_articles_qwen3_vl_4096_v1` on the private development
+   network with the existing schema, FLOAT_VECTOR 4096, COSINE and FLAT.
+   Use the collection-scoped `article_runtime` account only (Search, Upsert,
+   Delete, DescribeCollection and IndexDetail); mount its password read-only
+   at `/run/secrets/native_article_milvus` for authorized processes. No public
+   port, root credential, endpoint override or automatic collection creation.
+2. Drain requests and incremental changes before activation. Verify the
+   account, source, target index, active manifest and VL space. Reconcile
+   published SQL chunks only, with IDs, status, version stamp and vector;
+   no title, excerpt or URL. Compare all keys and stamps, including obsolete
+   tails and withdrawals. Never enable a benchmark snapshot. Only after that
+   check set target metadata `milvus_manifest` to the verified manifest and
+   `article_projection_pending` to `[]`, and change the reader in the same
+   transaction. Never clear an outstanding repair by flipping settings.
+3. Retrieve up to 80 chunks, recheck visibility and stamp in SQL, and union
+   up to 16 lexical candidates before the existing grouping and ranking.
+   Missing readiness or an unavailable projection fails closed, never a
+   silent SQL vector scan. Model prices, quotas and WP permissions still apply.
+4. Changes persist a pending post ID in the SQL transaction. After commit,
+   reconcile against current SQL, not the queued document. Failure leaves the
+   marker. Repair under the same grant with `article_projection.reconcile`,
+   without re-embedding. During explicit rollback to SQL, changes remain
+   pending for the next reconciliation; disabling retrieval does not erase
+   previously projected vectors. Drain in-flight work before either switch.
+
+Regression: `python -m pytest -q tests/api/test_native_article_embedding.py`.
+Exercise real PyMilvus `Hit` objects, role isolation, failure recovery and
+signed WP lifecycle before switching traffic. Do not infer language relevance
+or end-to-end speed from self-vector probes.

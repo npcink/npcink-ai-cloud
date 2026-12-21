@@ -72,7 +72,7 @@ def build_vector_backend(settings: Settings) -> SiteKnowledgeVectorBackend | Non
 
 
 class ZillizCloudSiteKnowledgeBackend:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, *, required_index: str | None = None) -> None:
         try:
             from pymilvus import DataType, MilvusClient
         except ImportError as error:
@@ -110,6 +110,7 @@ class ZillizCloudSiteKnowledgeBackend:
         self.collection = collection
         self.dimension = int(settings.site_knowledge_embedding_dimensions)
         self.metric_type = str(settings.site_knowledge_vector_metric_type or "COSINE").upper()
+        self.required_index = required_index
         self._ensure_collection()
 
     def delete_site_index(self, site_id: str) -> None:
@@ -302,6 +303,10 @@ class ZillizCloudSiteKnowledgeBackend:
             if self.client.has_collection(self.collection):
                 self._validate_collection_schema()
                 return
+            if self.required_index:
+                raise SiteKnowledgeBackendError(
+                    "site_knowledge.index_not_ready", "Expected a provisioned collection"
+                )
             schema = self.client.create_schema(
                 auto_id=False,
                 enable_dynamic_field=False,
@@ -410,6 +415,8 @@ class ZillizCloudSiteKnowledgeBackend:
             metric = description.get("metric_type")
             if not metric and isinstance(params, dict):
                 metric = params.get("metric_type")
+            if self.required_index and description.get("index_type") != self.required_index:
+                continue
             if metric:
                 metrics.append(str(metric).upper())
         if self.metric_type not in metrics:
