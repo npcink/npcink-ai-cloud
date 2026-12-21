@@ -522,7 +522,12 @@ def test_postgres_cny_settlement_uses_only_usage_reported_by_actual_text_adapter
             assert (call.tokens_in, call.tokens_out) == (1000, expected_output)
             assert events["tokens_total"].quantity == 1000 + expected_output
             assert payload.get("reasoning_tokens", 0) == (20 if expected_output else 0)
-            assert len(credits) == 1 and credits[0].source_type == "tokens_total"
+            if case in {"rate-limited", "unavailable"}:
+                assert events["tokens_total"].payload_json["platform_absorbed_text_fault"] is True
+                assert not credits
+            else:
+                assert len(credits) == 1 and credits[0].source_type == "tokens_total"
+                assert credits[0].ai_credit_delta < 0
             assert events["cost_cny"].quantity == amount and events["cost_cny"].currency == "CNY"
         if case == "timeout":
             with pytest.raises(ProviderExecutionError, match="different disposition"):
@@ -551,7 +556,12 @@ def test_postgres_cny_settlement_uses_only_usage_reported_by_actual_text_adapter
             )
             session.commit()
             assert retry_call.id != call.id and retry_call.retry_count == 1
-            assert _events(session, retry_call.id)["cost_cny"].quantity == 0.00182
+            retry_events = _events(session, retry_call.id)
+            assert retry_events["cost_cny"].quantity == 0.00182
+            assert retry_events["tokens_total"].payload_json["platform_absorbed_text_fault"] is True
+            assert session.scalar(select(CreditLedgerEntry).where(
+                CreditLedgerEntry.provider_call_id == retry_call.id,
+            )) is None
             assert sent == ["/v1/responses", "/v1/responses"]
 
 

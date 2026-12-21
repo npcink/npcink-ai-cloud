@@ -327,3 +327,17 @@ FastAPI TestClient 有既有的 Starlette 弃用提示。没有付费调用、�
 验证：`test_wordpress_operation_runtime`、`test_retired_specialist_tasks`、`test_wordpress_ai_connector_runtime`、`test_text_runtime_route_binding` 与 Addon 标准文本行为测试。对照 `ea2e6978` 和 Addon `8b9541c2`。仅在可复现的上游合同变化或效果失败后重审，模拟测试不是生成质量证明。
 
 本机 WordPress 7.2 / AI 1.6.0 使用合成内容，拦截 `wpai_*_prompt` 并在派发前中断：标题、摘要、编辑建议各含一次样例正文；编辑建议模型结构含 priority，对外结构不含。另测缺失列表、截断和错类型不产生可采用建议。没有真实推理、计费或保存。
+
+### 2026-12-21｜模型调用、供应商、运行配置、预算及诊断复核
+
+基线 `acbcbca9`。按 Python 调用、路由、部署脚本、测试和本地关联仓库检索，不以页面大小、空任务列表或仅搜索 `app/` 决定删除。仅调整 Cloud 内部实现，不改变站点、管理或 CLI 契约，不迁移数据。
+
+| 范围 | 结论与复查入口 |
+| --- | --- |
+| 模型调用及媒体队列 | 删除无调用的 `RuntimeService.get_media_derivative_queue_pressure` 展示投影及 `RuntimeArtifactCoordinationService` 所在模块中未使用的 `_normalize_sha256`，不改实际文件校验。移除展示后，入队只消费排队数；旧 `summarize_media_derivative_queue_pressure` 和 `count_running_media_derivative_runs` 合为 `RuntimeRepository.count_media_derivative_runs`。入队查本站 queued，Worker 按信号领任务查本站 running，扫描选取仍排除饱和站点。 |
+| 供应商 | 连接管理与运行配置都能批准图片交付域名，但前者可用运行或探测证据，后者绑定当前实例探测；共用后端审批，不合并不同的页面状态。`refresh_provider_catalogs`、`accepts_degraded_provider_refresh` 由 `deploy/remote-refresh-providers.sh`、`deploy/common.sh` 调用，保留。 |
+| 运行配置 | `wp-ai.editorial` 的 `tasks=()` 不表示未使用：`article_review/identity.py`、`contract.py` 直接指定该配置；它也不等于连接器的 `editorial_notes`。不新增写作按钮对应的独立路由。 |
+| 预算 | 删除无调用的 `_output_bound`，它取多处上限的最大值。现行原生人民币文本使用 `_normalize_native_request`，冲突或非法上限在预占前拒绝，上下文、派发和双期预占使用同一值。保留商业额度、价目、计量和结算。 |
+| 诊断 | 删除没有调用者的 `list_runtime_guard_events_since`，不删除事件。`RuntimeDiagnosticsQueryService` 仍用 `list_runtime_guard_events` 读事件、`summarize_runtime_guard_events` 读限流汇总。CLI 事件并非结算凭据，不能按调用条数推断费用。 |
+
+回归入口：`test_runtime_run_lifecycle` 的跨站点、状态及任务类型计数和饱和站点跳过用例、`test_media_runtime_resources` 的满队列 429、`test_native_provider_budget` 的冲突上限拒绝、`test_runtime_abuse_guard` 的事件分组。仅在出现有明确调用者的新需求或可复现回归时重开；用 `git show acbcbca9:<路径>` 对照，回退本次提交时同步还原仓储与两个调用点，不引入兼容开关。

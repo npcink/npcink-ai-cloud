@@ -565,7 +565,7 @@ class RuntimeRunLifecycleService:
                 if (
                     candidate is not None
                     and candidate.execution_kind == "media_derivative"
-                    and repository.count_running_media_derivative_runs(candidate.site_id)
+                    and repository.count_media_derivative_runs(candidate.site_id, status="running")
                     >= self.media_derivative_site_running_limit
                 ):
                     run = None

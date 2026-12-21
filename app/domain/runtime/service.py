@@ -959,47 +959,6 @@ class RuntimeService:
             trace_id=trace_id,
         )
 
-    def get_media_derivative_queue_pressure(self, *, site_id: str) -> dict[str, object]:
-        queued_limit = max(1, int(self.settings.media_derivative_site_queued_limit))
-        running_limit = max(1, int(self.settings.media_derivative_site_running_limit))
-        with get_session(self.database_url) as session:
-            repository = RuntimeRepository(session)
-            counts = repository.summarize_media_derivative_queue_pressure(site_id)
-            session.commit()
-
-        queued = int(counts.get("queued") or 0)
-        running = int(counts.get("running") or 0)
-        queue_remaining = max(0, queued_limit - queued)
-        running_remaining = max(0, running_limit - running)
-        pressure_state = "healthy"
-        pressure_reasons: list[str] = []
-        if queued >= queued_limit:
-            pressure_state = "rejecting"
-            pressure_reasons.append("site_media_derivative_queue_full")
-        elif running >= running_limit or queued >= max(1, queued_limit // 2):
-            pressure_state = "attention"
-            if running >= running_limit:
-                pressure_reasons.append("site_media_derivative_running_saturated")
-            if queued >= max(1, queued_limit // 2):
-                pressure_reasons.append("site_media_derivative_queue_depth_high")
-
-        return {
-            "scope": "site",
-            "site_id": site_id,
-            "queued": queued,
-            "running": running,
-            "limits": {
-                "queued": queued_limit,
-                "running": running_limit,
-            },
-            "remaining": {
-                "queued": queue_remaining,
-                "running": running_remaining,
-            },
-            "pressure_state": pressure_state,
-            "pressure_reasons": pressure_reasons,
-        }
-
     def process_next_queued_run(self, *, timeout_seconds: int = 1) -> dict[str, object] | None:
         return self.run_lifecycle_service.process_next_queued_run(
             timeout_seconds=timeout_seconds,
