@@ -1,5 +1,9 @@
 # Runtime 简化决策与维护入口
 
+### 文章分块达到上限不等于正文截断
+
+`573d20f3` 的 `_build_chunks()` 用末块起点判断是否还有未覆盖正文，导致刚好用满配额也报告截断。末块已覆盖结尾时直接返回，否则保留原截断标记。仅影响新分块的证据，不改文本、重叠、配额、向量或历史行。`test_chunk_limit_reports_only_uncovered_text` 对比 1、2、64 块正常结束和多 1 字符的真实截断。回退只撤销本次判断，不回放或计费。
+
 ### 2026-12-21 原生文章不再二次解析 HTML
 
 `native_article_change.v1` 只有在绑定独立文章索引并通过 `valid_article_change` 后才按已投影文本处理。Addon 已从匿名响应排除不可见内容并转义代码示例。原来 `_normalize_public_document` 再次解码实体、剥离 HTML/CSS，使 `a < b > c` 变成 `a c`，连同教程中的样式规则一起丢失。现在仅折叠空白并保留上限；字面转义仍是文本，不能当 HTML 渲染。通用同步继续去噪，清洗一次后同时计算长度和截断，不再单独清洗第二次。原始标签和受限短码仍由原合同拒绝，不扩大外发许可，不复制 WordPress 解析器。参见 Addon `docs/native-article-incremental-delivery.md`（#424）。

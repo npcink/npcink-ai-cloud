@@ -1306,10 +1306,9 @@ class SiteKnowledgeService:
                     }
                 )
             if start + MAX_CHUNK_CHARS >= len(source_text):
-                break
+                return chunks
             start += MAX_CHUNK_CHARS - CHUNK_OVERLAP_CHARS
-        chunk_limit_truncated = start < len(source_text) and len(chunks) >= chunk_limit
-        if chunk_limit_truncated:
+        if len(chunks) >= chunk_limit:
             for chunk in chunks:
                 metadata = chunk.get("metadata")
                 if isinstance(metadata, dict):
