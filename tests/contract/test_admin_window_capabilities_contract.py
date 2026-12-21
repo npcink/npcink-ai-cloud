@@ -21,10 +21,12 @@ def registry() -> dict:
 
 
 def test_windows_match_actual_api_and_runtime_limits() -> None:
-    CHECK.validate(registry())
+    capabilities = registry()
+    assert "quality" not in capabilities
+    CHECK.validate(capabilities)
 
 
-@pytest.mark.parametrize("key", ["plugin", "media", "vector", "quality", "feedback"])
+@pytest.mark.parametrize("key", ["plugin", "media", "vector", "feedback"])
 def test_rejects_ui_windows_that_runtime_silently_narrows(key: str) -> None:
     capabilities = registry()
     capabilities[key]["hours"].append(2160)
@@ -69,7 +71,7 @@ def test_rejects_unrecognized_clamp_in_previously_unbounded_history() -> None:
 
 def test_rejects_default_outside_supported_choices() -> None:
     capabilities = copy.deepcopy(registry())
-    capabilities["quality"]["defaultHours"] = 2160
+    capabilities["vector"]["defaultHours"] = 2160
     with pytest.raises(ValueError, match="default"):
         CHECK.validate(capabilities)
 
