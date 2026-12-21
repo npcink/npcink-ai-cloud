@@ -11,8 +11,6 @@ from app.core.db import get_session, init_schema
 from app.core.models import PluginObservabilityEvent, Site
 from app.core.services import CloudServices
 from app.domain.observability.plugin_events import (
-    EXPECTED_PLUGIN_SLUGS,
-    PORTAL_BASELINE_PLUGIN_SLUGS,
     PluginObservabilityService,
 )
 from tests.conftest import seed_site_auth
@@ -112,17 +110,7 @@ def _seed_plugin_events(database_url: str) -> None:
         session.commit()
 
 
-def test_plugin_observability_expected_plugins_include_cloud_addon() -> None:
-    assert EXPECTED_PLUGIN_SLUGS == (
-        "npcink-abilities-toolkit",
-        "npcink-governance-core",
-        "npcink-ai-client-adapter",
-        "npcink-cloud-addon",
-    )
-    assert PORTAL_BASELINE_PLUGIN_SLUGS == ("npcink-cloud-addon",)
-
-
-def test_failure_statuses_agree_across_summary_groups_timeline_and_history(tmp_path: Path) -> None:
+def test_failure_statuses_agree_across_summary_and_history(tmp_path: Path) -> None:
     from app.domain.observability.plugin_event_history import get_plugin_event_history
 
     database_url, client = _build_client(tmp_path)
@@ -149,14 +137,6 @@ def test_failure_statuses_agree_across_summary_groups_timeline_and_history(tmp_p
     data = PluginObservabilityService(database_url).get_summary(site_id="site-001")
     assert data["totals"]["events_total"] == 6
     assert data["totals"]["error_total"] == 4
-    assert sum(row["error_total"] for row in data["timeline"]) == 4
-    assert sum(row["error_total"] for row in data["plugins"]) == 4
-    assert sum(row["error_total"] for row in data["plugins"][0]["event_kinds"]) == 4
-    assert sum(row["count"] for row in data["errors"]) == 4
-    assert {row["error_code"] for row in data["errors"]} == {
-        "failure.error", "failure.failed", "",
-    }
-    assert len(data["recent_errors"]) == 4
     history = get_plugin_event_history(database_url, status="failed")
     assert history["totals"]["failed"] == 4
     assert history["totals"]["events"] == 4
@@ -170,7 +150,7 @@ def test_retired_dashboard_and_workflow_are_not_routable(tmp_path: Path) -> None
     assert client.get(f"{path}/history").status_code == 401
 
 
-def test_old_mute_cannot_hide_current_site_alert(tmp_path: Path) -> None:
+def test_old_mute_cannot_hide_current_site_facts(tmp_path: Path) -> None:
     from app.core.models import PluginObservabilityAttentionState
 
     database_url, _ = _build_client(tmp_path)
@@ -178,14 +158,12 @@ def test_old_mute_cannot_hide_current_site_alert(tmp_path: Path) -> None:
     service = PluginObservabilityService(database_url)
     now = datetime.now(UTC)
     before = service.get_summary(site_id="site-001", now=now)
-    item = before["attention"][0]
     with get_session(database_url) as session:
         session.add(PluginObservabilityAttentionState(
-            attention_key=item["attention_key"], attention_code=item["code"],
+            attention_key="historical-key", attention_code="plugin_observability.plugin_error",
             site_id="site-001", workflow_status="muted", muted_until=now + timedelta(days=1),
         ))
         session.commit()
     after = service.get_summary(site_id="site-001", now=now)
     assert after == before
-    assert after["attention_workflow"]["muted"] == 0
-    assert after["attention_workflow"]["active"] == len(after["attention"])
+    assert "attention_workflow" not in after
