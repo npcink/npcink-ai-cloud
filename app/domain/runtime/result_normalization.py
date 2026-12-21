@@ -43,39 +43,27 @@ class RuntimeResultNormalizationService:
             provider_output = dict(provider_output)
             provider_output["automatic_web_search"] = command.automatic_web_search
 
-        response_output = provider_output
+        prepared_result = self.prepare_result_for_storage(
+            provider_output, storage_mode=command.storage_mode,
+        )
+        transient_result = (
+            provider_output if command.storage_mode == RUNTIME_STORAGE_MODE_NO_STORE else None
+        )
         if command.connector_envelope is not None:
-            response_output = build_connector_result_envelope(
-                site_id=command.site_id,
-                connector_envelope=command.connector_envelope,
-                output=provider_output,
-                usage=command.usage,
-            )
-
-        if command.connector_envelope is not None:
-            prepared_output = self.prepare_result_for_storage(
-                provider_output,
-                storage_mode=command.storage_mode,
-            )
             prepared_result = build_connector_result_envelope(
                 site_id=command.site_id,
                 connector_envelope=command.connector_envelope,
-                output=prepared_output,
+                output=prepared_result,
                 usage=command.usage,
             )
-        else:
-            prepared_result = self.prepare_result_for_storage(
-                response_output,
-                storage_mode=command.storage_mode,
-            )
-
-        transient_result = (
-            response_output if command.storage_mode == RUNTIME_STORAGE_MODE_NO_STORE else None
-        )
-        if command.connector_envelope is None and isinstance(
-            command.automatic_web_search,
-            dict,
-        ):
+            if transient_result is not None:
+                transient_result = build_connector_result_envelope(
+                    site_id=command.site_id,
+                    connector_envelope=command.connector_envelope,
+                    output=transient_result,
+                    usage=command.usage,
+                )
+        elif isinstance(command.automatic_web_search, dict):
             prepared_result = dict(prepared_result)
             prepared_result["automatic_web_search"] = command.automatic_web_search
 

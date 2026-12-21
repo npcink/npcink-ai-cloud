@@ -19,3 +19,19 @@ Addon `class-cloud-customer-journey.php` 在授权下通过 `/v1/customer-journe
 - `check:editor-assist-quality` 运行当前整个 cadence 测试文件，不再点名已退役的降级任务。质量与反馈门禁、前端契约、两仓 Composer 套件和模拟 HTTP 只能证明本地行为，不是三仓真实在线联调或生产证明。
 
 恢复前必须有具体失败样本、明确消费者、当前统计缺口和授权依据。用 `git show <基线>:<路径>` 查旧实现；如确需回退，同步恢复相关消费者、类型、权限和契约测试，不能用站点签名绕过门户授权，也不能因恢复分析而恢复巡检执行。
+
+## 后续复核：通用文本不是旧任务的采纳样本（2026-12-21）
+
+Addon `992c9cc` 的 `class-cloud-wordpress-ai-text-model.php` 只发送 `text_generation` 和 `editorial_notes`。`class-cloud-customer-journey.php`、`class-cloud-editor-assist-quality.php` 仅接受 `title_generation`、`content_summary`、`content_rewrite`，交集为空。Addon PR #420 移除这条路径的会话准备、开始、成功、失败及质量调用。`scripts/smoke-editor-native-feedback.php` 直接注入旧键，不代表自然采纳。不要猜任务、补映射或以生成成功代替采纳。
+
+按模块而非按页面处置（Cloud `0410e88e`）：
+
+| 模块 | 消费者与决策 |
+| --- | --- |
+| 旧编辑旅程 | 优先归档候选。先核对独立生产者、待处理保存和缓冲记录、`inspect-natural-journey.php` 及手动 summary 读取需求。若无用途，先停写并处理已授权存量，再退役专用钩子、传输和查询；保留删除职责与历史格式。不能因没有用户直接清库。 |
+| 质量与采纳 | `usage-statistics` 的 `EditorAssistQualityPanel` 读取 `editor-assist-quality`，CLI `commands/diagnostics.py` 读取 `editor-adoption`，两者不是同一结果。后续先评估趋势、排行与导出能否支持具体动作。无可靠新样本不能解读为零采纳；保存观察、到期和历史读取未移除。 |
+| Agent 反馈 | Toolbox `Provider_Agent_Feedback_Service`、Addon 反馈传输与 Cloud 管理页另有真实调用。不能随旧编辑旅程移除。 |
+| 工作流元数据 | `agent-workflow-metadata` 目前找到隔离检查、代理与测试依赖。优先核实是否有实际操作员使用，再决定是否仅保留检查样例与文档；不等于删除媒体、知识库与搜索使用的内部元数据。 |
+| 核心运行与业务 | 保留模型执行、供应商配置、故障定位、租户与费用边界。媒体、站点知识和手动搜索按需调用。门户账户、权益和支付不属本次裁剪范围。不为减少路由数合并站点签名、内部管理、服务端及门户会话。 |
+
+如有明确的原生采纳信号与可执行决策再重开采集；从上列基线按文件对照，先回归签名、错误、保存及隐私删除，不恢复第二套写作功能。
