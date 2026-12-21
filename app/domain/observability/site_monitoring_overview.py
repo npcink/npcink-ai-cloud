@@ -42,11 +42,13 @@ class SiteMonitoringOverviewService:
             site_id=site_id,
             window_hours=bounded_hours,
             now=current_time,
+            overview_only=True,
         )
         vector_summary = SiteKnowledgeObservabilityService(self.database_url).get_summary(
             site_id=site_id,
             window_hours=bounded_hours,
             now=current_time,
+            overview_only=True,
         )
         # This projection only needs the selected site's runtime evidence.
         # Avoid the global catalog, profile counts and provider-health scan in UsageService.

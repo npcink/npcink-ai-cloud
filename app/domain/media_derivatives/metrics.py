@@ -145,6 +145,7 @@ class MediaDerivativeObservabilityService:
         site_id: str = "",
         target_format: str = "",
         now: datetime | None = None,
+        overview_only: bool = False,
     ) -> dict[str, object]:
         current_time = (now or datetime.now(UTC)).astimezone(UTC)
         bounded_hours = min(720, max(1, int(window_hours or 24)))
@@ -197,6 +198,51 @@ class MediaDerivativeObservabilityService:
             delivery_totals_row = session.execute(
                 delivery_statement(*_delivery_count_columns(current_time))
             ).one()
+            totals_row = session.execute(
+                select(
+                    func.count(MediaDerivativeJobMetric.id),
+                    func.sum(case((MediaDerivativeJobMetric.status == "succeeded", 1), else_=0)),
+                    func.sum(case((MediaDerivativeJobMetric.status == "failed", 1), else_=0)),
+                    func.avg(MediaDerivativeJobMetric.processing_duration_ms),
+                    func.avg(MediaDerivativeJobMetric.queue_wait_ms),
+                    func.sum(MediaDerivativeJobMetric.source_bytes),
+                    func.sum(MediaDerivativeJobMetric.output_bytes),
+                    func.max(MediaDerivativeJobMetric.finished_at),
+                    func.count(func.distinct(MediaDerivativeJobMetric.site_id)),
+                    func.count(func.distinct(MediaDerivativeJobMetric.account_id)),
+                    func.sum(
+                        case((MediaDerivativeJobMetric.watermark_applied.is_(True), 1), else_=0)
+                    ),
+                ).where(*base_conditions)
+            ).one()
+
+            storage_statement = select(
+                func.count(MediaArtifact.artifact_id),
+                func.sum(MediaArtifact.byte_size),
+            ).where(*artifact_conditions)
+            if target_format:
+                storage_statement = storage_statement.join(
+                    MediaDerivativeJobMetric,
+                    MediaDerivativeJobMetric.artifact_id == MediaArtifact.artifact_id,
+                ).where(MediaDerivativeJobMetric.target_format == target_format)
+            storage_row = session.execute(storage_statement).one()
+
+            timeline_metrics = list(
+                session.scalars(
+                    select(MediaDerivativeJobMetric)
+                    .where(*base_conditions)
+                    .order_by(MediaDerivativeJobMetric.created_at.asc())
+                )
+            )
+            totals = self._build_totals(
+                totals_row,
+                storage_row=storage_row,
+                timeline_metrics=timeline_metrics,
+                delivery_totals_row=delivery_totals_row,
+            )
+            if overview_only:
+                return {"totals": totals, "health": self._build_health(totals)}
+
             delivery_operation_rows = session.execute(
                 delivery_statement(
                     MediaArtifact.operation,
@@ -235,35 +281,6 @@ class MediaDerivativeObservabilityService:
                 .group_by(delivery_utc_date)
                 .order_by(delivery_utc_date.asc())
             ).all()
-
-            totals_row = session.execute(
-                select(
-                    func.count(MediaDerivativeJobMetric.id),
-                    func.sum(case((MediaDerivativeJobMetric.status == "succeeded", 1), else_=0)),
-                    func.sum(case((MediaDerivativeJobMetric.status == "failed", 1), else_=0)),
-                    func.avg(MediaDerivativeJobMetric.processing_duration_ms),
-                    func.avg(MediaDerivativeJobMetric.queue_wait_ms),
-                    func.sum(MediaDerivativeJobMetric.source_bytes),
-                    func.sum(MediaDerivativeJobMetric.output_bytes),
-                    func.max(MediaDerivativeJobMetric.finished_at),
-                    func.count(func.distinct(MediaDerivativeJobMetric.site_id)),
-                    func.count(func.distinct(MediaDerivativeJobMetric.account_id)),
-                    func.sum(
-                        case((MediaDerivativeJobMetric.watermark_applied.is_(True), 1), else_=0)
-                    ),
-                ).where(*base_conditions)
-            ).one()
-
-            storage_statement = select(
-                func.count(MediaArtifact.artifact_id),
-                func.sum(MediaArtifact.byte_size),
-            ).where(*artifact_conditions)
-            if target_format:
-                storage_statement = storage_statement.join(
-                    MediaDerivativeJobMetric,
-                    MediaDerivativeJobMetric.artifact_id == MediaArtifact.artifact_id,
-                ).where(MediaDerivativeJobMetric.target_format == target_format)
-            storage_row = session.execute(storage_statement).one()
 
             format_rows = session.execute(
                 select(
@@ -323,13 +340,6 @@ class MediaDerivativeObservabilityService:
                 )
             )
 
-            timeline_metrics = list(
-                session.scalars(
-                    select(MediaDerivativeJobMetric)
-                    .where(*base_conditions)
-                    .order_by(MediaDerivativeJobMetric.created_at.asc())
-                )
-            )
             active_runs_conditions = [
                 RunRecord.execution_kind == "media_derivative",
                 RunRecord.status.in_(("queued", "running")),
@@ -359,12 +369,6 @@ class MediaDerivativeObservabilityService:
                 )
             )
 
-        totals = self._build_totals(
-            totals_row,
-            storage_row=storage_row,
-            timeline_metrics=timeline_metrics,
-            delivery_totals_row=delivery_totals_row,
-        )
         formats = [self._format_summary(row) for row in format_rows]
         sites = [self._site_summary(row) for row in site_rows]
         errors = [run_metrics.error_summary(row) for row in error_rows]

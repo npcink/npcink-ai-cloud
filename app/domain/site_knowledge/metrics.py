@@ -173,6 +173,7 @@ class SiteKnowledgeObservabilityService:
         window_hours: int = 24,
         site_id: str = "",
         now: datetime | None = None,
+        overview_only: bool = False,
     ) -> dict[str, object]:
         current_time = (now or datetime.now(UTC)).astimezone(UTC)
         bounded_hours = min(720, max(1, int(window_hours or 24)))
@@ -240,6 +241,16 @@ class SiteKnowledgeObservabilityService:
                     .order_by(SiteKnowledgeSearchMetric.created_at.asc())
                 )
             )
+            totals = self._build_totals(
+                index_row=index_row,
+                search_row=search_row,
+                latest_snapshots=latest_snapshots,
+                index_metrics=index_metrics,
+                search_metrics=search_metrics,
+            )
+            if overview_only:
+                return {"totals": totals, "health": self._build_health(totals)}
+
             intent_rows = session.execute(
                 select(
                     SiteKnowledgeSearchMetric.intent,
@@ -282,13 +293,6 @@ class SiteKnowledgeObservabilityService:
                 .limit(25)
             ).all()
 
-        totals = self._build_totals(
-            index_row=index_row,
-            search_row=search_row,
-            latest_snapshots=latest_snapshots,
-            index_metrics=index_metrics,
-            search_metrics=search_metrics,
-        )
         sites = self._build_sites(site_rows, latest_snapshots, index_metrics, search_metrics)
         failure_groups = self._build_failure_groups(index_metrics, search_metrics)
         return {
