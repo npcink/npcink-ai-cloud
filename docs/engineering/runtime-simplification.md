@@ -1,5 +1,7 @@
 # Runtime 简化决策与维护入口
 
+[V35–38 积分批次与历史兼容筛查](../paused-capabilities/credit-grant-reconciliation-v35.md)
+
 [V31–34 目录读取、历史积分回填与计量](../paused-capabilities/runtime-catalog-reduction-v31.md)
 
 [V27–30 普通请求、连接装配、用量与本地审批边界](../paused-capabilities/runtime-request-reduction-v27.md)
