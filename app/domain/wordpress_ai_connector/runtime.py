@@ -204,23 +204,8 @@ class WordPressOperationRuntime:
             ):
                 metadata[target] = str(contract[source])
         fragments = []
-        if task == "editorial_notes":
-            fragments.append(
-                "Review the supplied block and return strict JSON matching the Ability "
-                "schema. Do not return Markdown or explanations. When review_types are "
-                "provided and the block contains a clear readability, grammar, or "
-                "accessibility issue, return a concrete suggestion. Use the requested "
-                "review type and include review_type, text, and priority in each "
-                "suggestion. If an objective issue is present, an empty suggestions array "
-                "is invalid; return at least one actionable suggestion. An empty suggestions "
-                "array is valid only when there is no material, objective issue. "
-                "Review only readability, grammar and accessibility. Return suggestions "
-                "grounded in the supplied block and Ability schema."
-            )
-            review_types = request.get("review_types")
-            if isinstance(review_types, list) and review_types:
-                fragments.append("Requested review types: " + ", ".join(map(str, review_types)))
-        else:
+        # WordPress supplies the filtered block, review types and editorial instructions.
+        if task != "editorial_notes":
             fragments.append("Generate the requested value for the registered Ability.")
         if "json_object" in constraints:
             fragments.append("Return one JSON object matching the Ability output schema.")
@@ -232,7 +217,7 @@ class WordPressOperationRuntime:
             fragments.append("Do not introduce a number absent from the supplied input.")
         if "existing_terms_only" in constraints:
             fragments.append("Choose only from the supplied existing taxonomy candidates.")
-        if self._is_predominantly_cjk(prompt):
+        if task != "editorial_notes" and self._is_predominantly_cjk(prompt):
             fragments.append(
                 "The scene is predominantly Simplified Chinese. Use Simplified Chinese, "
                 "preserving technical identifiers and quotes."
