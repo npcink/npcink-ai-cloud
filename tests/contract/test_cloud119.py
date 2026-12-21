@@ -52,7 +52,7 @@ def test_plan_targets_only_changed_group(monkeypatch, kind):
 
     def remote(req, read):
         calls.append(req["action"])
-        return json.dumps({"current": CURRENT})
+        return json.dumps({"current": CURRENT, "budget": "ok"})
 
     monkeypatch.setattr(cli, "git", git)
     monkeypatch.setattr(cli, "remote", remote)
@@ -155,7 +155,7 @@ def test_proxy_route_change_requires_separate_cutover(monkeypatch):
 
     def remote(req, read):
         calls.append(req["action"])
-        return json.dumps({"current": CURRENT})
+        return json.dumps({"current": CURRENT, "budget": "ok"})
 
     monkeypatch.setattr(cli, "git", git)
     monkeypatch.setattr(cli, "remote", remote)
@@ -259,3 +259,54 @@ def test_after_cutover_all_revisions_and_mount_must_match(monkeypatch):
     monkeypatch.setattr(op, "mounted_proxy", lambda _: b"unreviewed")
     with pytest.raises(op.Stop, match="代理配置变化"):
         op.check_live_proxy({"ids": {"proxy": "p"}})
+
+
+def shared_rows():
+    names = {
+        op.PROJECT: "api worker callback-worker ops-worker frontend proxy model postgres redis",
+        "npcink-wp119-rehearsal": "wp db edge",
+        "npcink-article-milvus-dev": "milvus",
+    }
+    return [
+        f"{project} {service} true 500000000 {1024**3}"
+        for project, services in names.items()
+        for service in services.split()
+    ]
+
+
+def test_shared_budget_boundary():
+    rows = shared_rows()
+    rows[-1] = f"npcink-article-milvus-dev milvus true 1500000000 {5 * 1024**3}"
+    assert "7.5 核 / 17 GiB" in op.check_limits(rows)
+    for cpu, memory in [(1500000001, 5 * 1024**3), (1500000000, 5 * 1024**3 + 1)]:
+        rows[-1] = f"npcink-article-milvus-dev milvus true {cpu} {memory}"
+        with pytest.raises(op.Stop, match="构建余量不足"):
+            op.check_limits(rows)
+
+
+def test_shared_budget_rejects_drift():
+    rows = shared_rows()
+    for invalid in [
+        rows[:9],
+        rows + [rows[0]],
+        rows[:-1] + [rows[0]],
+        rows[:-1] + [rows[-1].replace("milvus ", "other ")],
+        rows[:-1] + [rows[-1].replace("true", "false")],
+        rows[:-1] + [rows[-1].replace("500000000", "0")],
+    ]:
+        with pytest.raises(op.Stop):
+            op.check_limits(invalid)
+
+
+@pytest.mark.parametrize("args", [[], ["--apply"], ["--build-only"]])
+def test_blocked_before_packaging(monkeypatch, args):
+    def remote(req, read):
+        assert read and req == {"action": "status"}
+        return json.dumps({"current": CURRENT, "blocked": "容量不足"})
+
+    monkeypatch.setattr(cli, "remote", remote)
+    monkeypatch.setattr(cli, "git", lambda *_: HEAD.encode())
+    monkeypatch.setattr(cli, "check_source", lambda *a, **kw: ["frontend"])
+    monkeypatch.setattr(cli, "archive", lambda *_: pytest.fail("unexpected archive"))
+    with pytest.raises(ValueError, match="未打包"):
+        cli.main(["sync", *args])
