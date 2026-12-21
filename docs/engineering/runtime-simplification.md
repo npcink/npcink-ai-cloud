@@ -319,3 +319,11 @@ FastAPI TestClient 有既有的 Starlette 弃用提示。没有付费调用、�
 复用 Site Knowledge 表、运行记录及人民币日月预占。唯一键不含向量空间，按独立媒体站点隔离，避免覆盖文章或旧媒体向量。仅受信任的开发环境调用，不增加队列、路由、自动授权或回退。代价是目前仅适合百图内清单、逐次 SQL 检索；共享入口复用签名执行合同，WP 仍须复核版本及对象权限。详见 [媒体合同](../site-knowledge-runtime-contract-v1.md#native-media-pixels--signed-development-candidate)。
 
 媒体撤回实际缩减主机授权时同步换代，未变附件保留计费版本。索引未命中时，按独立站点、附件、计费版本和摘要在授权元数据中记录尝试，与预算预占一起提交，外发不持锁。已有索引直接复用；没有索引但已有尝试须核查，不因换 run 重发。成功结果在终态事务内锁定运行、索引和授权后生成。离线回归：`tests/domain/test_native_media.py` 与 `tests/api/test_native_media_runtime.py`。
+
+### 2026-12-21 编辑建议由 WordPress 定义
+
+本机 WordPress AI 1.6.0 的 `create_prompt` 已放入规范化正文和审查类型，`get_prompt_builder` 设置系统指令及 JSON 结构。Addon 不再向过滤后的提示追加原文，Cloud 不再自行规定必须有建议或强制中文。保留通用 JSON、依据约束、明确的 review_types 输入与结果过滤、priority 结构补齐和费用边界。专用配置默认 25 秒，通用文本默认 45 秒；公开 Ability 输出缺 priority，模型结构含此字段。不可因共享模型就改路由。ALT 另需源工件授权、视觉输入及响应保护，不能改走纯文本。
+
+验证：`test_wordpress_operation_runtime`、`test_retired_specialist_tasks`、`test_wordpress_ai_connector_runtime`、`test_text_runtime_route_binding` 与 Addon 标准文本行为测试。对照 `ea2e6978` 和 Addon `8b9541c2`。仅在可复现的上游合同变化或效果失败后重审，模拟测试不是生成质量证明。
+
+本机 WordPress 7.2 / AI 1.6.0 使用合成内容，拦截 `wpai_*_prompt` 并在派发前中断：标题、摘要、编辑建议各含一次样例正文；编辑建议模型结构含 priority，对外结构不含。另测缺失列表、截断和错类型不产生可采用建议。没有真实推理、计费或保存。

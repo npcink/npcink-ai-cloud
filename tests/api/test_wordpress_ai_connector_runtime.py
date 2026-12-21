@@ -2659,12 +2659,16 @@ def test_wordpress_ai_connector_runtime_accepts_empty_editorial_notes(
 ) -> None:
     _, client, provider = _build_client(tmp_path, price_text=True)
     payload = _editorial_notes_payload()
+    request = payload["input"]["operation_contract"]["request"]
+    request["system_instruction"] = "请使用原文语言。"
 
     response = _execute(client, payload, idempotency_key="wp-ai-connector-empty-editorial-notes")
 
     assert response.status_code == 200
     assert provider.requests[0].profile_id == WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID
-    assert "predominantly Simplified Chinese" in provider.requests[0].input_payload["input"]
+    sent = provider.requests[0].input_payload["input"]
+    assert sent.count(request["prompt"]) == sent.count(request["system_instruction"]) == 1
+    assert "predominantly Simplified Chinese" not in sent
     result = json.loads(response.json()["data"]["result"]["output"]["output_text"])
     assert result == {"suggestions": []}
 

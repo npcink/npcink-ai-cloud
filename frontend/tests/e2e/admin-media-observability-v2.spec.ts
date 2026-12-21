@@ -200,6 +200,8 @@ test('media history keeps interval counts, signed format changes and site eviden
   const history = page.locator('details').filter({ hasText: /衍生历史统计|Derivative history statistics/ });
   await history.locator(':scope > summary').click();
   await expect(history).toContainText('N=18');
+  await expect(page.locator('[data-ui="media-problems"]')).toContainText('2 / 18');
+  await expect(history.locator('[data-ui="media-observability-metrics"] > div')).toHaveCount(4);
   await expect(history.locator('[data-ui="media-formats"] tbody td')).toHaveText([
     'webp', '15', '2', '8.6 MB', 'png', '3', '0', '-2.0 KB',
   ]);
