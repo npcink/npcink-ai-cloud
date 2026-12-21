@@ -1,5 +1,7 @@
 # AGENTS.md — Npcink AI Cloud
 
+Npcink 功能简化必须遵循[先归档、再移除、后验证](docs/engineering/system-simplification.md)，先提交技术归档再删实现。
+
 完成启动检查后、动手前，先读 Toolbox 的[AI 产品核心开发原则（12 条）](https://github.com/npcink/npcink-workflow-toolbox/blob/master/docs/development-workflow.md#ai-产品核心开发原则)。
 本地优先查 `npcink-workflow-toolbox/docs/development-workflow.md` 同名章节；本仓权限、冻结和发布要求不变。
 

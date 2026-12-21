@@ -1,5 +1,7 @@
 # 系统简化决策与禁止重复建设清单
 
+V19–20：[插件上报只表示收到的事实](../paused-capabilities/plugin-event-facts.md)，不从采样推断连接健康。
+
 > 2026-12-21 · V18：插件观测不再独立建看板或人工告警流程。记录入口在运行观测，技术取证走只读 CLI。后续移除前先记录原实现、移除依据、替代入口、保留边界及复验与重开条件，再改实现。见[退役说明](../paused-capabilities/plugin-observation-retirement.md)。
 
 > 2026-12-21 · V16：普通文本不推断标题、摘要和改写的采纳。旧 Addon 生产者退役后，同时删除 Web、CLI、两条管理查询和反馈状态中的旧分析，不用通用调用量代替用户判断。保留 Agent 反馈、历史审计及元数据验证；只有真实任务需要且具备授权样本时才复议。见[退役证据与恢复](../paused-capabilities/feedback-slimming.md)。

@@ -4,10 +4,10 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from app.core.config import Settings
-from app.core.db import get_session, init_schema
+from app.core.db import get_engine, get_session, init_schema
 from app.core.models import (
     AccountSubscription,
     MediaDerivativeJobMetric,
@@ -19,7 +19,9 @@ from app.core.models import (
     UsageMeterEvent,
 )
 from app.domain.commercial.service import CommercialService
+from app.domain.media_derivatives.metrics import MediaDerivativeObservabilityService
 from app.domain.observability.site_monitoring_overview import SiteMonitoringOverviewService
+from app.domain.site_knowledge.metrics import SiteKnowledgeObservabilityService
 from tests.conftest import TEST_INTERNAL_AUTH_TOKEN, seed_site_auth
 
 
@@ -211,6 +213,26 @@ def test_site_monitoring_overview_prioritizes_actions_and_quota(tmp_path: Path) 
             ]
         )
         session.commit()
+
+    engine = get_engine(database_url)
+    statements: list[str] = []
+
+    def collect(*args: object) -> None:
+        statements.append(str(args[2]))
+
+    for service in (MediaDerivativeObservabilityService(database_url),
+                    SiteKnowledgeObservabilityService(database_url)):
+        statements.clear()
+        event.listen(engine, "before_cursor_execute", collect)
+        try:
+            full = service.get_summary(site_id=site_id, now=now)
+            count = len(statements)
+            statements.clear()
+            compact = service.get_summary(site_id=site_id, now=now, overview_only=True)
+        finally:
+            event.remove(engine, "before_cursor_execute", collect)
+        assert compact == {key: full[key] for key in ("totals", "health")}
+        assert len(statements) < count
 
     commercial_policy = _policy(database_url, site_id)
     cost_budget = commercial_policy["budget_state"]["cost"]

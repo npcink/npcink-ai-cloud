@@ -119,3 +119,5 @@ No change to published version floors, release order, or production status.
 | Cloud change | Contract | Compatibility |
 | --- | --- | --- |
 | PR #1554 | Existing WordPress v1; no new version floor | [M4 replay](engineering/system-simplification.md#m4-路由收敛与代码化2026-12-18) pins the shared text chain and keeps editing empty. No live provider or production acceptance implied. |
+
+开发分支 V19：签名 GET `/v1/observability/plugin-summary` 输出切换为事实型 `magick-plugin-observability-summary-v2`，不再提供评分和分组；POST 不变。Addon `607e20e` 未见读取旧字段的产品调用。先升级 Cloud，再收窄 Addon 上报。见[兼容影响与验证](paused-capabilities/plugin-event-facts.md)。

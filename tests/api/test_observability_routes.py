@@ -326,13 +326,9 @@ def test_plugin_observability_summary_returns_aggregates(tmp_path: Path) -> None
     data = response.json()["data"]
     assert data["totals"]["events_total"] == 3
     assert data["totals"]["error_total"] == 1
-    assert data["totals"]["success_rate"] == 0.6667
-    plugins = {item["plugin_slug"]: item for item in data["plugins"]}
-    assert plugins["npcink-governance-core"]["events_total"] == 2
-    assert plugins["npcink-governance-core"]["error_total"] == 1
-    assert plugins["npcink-governance-core"]["avg_latency_ms"] == 20
-    assert data["errors"][0]["error_code"] == "core.proposal_invalid"
-    assert data["recent_errors"][0]["ability_id"] == "npcink-abilities-toolkit/create-draft"
+    assert data["contract_version"] == "magick-plugin-observability-summary-v2"
+    assert set(data["totals"]) == {"events_total", "error_total", "last_seen_at"}
+    assert "health" not in data
 
 
 def test_plugin_observability_event_id_is_deduped_after_replay_window(tmp_path: Path) -> None:

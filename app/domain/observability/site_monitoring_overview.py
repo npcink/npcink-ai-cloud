@@ -10,7 +10,6 @@ from app.core.db import get_session
 from app.core.models import SiteApiKey
 from app.domain.media_derivatives.metrics import MediaDerivativeObservabilityService
 from app.domain.observability.plugin_events import (
-    PORTAL_BASELINE_PLUGIN_SLUGS,
     PluginObservabilityService,
 )
 from app.domain.site_knowledge.metrics import SiteKnowledgeObservabilityService
@@ -38,18 +37,18 @@ class SiteMonitoringOverviewService:
             site_id=site_id,
             window_hours=bounded_hours,
             now=current_time,
-            # Customer Portal only warns when Cloud Addon baseline is missing.
-            expected_plugin_slugs=PORTAL_BASELINE_PLUGIN_SLUGS,
         )
         media_summary = MediaDerivativeObservabilityService(self.database_url).get_summary(
             site_id=site_id,
             window_hours=bounded_hours,
             now=current_time,
+            overview_only=True,
         )
         vector_summary = SiteKnowledgeObservabilityService(self.database_url).get_summary(
             site_id=site_id,
             window_hours=bounded_hours,
             now=current_time,
+            overview_only=True,
         )
         # This projection only needs the selected site's runtime evidence.
         # Avoid the global catalog, profile counts and provider-health scan in UsageService.
@@ -89,7 +88,6 @@ class SiteMonitoringOverviewService:
         components, actions = self._build_components_and_actions(
             current_time=current_time,
             key_state=key_state,
-            plugin_summary=plugin_summary,
             media_summary=media_summary,
             vector_summary=vector_summary,
             usage_summary=usage_summary,
@@ -233,6 +231,7 @@ class SiteMonitoringOverviewService:
             "last_seen_at": self._format_datetime(last_activity_at),
             "plugin_events_total": int(plugin_totals.get("events_total") or 0),
             "plugin_errors_total": int(plugin_totals.get("error_total") or 0),
+            "plugin_last_seen_at": str(plugin_totals.get("last_seen_at") or ""),
             "media_jobs_total": int(media_totals.get("jobs_total") or 0),
             "media_failed_total": int(media_totals.get("failed_total") or 0),
             "vector_searches_total": int(vector_totals.get("search_queries_total") or 0),
@@ -247,7 +246,6 @@ class SiteMonitoringOverviewService:
         *,
         current_time: datetime,
         key_state: dict[str, object],
-        plugin_summary: dict[str, object],
         media_summary: dict[str, object],
         vector_summary: dict[str, object],
         usage_summary: dict[str, object],
@@ -301,7 +299,6 @@ class SiteMonitoringOverviewService:
         else:
             components.append(self._component("api_key", "ok", 100, "Active Cloud API key."))
 
-        self._append_plugin_component(plugin_summary, components, actions)
         self._append_media_component(media_summary, components, actions)
         self._append_vector_component(vector_summary, components, actions)
         self._append_runtime_component(usage_summary, components, actions)
@@ -336,38 +333,6 @@ class SiteMonitoringOverviewService:
             actions=actions,
         )
         return components, actions
-
-    def _append_plugin_component(
-        self,
-        summary: dict[str, object],
-        components: list[dict[str, object]],
-        actions: list[dict[str, object]],
-    ) -> None:
-        health = self._dict(summary.get("health"))
-        status = str(health.get("status") or "inactive")
-        score = int(health.get("score") or 0)
-        components.append(
-            self._component(
-                "plugins",
-                status,
-                score,
-                str(health.get("summary") or "No plugin telemetry."),
-            )
-        )
-        for item in self._dict_items(summary.get("attention"))[:2]:
-            item = self._dict(item)
-            actions.append(
-                self._action(
-                    code=str(item.get("code") or "site_monitoring.plugin_attention"),
-                    severity=str(item.get("severity") or "warning"),
-                    source="plugins",
-                    title=str(item.get("title") or "Plugin monitoring needs attention"),
-                    detail=str(item.get("detail") or item.get("summary") or ""),
-                    suggested_action=str(item.get("suggested_action") or "Open plugin monitoring."),
-                    sort_weight=30,
-                    attention_key=str(item.get("attention_key") or ""),
-                )
-            )
 
     def _append_media_component(
         self,

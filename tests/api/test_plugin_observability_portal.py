@@ -145,28 +145,14 @@ def test_portal_overview_plugin_returns_current_site_summary(tmp_path: Path) -> 
     }.isdisjoint(data)
     assert data["activity"]["plugin_events_total"] == 2
     assert "sites" not in data
+    assert data["activity"]["plugin_errors_total"] == 1
+    assert data["activity"]["plugin_last_seen_at"]
+    assert all(item["source"] != "plugins" for item in data["action_required"])
     data = PluginObservabilityService(database_url).get_summary(site_id=data["site_id"])
-    assert data["contract_version"] == "magick-plugin-observability-summary-v1"
+    assert data["contract_version"] == "magick-plugin-observability-summary-v2"
     assert data["totals"]["events_total"] == 2
     assert data["totals"]["error_total"] == 1
-    assert data["health"]["status"] == "error"
-    assert isinstance(data["attention"], list)
-    assert "attention_workflow" in data
-    assert all("attention_key" in item for item in data["attention"])
-    assert all(item["workflow_status"] == "active" for item in data["attention"])
-    assert any(item["code"] == "plugin_observability.plugin_error" for item in data["attention"])
-    assert data["digest"]["period_label"] == "daily"
-    assert data["digest"]["top_error_code"] == "adapter.dispatch_failed"
-    assert {item["plugin_slug"] for item in data["plugins"]} == {
-        "npcink-governance-core",
-        "npcink-ai-client-adapter",
-    }
-    assert isinstance(data["timeline"], list)
-    assert sum(item["events_total"] for item in data["timeline"]) == 2
-    assert sum(item["error_total"] for item in data["timeline"]) == 1
-    assert data["errors"][0]["error_code"] == "adapter.dispatch_failed"
-    assert "payload_json" not in data["recent_errors"][0]
-    assert "payload" not in data["recent_errors"][0]
+    assert set(data) == {"contract_version", "generated_at", "window", "totals"}
 
 
 def test_portal_overview_plugin_rejects_other_site(tmp_path: Path) -> None:
@@ -190,4 +176,3 @@ def test_shared_summary_filters_plugin(tmp_path: Path) -> None:
         site_id="site-portal-001", plugin_slug="npcink-governance-core",
     )
     assert data["totals"]["events_total"] == 1
-    assert [item["plugin_slug"] for item in data["plugins"]] == ["npcink-governance-core"]
