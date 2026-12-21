@@ -49,7 +49,6 @@
     "login:seed:dev": "bash dev/bootstrap-local-login-dev.sh",
     "smoke:local-alpha": "bash scripts/local-alpha-smoke.sh",
     "smoke:internal-alpha-onboarding": "uv run pytest tests/api/test_internal_alpha_onboarding_flow.py -q",
-    "smoke:site-knowledge": "bash scripts/site-knowledge-real-chain-smoke.sh",
     "wordpress:editor:readiness": "python3 scripts/wordpress_editor_readiness.py",
     "wordpress:editor:acceptance": "python3 scripts/wordpress_editor_acceptance.py",
     "wordpress:editor:acceptance:summary": "python3 scripts/summarize_editor_acceptance.py",

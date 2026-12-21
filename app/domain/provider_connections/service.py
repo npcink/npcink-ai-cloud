@@ -74,6 +74,7 @@ from app.domain.provider_connections.model_allowlist import (
     provider_model_allowlist_from_connections,
 )
 from app.domain.provider_connections.model_identity import (
+    RETIRED_VECTOR_CONNECTION_IDS,
     catalog_model_namespace,
     connection_runtime_provider_id,
     resolve_catalog_model_id,
@@ -1375,6 +1376,10 @@ class ProviderConnectionAdminService:
         if not raw_connection_id and raw_provider_id:
             raw_connection_id = raw_provider_id
         normalized_connection_id = _normalize_identifier(raw_connection_id, field="connection_id")
+        if normalized_connection_id in RETIRED_VECTOR_CONNECTION_IDS:
+            raise ProviderConnectionAdminError(
+                "provider_connection.connection_id_invalid", "Retired connection identity"
+            )
         normalized_provider_id = _normalize_identifier(
             raw_provider_id or normalized_connection_id,
             field="provider_id",

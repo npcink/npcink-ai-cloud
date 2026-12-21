@@ -2,6 +2,11 @@
 
 from collections.abc import Mapping
 
+# Tombstones only. A persisted row must never re-enter dispatch as a generic account.
+RETIRED_VECTOR_CONNECTION_IDS = frozenset({
+    "site_knowledge_vector_siliconflow", "site_knowledge_vector_zilliz",
+})
+
 OPENAI_COMPATIBLE_CONNECTION_KINDS = frozenset(
     {
         "openai",
@@ -15,6 +20,8 @@ OPENAI_COMPATIBLE_CONNECTION_KINDS = frozenset(
 
 def connection_runtime_provider_id(connection_id: str, config: Mapping[str, object]) -> str:
     """The Provider adapter key is not necessarily the stored connection ID."""
+    if str(connection_id or "").strip().lower() in RETIRED_VECTOR_CONNECTION_IDS:
+        return ""
     return str(config.get("provider_id") or connection_id or "").strip()
 
 

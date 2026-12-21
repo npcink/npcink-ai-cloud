@@ -12,7 +12,6 @@ ROOT = Path(__file__).resolve().parents[2]
 SCOPED_SCRIPTS = (
     "scripts/cloud-deploy-bundle-smoke-flow.sh",
     "scripts/local-alpha-smoke.sh",
-    "scripts/site-knowledge-real-chain-smoke.sh",
     "deploy/dev/remote-portal-login-code-smoke.sh",
     "deploy/validate-secret-rotation.sh",
 )
@@ -143,13 +142,11 @@ def test_local_smoke_sources_retire_secret_bearing_process_arguments() -> None:
     assert 'unset NPCINK_CLOUD_SECRET' in bundle
     assert 'NPCINK_CLOUD_SECRET="${SECRET}"' in bundle
 
-    alpha = sources["scripts/local-alpha-smoke.sh"]
-    knowledge = sources["scripts/site-knowledge-real-chain-smoke.sh"]
-    for source in (alpha, knowledge):
-        assert 'NPCINK_CLOUD_HMAC_SECRET="${SECRET}" python3 -c' in source
-        assert "seed_site_auth" in source
-        assert '--header "@${request_headers}"' in source
-        assert '--data-binary "@${request_body}"' in source
+    source = sources["scripts/local-alpha-smoke.sh"]
+    assert 'NPCINK_CLOUD_HMAC_SECRET="${SECRET}" python3 -c' in source
+    assert "seed_site_auth" in source
+    assert '--header "@${request_headers}"' in source
+    assert '--data-binary "@${request_body}"' in source
 
     dev_portal = sources["deploy/dev/remote-portal-login-code-smoke.sh"]
     assert "--login-code is forbidden" in dev_portal
@@ -160,7 +157,7 @@ def test_local_smoke_sources_retire_secret_bearing_process_arguments() -> None:
     assert 'X-Npcink-Internal-Token: ${INTERNAL_AUTH_TOKEN}' in rotation
 
 
-def test_alpha_and_site_knowledge_http_hmac_helpers_hide_secrets(tmp_path: Path) -> None:
+def test_alpha_http_hmac_helpers_hide_secrets(tmp_path: Path) -> None:
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     _install_fake_curl(fake_bin)
@@ -194,23 +191,6 @@ http_request \
                 "local-internal-secret",
                 "local-admin-secret",
             ),
-        ),
-        (
-            "scripts/site-knowledge-real-chain-smoke.sh",
-            'if [ "${RUN_COMPOSE_UP}" = "true" ]; then',
-            '''
-signature="$(build_signature \
-  "POST" "/v1/runtime/execute" "" "1700000000" "nonce" "idem" \
-  "00-00000000000000000000000000000000-0000000000000000-01" \
-  '{"credential":"knowledge-body-secret"}')"
-[ "${#signature}" -eq 64 ]
-http_request \
-  "POST" "http://127.0.0.1/test" \
-  '{"credential":"knowledge-body-secret"}' \
-  "X-Test-Secret: knowledge-header-secret"
-''',
-            {"NPCINK_CLOUD_SITE_KNOWLEDGE_SMOKE_SECRET": "knowledge-runtime-secret"},
-            ("knowledge-runtime-secret", "knowledge-body-secret", "knowledge-header-secret"),
         ),
     )
 

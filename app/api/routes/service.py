@@ -4901,12 +4901,22 @@ async def get_admin_site_knowledge_vector_profile(request: Request) -> Any:
 @admin_router.put("/site-knowledge-vector-profile/vector-store")
 async def update_admin_site_knowledge_vector_store(
     request: Request,
-    payload: SiteKnowledgeVectorStorePayload,
 ) -> Any:
     auth = await authorize_internal_request(request, require_idempotency=True)
     if auth is not None:
         return auth
     services = get_cloud_services(request)
+    # Default validation errors may include the entire input, including the token.
+    try:
+        payload = SiteKnowledgeVectorStorePayload.model_validate(await request.json())
+    except ValueError:
+        return JSONResponse(
+            status_code=422,
+            content=build_envelope(
+                status="error", error_code="site_knowledge_vector_profile.invalid_draft",
+                message="Invalid article connection draft", revision="m6",
+            ),
+        )
     token_present = bool(str(payload.token or "").strip())
     event_kind = "site_knowledge_vector_profile.article_draft.save"
     service = SiteKnowledgeVectorProfileAdminService(

@@ -961,29 +961,14 @@ models such as topic clusters, entities, FAQ candidates, content relationships,
 and category/tag mappings. Heavy graph infrastructure and new orchestration
 systems remain deferred.
 
-## Real-Chain Smoke
+## Validation
 
-This legacy stack smoke is not an activation path or a 119 deployment command.
-Only use it with separate authorization, pricing and an isolated compatible stack:
-
-```bash
-pnpm run smoke:site-knowledge
-```
-
-The smoke validates the running dev `api` and `worker` containers with the
-current Cloud env:
-
-- `zilliz_cloud` vector backend
-- `Qwen/Qwen3-VL-Embedding-8B` embeddings through the configured Cloud embedding provider
-- queued `site-knowledge-sync` processed by the runtime worker
-- inline `site-knowledge-search` with `evidence_gate.status=passed`
-- inline `site-knowledge-status` reporting indexed chunks
-- `suggestion_only` and `direct_wordpress_write=false`
-
-Smoke evidence is written under `.tmp/site-knowledge-real-chain-smoke/` and must
-not be committed. Evidence contains only redacted configuration and pass/fail
-counts; it must not include provider keys, Cloud secrets, raw embeddings, query
-text, or chunk text.
+The old real-chain smoke and its package command were removed with the fixed
+profile. It used an unconfigured adapter and an unsupported remote rebuild.
+Use the signed native article tests for offline regression; they do not prove
+live pricing, latency, index coverage or recall. Live checks require a separate
+approved account, site, budget and isolated index. Never restore the old slot
+to make a smoke pass.
 
 ## Recommendation abstention version
 

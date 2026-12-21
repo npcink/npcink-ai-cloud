@@ -82,6 +82,7 @@ def test_zilliz_collection_validation_rejects_wrong_metric() -> None:
 
 
 def test_saved_legacy_rows_cannot_select_storage_or_copy_credentials(tmp_path, monkeypatch):
+    from app.adapters.providers import registry
     from app.core.db import get_session, init_schema
     from app.core.models import ProviderConnection
     from app.domain.provider_connections import runtime_settings
@@ -116,6 +117,29 @@ def test_saved_legacy_rows_cannot_select_storage_or_copy_credentials(tmp_path, m
         "_decrypt_connection_credential",
         lambda *_: pytest.fail("must not decrypt retired slots"),
     )
+    monkeypatch.setattr(
+        registry,
+        "_decrypt_connection_credential",
+        lambda *a, **kw: pytest.fail("retired adapter decrypted"),
+    )
+    with get_session(db) as session:
+        rows = [
+            session.get_one(ProviderConnection, key)
+            for key in ("site_knowledge_vector_siliconflow", "site_knowledge_vector_zilliz")
+        ]
+        for row in rows:
+            row.source_role = "execution_source"
+            assert registry.build_provider_adapter_from_connection(settings, row) is None
+        active = ProviderConnection(
+            connection_id="active",
+            provider_type="siliconflow",
+            source_role="execution_source",
+            enabled=True,
+            config_json={"provider_id": "siliconflow"},
+        )
+        assert registry.execution_connections_by_provider([*rows, active]) == {
+            "siliconflow": [active]
+        }
     assert not runtime_settings.apply_provider_connection_runtime_settings(settings).applied_count
     assert settings.site_knowledge_embedding_model == "deterministic-v1"
     assert settings.site_knowledge_vector_backend == "postgres_json"

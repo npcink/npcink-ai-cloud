@@ -365,7 +365,6 @@
         "smoke:provider-env-retirement": "Verify the provider environment fallback remains retired.",
         "smoke:local-alpha": "Run the local hosted-runtime alpha smoke.",
         "smoke:internal-alpha-onboarding": "Run the focused internal-alpha onboarding smoke.",
-        "smoke:site-knowledge": "Run the real-chain Site Knowledge smoke.",
         "smoke:media-derivative:wp": "Run the WordPress media derivative end-to-end smoke."
       }
     },
