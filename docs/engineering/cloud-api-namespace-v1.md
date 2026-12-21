@@ -19,7 +19,9 @@
 
 ## 119 管理 CLI 路径切换（专项切换记录，非日常同步）
 
-**当前准备目标（#1603，未切换）：** 从两端 `18cf0b0e` 的实际挂载只移除 `|editor-adoption`，配套 CLI 0.1.7。保留 overview、agent-feedback、审计路径和方法、鉴权限制。`prepare-proxy` 只接受本次版本和摘要，不再支持下方历史切换。依赖和迁移继续对照原 BASE。普通同步、应用单独回退均不得跨越代理版本。准备不等于上线；单独批准切换前核实当前恢复点，切换后新增检查：旧 editor-adoption GET 返回 404，现有只读入口鉴权行为不变。
+**119 开发切换回执（2026-12-21）：** #1603 与 #1605 已配套切换，前后端 `842e87fa`（文件树同 `dbc67a97`），本机 CLI 0.1.7。授权 overview 成功，匿名 overview、agent-feedback 和审计 GET 返回 401，overview POST 返回 405，旧 editor-adoption GET 返回 404。WordPress 签名读取及临时编辑后台通过。见[双入口验收与挂载故障](../119-development-migration-v1.md)。这不是生产发布或插件整包升级记录。下列准备过程只作历史参考，不重复执行。
+
+**当时准备目标（#1603）：** 从两端 `18cf0b0e` 的实际挂载只移除 `|editor-adoption`，配套 CLI 0.1.7。保留 overview、agent-feedback、审计路径和方法、鉴权限制。`prepare-proxy` 只接受本次版本和摘要，不再支持下方历史切换。依赖和迁移继续对照原 BASE。普通同步、应用单独回退均不得跨越代理版本。准备不等于上线；单独批准切换前核实当前恢复点，切换后新增检查：旧 editor-adoption GET 返回 404，现有只读入口鉴权行为不变。
 
 ### 历史切换与共用约束
 
