@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-METADATA_PROJECTION_VERSION = "cloud-agent-workflow-metadata.v1"
-
 
 @dataclass(frozen=True)
 class StatusBadge:
@@ -211,26 +209,9 @@ def get_agent_handoff_metadata(
     return metadata.to_dict(agent_role=agent_role) if metadata else {}
 
 
-def list_agent_handoff_metadata() -> list[dict[str, object]]:
-    return [metadata.to_dict() for metadata in _AGENTS.values()]
-
-
 def get_workflow_metadata(workflow_id: str) -> dict[str, object]:
     metadata = _WORKFLOWS.get(workflow_id)
     return metadata.to_dict() if metadata else {}
-
-
-def list_workflow_metadata() -> list[dict[str, object]]:
-    return [metadata.to_dict() for metadata in _WORKFLOWS.values()]
-
-
-def get_agent_workflow_metadata_projection() -> dict[str, object]:
-    return {
-        "projection_version": METADATA_PROJECTION_VERSION,
-        "projection_kind": "read_only_runtime_metadata",
-        "agents": list_agent_handoff_metadata(),
-        "workflows": list_workflow_metadata(),
-    }
 
 
 def metadata_projection_tokens(values: object) -> list[str]:

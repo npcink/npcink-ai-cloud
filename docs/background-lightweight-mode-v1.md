@@ -36,31 +36,23 @@ configuration. Do not set intervals to zero as a disabling mechanism.
 
 ## Manual quality analysis
 
-In an already-authorized named runtime/container, run exactly once:
+For a bounded historical read in an authorized runtime, use:
 
 ```bash
-python -m app.workers.ops_cadence --manual-task editor_assist_quality_detection
+python -m app.ops.editor_assist_quality_status --window-hours 168
 ```
 
-The command prints bounded JSON evidence and exits. It does not start a second
-worker, impersonate worker freshness, write a cadence success record, generate
-traffic or change Provider/prompt/router/WordPress state. Unknown task names
-are rejected before runtime initialization. The existing richer
-`python -m app.ops.editor_assist_quality_status --window-hours 168` command
-and read-only Admin detail remain available. Natural metadata collection and
-its existing retention do not stop.
+This does not start a worker or generate samples. Admin quality detail and
+CLI adoption counts have different scopes. Missing observations do not mean
+zero adoption. The cadence worker now accepts scheduled operation only;
+retired manual arguments fail before startup. Its summary covers the nine
+scheduled tasks only. Historical quality audit events are not freshness signals.
 
-The cadence summary keeps automatic tasks under `items`/`totals`. It lists
-quality separately under `manual_tasks` with `execution_mode=manual`, making
-intentional non-scheduling explicit. Existing quality audit history remains
-unchanged and is not interpreted as a currently missing/stale scheduled task.
-All required automatic freshness checks remain in force; the three optional
-summaries use their configured hourly interval in that calculation.
 
 ## Verification and measurement
 
 Focused regressions cover default values, the 15/60-minute boundary, absence
-of daily quality invocation, explicit one-shot execution, cadence freshness,
+of daily quality invocation, rejection of retired manual arguments, cadence freshness,
 retention/usage/artifact/order work and existing callback/worker contracts.
 All Provider-facing tests use deterministic fixtures. Do not create paid calls
 merely to prove scheduler behavior.

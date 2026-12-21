@@ -1,5 +1,7 @@
 # I · 反馈与冒烟检查精简（2026-12-21）
 
+> V15 处置优先于下方历史快照中的待核实建议。
+
 内部开发候选。Cloud `3a8a5449`、Addon `23e9e43`、Toolbox `8feea387` 为原始实现查询点，不是发布版本。OpenAPI 262 → 261，只有门户减少一个 POST。未迁移数据库，未清理旧记录。
 
 ## 已移除与替代
@@ -35,3 +37,11 @@ Addon `992c9cc` 的 `class-cloud-wordpress-ai-text-model.php` 只发送 `text_ge
 | 核心运行与业务 | 保留模型执行、供应商配置、故障定位、租户与费用边界。媒体、站点知识和手动搜索按需调用。门户账户、权益和支付不属本次裁剪范围。不为减少路由数合并站点签名、内部管理、服务端及门户会话。 |
 
 如有明确的原生采纳信号与可执行决策再重开采集；从上列基线按文件对照，先回归签名、错误、保存及隐私删除，不恢复第二套写作功能。
+
+## V15 · 退役与恢复（2026-12-21）
+
+- 核对 Cloud、Addon、Toolbox 等关联仓后，未发现产品调用者继续产生上述三个任务的旅程。119 开发站只读检查 `npcink_cloud_addon_` 前缀的 `customer_journey_buffer`、`editor_assist_pending`、`editor_feedback_buffer`，各 0 条（缺省按空处理）。不代表其他站点和云端无历史数据。未清库、重放或迁移。
+- Addon 移除专用保存匹配、发送、定时钩子、手动摘要和直接注入旧键的验证脚本。保留旧选项显式清理、插件监控及独立 Agent 反馈。Cloud 移除 `POST /v1/customer-journey/events`、`GET /v1/customer-journey/summary`，保留原表及 `cleanup_expired_events`，最长 180 天。无新样本不代表不采纳。
+- Web 用量页读质量详情，Admin CLI `editor-adoption` 读采纳计数，两者不能互替。保留只读 `python -m app.ops.editor_assist_quality_status --window-hours 168`，移除 cadence 的重复手动任务和 `manual_tasks`；九项定时任务不变。旧参数必须在启动前报错。趋势、排行和导出本次不变。
+- 供应商页整合后，独立 `GET /internal/admin/v1/agent-workflow-metadata` 仅查到测试主动读取。删除总表、管理代理白名单及模拟总表；保留单项查询与媒体详情，不赋予写入权限。OpenAPI 259 → 256，统计单位为方法与路径。
+- 恢复参考：Cloud `343856fb` 的 `app/api/routes/customer_journey.py`、`app/domain/customer_journey/`、`app/workers/ops_cadence.py`、`app/domain/agent_workflow_metadata.py` 和 Addon `342f04c` 的两个旧类与传输测试。该 Addon 版本已无原生文本写入，不能只恢复传输就宣称采集生效。若发现外部读者或待处理数据，先停止切换，核对授权、任务语义、去重与保存证据，再按需恢复两端及拒绝测试；不自动补发。

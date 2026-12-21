@@ -1,5 +1,7 @@
 # Customer Journey Metadata v1
 
+> Archived in V15. Ingestion and summary routes are removed. Only expiry of historical rows remains active (180 days maximum). For recovery and caller checks see [feedback retirement](paused-capabilities/feedback-slimming.md).
+
 Status: active contract.
 
 ## Purpose and boundary

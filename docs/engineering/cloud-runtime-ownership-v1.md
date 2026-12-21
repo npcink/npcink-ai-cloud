@@ -98,8 +98,8 @@ flowchart LR
   M -->|运行证据| R
 ```
 
-- **站点 23 项**：`/v1/agent-feedback` 2、`/v1/catalog` 3、`/v1/customer-journey` 2、`/v1/entitlements` 1、`/v1/observability` 2、`/v1/runs` 5、`/v1/runtime` 6、`/v1/stats` 1、`/v1/usage` 1。统计按路径前缀，不是每次生成都会调用全部接口。
-- **管理 103 项、门户 82 项**：站点侧不传管理凭证。门户展示自己的账户、站点、账务和支持记录，管理 Web 保留配置和异常处置；只读 CLI 不执行配置变更。其余内部服务 40、其他内部 3、其他路径 10。合计 261 项，按 OpenAPI 方法与路径去重，不包括隐藏别名、前端代理和页面。
+- **站点 21 项**：`/v1/agent-feedback` 2、`/v1/catalog` 3、`/v1/entitlements` 1、`/v1/observability` 2、`/v1/runs` 5、`/v1/runtime` 6、`/v1/stats` 1、`/v1/usage` 1。统计按路径前缀，不是每次生成都会调用全部接口。
+- **管理 100 项、门户 82 项**：站点侧不传管理凭证。门户展示自己的账户、站点、账务和支持记录，管理 Web 保留配置和异常处置；只读 CLI 不执行配置变更。其余内部服务 40、其他内部 3、其他路径 10。合计 256 项，按 OpenAPI 方法与路径去重，不包括隐藏别名、前端代理和页面。
 - **判断是否继续精简**：先区分无消费者的独立计算、共用服务的重复入口以及不同权限下的必要视图。详见 [H 批接口与运营审查](../paused-capabilities/observability-and-operations-review.md) 和 [命名空间约定](cloud-api-namespace-v1.md)。
 
-- **反馈边界**：门户不再另报登录和接入成功。只保留经授权的编辑器元数据，Cloud 不凭反馈自动修改提示词、模型或路由。见 [I 批处置](../paused-capabilities/feedback-slimming.md)。
+- **反馈边界**：门户不再另报登录和接入成功。旧编辑旅程收发已退役，保留独立反馈与历史到期清理，Cloud 不凭反馈自动修改提示词、模型或路由。见 [I 批处置](../paused-capabilities/feedback-slimming.md)。

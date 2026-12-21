@@ -32,8 +32,7 @@ The project is still in early product validation:
 - PR `#750` added the privacy-safe `customer_journey_event.v1` Cloud ingestion
   and summary foundation and was accepted on M4 at merged revision
   `95db18f8bcebfc65fb4e72592cf39cff8b23d86d`;
-- that foundation has not been enabled on the production machine and does not
-  by itself collect real user evidence.
+- V15 retired those routes. Historical records remain subject to expiry.
 
 The principal question is therefore no longer whether more infrastructure,
 dashboards, abstractions, or synthetic tests can be built. It is:
@@ -82,8 +81,7 @@ The first useful journey evidence is limited to:
   desktop/mobile class when they answer a real diagnostic question;
 - optional Cloud `run_id` only when it belongs to the authenticated site.
 
-The authoritative event shape, privacy boundary, retention, and summary rules
-remain in [Customer Journey Metadata v1](customer-journey-metadata-v1.md).
+[Customer Journey Metadata v1](customer-journey-metadata-v1.md) documents the retired format, not a current collection requirement.
 
 Do not collect content, prompts, generated output, editor identity, WordPress
 object IDs, arbitrary URLs, DOM, form values, stack traces, credentials, raw
@@ -112,13 +110,12 @@ commercial evidence as separate facts. Do not shorten all of them to “done.”
 
 ## 3. Minimum Trial and Improvement Loop
 
-Use this loop after a separately authorized production release enables the
-bounded emitter:
+Use this loop for separately authorized trials without adding an emitter:
 
 ```text
 consenting non-author user attempts one core task
-  -> Addon emits metadata-only journey events
-  -> Cloud settles the session and produces a bounded summary
+  -> compare existing authorized run evidence with explicit WordPress review
+  -> distinguish missing observations from actual non-adoption
   -> developer selects one reproducible high-value defect candidate
   -> narrow fix and regression test
   -> normal source, CI, merge, and M4 acceptance chain
@@ -251,8 +248,7 @@ This standard narrows priorities; it does not replace existing contracts:
   governs engineering evidence and delivery states.
 - [Real Editor Cohort Operations](real-editor-cohort-operations-v1.md) governs
   bounded technical-monitoring and human-value cohort execution.
-- [Customer Journey Metadata v1](customer-journey-metadata-v1.md) governs the
-  new journey event contract.
+- [Customer Journey Metadata v1](customer-journey-metadata-v1.md) is archival.
 - [Cloud AI Data Handling Standard](cloud-ai-data-handling-standard-v1.md)
   governs data classification and handling.
 - [Cloud Content Generation Boundary](cloud-content-generation-boundary-v1.md)

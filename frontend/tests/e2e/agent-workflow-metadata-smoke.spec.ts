@@ -28,21 +28,9 @@ test('read-only runtime metadata remains available', async ({ page }, testInfo) 
   await expect(page).toHaveURL(/\/admin\/ai-resources/);
   await page.goto('/admin/ai-resources?view=connections&supplier=capability');
   // The old capability tab was retired by the supplier IA consolidation (#1201).
-  // Keep its runtime-only ownership contract through the authenticated read projection.
   await expect(page.getByRole('heading', { name: /Model suppliers|模型供应商/u })).toBeVisible();
   await page.getByLabel(/Manage Cloud runtime model-provider|管理 Cloud 运行时模型供应商/u).focus();
   await expect(page.getByRole('tooltip')).toContainText(/Cloud runtime|Cloud 运行时/u);
-  const projectionResponse = await page.request.get('/api/admin/agent-workflow-metadata');
-  expect(projectionResponse.status()).toBe(200);
-  const projection = (await projectionResponse.json()).data;
-  expect(projection.projection_kind).toBe('read_only_runtime_metadata');
-  expect(projection.projection_version).toBe('cloud-agent-workflow-metadata.v1');
-  expect(projection).not.toHaveProperty('registry_version');
-  expect(projection).not.toHaveProperty('compatibility_registry_version');
-  expect(projection.workflows).toEqual(expect.arrayContaining([expect.objectContaining({
-    workflow_id: 'media_derivative_artifact_generation', handoff_owner: 'wordpress_local',
-    direct_wordpress_write: false,
-  })]));
 
   await captureIsolatedCheckpoint(page, testInfo, 'metadata-runtime');
   await page.goto('/admin/media-observability');

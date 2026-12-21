@@ -51,9 +51,6 @@ API_IMPACT_SPECS: dict[str, tuple[str, ...]] = {
     "app/api/routes/commercial_subscriptions_admin.py": (
         "tests/api/test_service_routes.py",
     ),
-    "app/api/routes/customer_journey.py": (
-        "tests/api/test_customer_journey_routes.py",
-    ),
     "app/api/routes/customer_notifications_admin.py": (
         "tests/api/test_customer_notifications_admin.py",
     ),
@@ -177,6 +174,9 @@ def select_impacted_tests(changed_paths: Iterable[str]) -> tuple[list[Path], lis
         if path.startswith("app/api/") and path.endswith(".py"):
             fallback_paths.append(path)
             selected.update(_all_api_tests())
+            continue
+        if path == "app/domain/customer_journey/service.py":
+            selected.update(_expand_specs(("tests/api/test_customer_journey_routes.py",)))
             continue
         if path.startswith("app/domain/commercial/mixins/") and path.endswith(".py"):
             selected.update(_expand_specs((

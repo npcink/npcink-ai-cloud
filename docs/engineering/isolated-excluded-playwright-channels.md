@@ -77,14 +77,14 @@ effective-input equality, a run under policy v2, or a final-HEAD runtime result.
 | --- | --- | --- | --- |
 | pending-install | Dedicated pending opt-in; admin/API/health gates, secret storage/URL checks, exact install payload and idempotency key, once-only key acknowledgement | POST health → 503; unknown setup route → 404, both handled by real Next | Browser fixtures answer setup session, database test and install; none reaches Next or upstream |
 | complete-install | Setup page is 404/no-store and setup session POST is 404 `setup.already_complete` | POST setup session reaches real Next gate | None; upstream must remain unused |
-| metadata | Advisor remains paused; current supplier page opens; authenticated metadata projection stays read-only with local WordPress write ownership; collapsed media workflow and technical metadata can be read | No frontend POST; dev-entry GET causes exactly one upstream **local Mock POST** `/admin/auth/login` | Mock login cookie and read-only upstream responses only; no Provider test or workflow execution |
+| metadata | Advisor remains paused; current supplier page opens; collapsed media workflow and technical metadata can be read | No frontend POST; dev-entry GET causes exactly one upstream **local Mock POST** `/admin/auth/login` | Mock login cookie and read-only upstream responses only; no Provider test or workflow execution |
 | optional-mobile | Explicitly opts into the existing 390×844 login and register baseline assertions | None; login APIs remain browser fixtures | No submit action; observations only, outside PC acceptance |
 
 Metadata's former `supplier=capability` tab and “Cloud runtime metadata” title
 were superseded by the supplier IA consolidation (#1201). The bookmark still
-opens the supplier page. Its ownership contract is now checked through
-`GET /api/admin/agent-workflow-metadata`, the corresponding backend API contract,
-and the retained media metadata panel. Advanced evidence and page explanations
+opens the supplier page. The standalone catalog and proxy have been retired.
+Backend tests check catalog absence and WordPress ownership on individual records.
+The browser checks the retained media panel. Advanced evidence and page explanations
 must be opened/focused before asserting visibility. No old product tab is
 restored to satisfy a historical assertion.
 
