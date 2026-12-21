@@ -28,7 +28,7 @@
 | `ai-resources` | ai-resources, model-references | 部分 | events:health、provider-calls；历史观测不等于当前在售或可用目录 |
 | `external-services` | provider-connections | 部分 | 同上；连接配置、密钥及主动测试不开放 |
 | `runtime-profiles` | runtime-profiles, capability-probes/summary | 部分 | diagnostics runs 的实际选择；当前绑定和策略需配置读取权限 |
-| `vector-settings` | site-knowledge-vector-profile | 部分 | events:knowledge-index 可见历史后端；配置与重建不开放 |
+| `vector-settings` | site-knowledge-vector-profile | 部分 | events:knowledge-index 可见历史后端；配置与重建不开放，文章测试连接的 Endpoint 和 Token 存在性仅供有目录管理权限的 Admin 编辑，不扩展只读 CLI |
 | `sites/[siteId]` | sites, sites/:id, operations | 部分 | 按站点读取运行、插件活动；归属、站点目录和授权状态隔离，活动不等于在线 |
 | `accounts` | accounts, portal-users, sites | 隔离 | 目录、身份、创建回执和用户审计需账户权限 |
 | `accounts/[accountId]` | accounts/:id, quota-summary, credit-ledger, subscription, payment-orders | 隔离 | 配额、账本、调整回执和订单需独立权限 |

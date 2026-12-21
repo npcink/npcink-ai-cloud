@@ -1212,3 +1212,11 @@ per-version operations across unrelated changes; runs already attempted without
 an index require inspection. Existing signed upload and sync still enforce
 capacity, model route, spend and receipt checks. Disable the host step and remove
 `host_sync_v1` to stop enrollment; withdrawal is separate. No production use.
+
+## 2026-12-21：开发环境连接保存与验证分离
+
+旧 `/admin/vector-settings` 的“保存配置”先写独立 SiliconFlow 槽，验证 BGE-M3，再验证并可能初始化 1024 维集合。`execute_probe` 不允许没有人民币结算路径的旧嵌入探测，返回 `provider.budget_configuration_missing`，**不是账户余额结论**。不要复制 AI 资源的密钥、绕开预算、为此开通 BGE 或清理既有集合。文章搜索的 SiliconFlow 密钥、预算、能力报价和验证仍归 `/admin/ai-resources` 及既有运行时。
+
+开发/测试使用 `postgres_json` 且两个旧固定槽均不存在时，GET 返回可选 `article_draft`（仅 Endpoint 和 Token 存在性）。沿用目录管理权限、幂等请求、加密存储和审计，PUT `site-knowledge-vector-profile/vector-store` 显式指定 `mode=article_draft`。只在已有加密服务设置 `ServiceSetting` 保存停用草稿 `native_articles_zilliz_draft`，不创建供应商连接，也不改变运行时选择，变更 Endpoint 必须提供新 Token。没有此模式的旧客户端仍走原验证接口，不得把旧版页面用于文章试点。生产和已有固定配置不迁移。
+
+**保存不是启用**：不会触发供应商、建集合、迁移向量或改变检索。草稿不是 reader 的凭据来源。下一步需确认隔离集群和集合授权，再以明确选中的连接只读核验 4096 维 COSINE，与 `existing_only` 约束一致；未核验前不导入，不把保存回执当作可用证据。测试：`tests/api/test_article_zilliz_draft.py`、`frontend/tests/e2e/admin-vector-settings.spec.ts`。

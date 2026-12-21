@@ -771,6 +771,8 @@ class SiteKnowledgeVectorProfilePayload(BaseModel):
 class SiteKnowledgeVectorStorePayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    mode: Literal["verify", "article_draft"] = "verify"
+
     endpoint: str | None = Field(default=None, max_length=500)
     token: str | None = Field(default=None, max_length=1000)
 
@@ -1030,6 +1032,7 @@ def _record_site_knowledge_vector_profile_audit(
     error_code: str = "",
     message: str = "",
 ) -> dict[str, Any] | None:
+    draft = event_kind.endswith(".article_draft.save")
     try:
         return _get_commercial_service(request).record_service_audit_event(
             audit_context=_build_audit_context(request),
@@ -1047,8 +1050,8 @@ def _record_site_knowledge_vector_profile_audit(
                     or (result or {}).get("provider", {}).get("provider_id")
                     or ""
                 ),
-                "model_id": str((result or {}).get("model_id") or ""),
-                "dimensions": int((result or {}).get("dimensions") or 0),
+                "model_id": "" if draft else str((result or {}).get("model_id") or ""),
+                "dimensions": 0 if draft else int((result or {}).get("dimensions") or 0),
                 "error_code": error_code,
                 "message": message,
                 "content_exposed": False,
@@ -4892,10 +4895,18 @@ async def get_admin_site_knowledge_vector_profile(request: Request) -> Any:
     if auth is not None:
         return auth
     services = get_cloud_services(request)
-    result = await run_in_threadpool(SiteKnowledgeVectorProfileAdminService(
-        services.settings.database_url,
-        services.settings,
-    ).get_profile)
+    try:
+        result = await run_in_threadpool(SiteKnowledgeVectorProfileAdminService(
+            services.settings.database_url,
+            services.settings,
+        ).get_profile)
+    except SiteKnowledgeVectorProfileAdminError as error:
+        return JSONResponse(
+            status_code=error.status_code,
+            content=build_envelope(
+                status="error", error_code=error.error_code, message=error.message, revision="m6",
+            ),
+        )
     return build_envelope(
         status="ok",
         message="Site Knowledge vector profile loaded",
@@ -4973,12 +4984,19 @@ async def update_admin_site_knowledge_vector_store(
         return auth
     services = get_cloud_services(request)
     token_present = bool(str(payload.token or "").strip())
-    event_kind = "site_knowledge_vector_profile.vector_store.save_and_verify"
+    draft = payload.mode == "article_draft"
+    event_kind = (
+        "site_knowledge_vector_profile.article_draft.save" if draft
+        else "site_knowledge_vector_profile.vector_store.save_and_verify"
+    )
+    service = SiteKnowledgeVectorProfileAdminService(
+        services.settings.database_url, services.settings
+    )
     try:
-        result = await run_in_threadpool(SiteKnowledgeVectorProfileAdminService(
-            services.settings.database_url,
-            services.settings,
-        ).save_and_verify_vector_store, payload.endpoint, payload.token)
+        result = await run_in_threadpool(
+            service.save_article_draft if draft else service.save_and_verify_vector_store,
+            payload.endpoint, payload.token,
+        )
     except SiteKnowledgeVectorProfileAdminError as error:
         _record_site_knowledge_vector_profile_audit(
             request,
@@ -5006,7 +5024,9 @@ async def update_admin_site_knowledge_vector_store(
     )
     return build_envelope(
         status="ok",
-        message="Site Knowledge vector store saved and verified",
+        message="Article connection saved, not verified" if draft else (
+            "Site Knowledge vector store saved and verified"
+        ),
         data=_merge_receipt(
             result,
             _build_operator_receipt(
@@ -5015,6 +5035,7 @@ async def update_admin_site_knowledge_vector_store(
                 scope_id=SITE_KNOWLEDGE_VECTOR_PROFILE_ID,
                 outcome="succeeded",
                 effective_summary=(
+                    "Inactive article connection saved; not verified." if draft else
                     "Zilliz Cloud was verified for the fixed 1024-dimension COSINE profile."
                 ),
                 audit_event=audit_event,
