@@ -1916,7 +1916,7 @@ def test_signed_native_articles_rejects_mismatched_surface_before_admission(tmp_
             {"intent": "related_content"},
             {"result_granularity": "chunk"},
             {"filters": {"source_types": ["media"]}},
-            {"max_results": 6},
+            {"max_results": 51},
             {"max_results": True},
         )
     ):
@@ -1933,6 +1933,7 @@ def test_signed_native_articles_rejects_mismatched_surface_before_admission(tmp_
     "mode,exact,semantic,ids,calls,status,reason",
     [
         ("disabled", 0, 0, [], [], "skipped", "no_candidates"),
+        ("disabled", 0, 52, list(range(1, 51)), [], "disabled", ""),
         ("disabled", 2, 4, [1, 2, 3, 4, 5], [], "disabled", ""),
         ("ok", 1, 0, [1], [], "skipped", "not_enough_candidates"),
         ("ok", 1, 1, [1, 2], [], "skipped", "not_enough_candidates"),
@@ -2064,6 +2065,8 @@ def test_signed_native_article_projection(
             lambda *args, **kwargs: pytest.fail("unexpected native rerank attempt"),
         )
     payload = _native_articles()
+    if semantic == 52:
+        payload["input"]["max_results"] = 50
     data = _execute(client, payload)["json"]["data"]
     assert data["status"] == "succeeded" and data["run_id"]
     rank = {"status": status, "candidate_count": exact + semantic}

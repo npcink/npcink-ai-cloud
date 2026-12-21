@@ -793,10 +793,11 @@ def _record_search_metric(
     metric.avg_score = round(sum(scores) / len(scores), 4) if scores else 0.0
     metric.query_hash = _query_hash(query) if query else None
     metric.query_chars = len(query)
+    native = input_payload.get("search_surface") == NATIVE_ARTICLES_SURFACE
     metric.max_results = _coerce_positive_int(
         input_payload.get("max_results"),
-        default=8,
-        maximum=20,
+        default=5 if native else 8,
+        maximum=50 if native else 20,
     )
     metric.filter_json = _safe_filter_summary(input_payload.get("filters"))
     metric.embedding_provider = _embedding_provider(settings)

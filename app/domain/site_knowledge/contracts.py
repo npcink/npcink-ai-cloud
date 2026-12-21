@@ -137,7 +137,7 @@ def validate_site_knowledge_runtime_contract(
             or input_payload.get("intent") != "site_search"
             or input_payload.get("result_granularity") != "document"
             or not isinstance(input_payload.get("query"), str)
-            or type(limit) is not int or not 1 <= limit <= 5
+            or type(limit) is not int or not 1 <= limit <= 50
             or input_payload.get("filters") != {
                 "post_types": ["post"], "source_types": ["post"], "status": ["publish"],
             }

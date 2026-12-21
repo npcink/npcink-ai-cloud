@@ -1073,7 +1073,7 @@ class SiteKnowledgeService:
         max_results = coerce_positive_int(
             input_payload.get("max_results"),
             default=5 if native_articles else 8,
-            maximum=20,
+            maximum=50 if native_articles else 20,
         )
         result_granularity = _normalize_result_granularity(input_payload.get("result_granularity"))
         if intent == "related_content":
