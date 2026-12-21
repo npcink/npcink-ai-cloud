@@ -71,12 +71,11 @@ def proxy_delta(head, current):
         PROXY_TEMPLATE_SHA,
     ]:
         raise ValueError("代理模板不是已审查的版本")
-    [(before, after)] = [
-        (a, b) for a, b in zip(old.splitlines(True), new.splitlines(True), strict=True) if a != b
-    ]
-    if before.count(b"|editor-adoption") != 1 or before.replace(b"|editor-adoption", b"") != after:
+    token = b"|editor-adoption"
+    if old.count(token) != 1 or old.replace(token, b"") != new:
         raise ValueError("专项仅允许移除 editor-adoption")
-    return before, after
+    before = next(line for line in old.splitlines(True) if token in line)
+    return before, before.replace(token, b"")
 
 
 def check_source(head, current, *, preparing=False):
