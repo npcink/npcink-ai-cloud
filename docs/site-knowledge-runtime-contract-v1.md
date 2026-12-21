@@ -167,8 +167,11 @@ search. Never accept this from WordPress. Freeze a separate quote, recheck the s
 and grant before dispatch and reserve daily/monthly spend separately. Send the query and
 at most three previously sanitized public titles with matching excerpts (320 characters,
 500 including title before masking); no article URLs, IDs or whole-document payloads.
-Keep exact hits pinned, rerank only the semantic remainder of the first three, and leave
-positions four and five unchanged. At most one batch, 800 ms HTTP phase timeout (not an
+Keep exact hits pinned. For 4–16 Han characters, the first eligible title matching two
+ordered spans of at least two characters each (only an intervening 的 may be
+omitted) may enter position three before reranking, shifting the tail down one. Only
+when at least two semantic slots remain; never add a second match if already covered.
+Rerank only the semantic remainder of the first three. Discard the insertion unless applied. At most one batch, 800 ms HTTP phase timeout (not an
 end-to-end deadline), no retries. Failure preserves vector order with `failed` metadata.
 Removing `rerank` restores vector-only search without reindexing. No generic sync change.
 

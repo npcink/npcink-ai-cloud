@@ -48,7 +48,7 @@ def pilot(tmp_path, monkeypatch):
             sent.append(count)
             if data["query"] == "deep":
                 return httpx.Response(200, content=b"[" * 10000 + b"]" * 10000)
-            if data["query"] == "timeout":
+            if data["query"] in ("timeout", "雨天里的街道"):
                 raise httpx.ReadTimeout("test")
             return httpx.Response(
                 200,
@@ -434,7 +434,19 @@ def test_read_only_native_index(pilot, fault, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "mode", ["success", "timeout", "broken", "deep", "badcap", "exact", "unpriced", "off"]
+    "mode",
+    [
+        "success",
+        "timeout",
+        "broken",
+        "deep",
+        "badcap",
+        "exact",
+        "unpriced",
+        "off",
+        "title",
+        "title_timeout",
+    ],
 )
 def test_managed_article_top_three(pilot, mode):
     from app.adapters.providers.registry import resolve_execution_provider_adapters
@@ -443,7 +455,7 @@ def test_managed_article_top_three(pilot, mode):
     from app.domain.site_knowledge.vector_profile_contract import RERANK_MODEL
 
     url, settings, queue, client, grant, sent = pilot
-    ids = list(range(123, 128))
+    ids = list(range(123, 129 if mode.startswith("title") else 128))
     seed = safe(_sync_payload())
     data = seed["input"]
     data["post_ids"] = ids
@@ -458,6 +470,10 @@ def test_managed_article_top_three(pilot, mode):
         )
         for i in ids
     ]
+    if mode == "title":
+        data["documents"][-1]["title"] = "网页上添加一个卡通小人装饰"
+    if mode == "title_timeout":
+        data["documents"][-1]["title"] = "雨天里空无一人的街道"
     grant = replace(grant, refresh_ids=frozenset(ids))
     client.app.state.services.article_embedding_grant = grant
     seeded = _execute(client, seed, idempotency_key="seed")
@@ -507,6 +523,10 @@ def test_managed_article_top_three(pilot, mode):
     client.app.state.services.article_embedding_grant = None
     payload = safe(_native_articles())
     q = mode if mode in ("timeout", "broken", "deep") else "needle"
+    if mode == "title":
+        q = "网页上的小人"
+    if mode == "title_timeout":
+        q = "雨天里的街道"
     payload["input"]["query"] = q
     response = _execute(client, payload)
     if mode in ("unpriced", "badcap"):
@@ -514,20 +534,24 @@ def test_managed_article_top_three(pilot, mode):
         return
     result = response["json"]["data"]["result"]
     rank = result["rerank"]
-    assert rank["candidate_count"] == 5
+    assert rank["candidate_count"] == len(ids)
     assert [r["post_id"] for r in result["results"]] == (
-        {"success": [125, 124, 123, 126, 127], "exact": [123, 125, 124, 126, 127]}.get(mode, ids)
+        {
+            "success": [125, 124, 123, 126, 127],
+            "exact": [123, 125, 124, 126, 127],
+            "title": [128, 124, 123, 125, 126],
+        }.get(mode, ids[:5])
     )
     assert rank["status"] == (
         "disabled"
         if mode == "off"
         else "failed"
-        if mode in ("timeout", "broken", "deep")
+        if mode in ("timeout", "broken", "deep", "title_timeout")
         else "applied"
     )
-    if mode in ("timeout", "broken", "deep"):
+    if mode in ("timeout", "broken", "deep", "title_timeout"):
         assert rank["fallback"] == "vector_order" and rank["reason"] == (
-            "timeout" if mode == "timeout" else "invalid_response"
+            "timeout" if mode.endswith("timeout") else "invalid_response"
         )
     assert _execute(client, payload, nonce="repeat")["json"]["data"]["idempotent_replay"]
     assert sent == ([q] if mode == "off" else [q, 2 if mode == "exact" else 3])
@@ -713,3 +737,26 @@ def test_automatic_article_lifecycle(pilot, monkeypatch):
         assert len(calls) == len(runs) == 4 and all(r.site_id == "site_alpha" for r in runs)
         claims = session.query(ProviderBudgetClaim).all()
         assert len(claims) == 8 and all(c.status == "reconciled" for c in claims)
+
+
+def test_title_candidate_is_bounded_and_ordered():
+    from app.domain.site_knowledge.service import _include_title_candidate
+
+    rows = [
+        {"title": title}
+        for title in (
+            "时钟",
+            "小人网页",
+            "网页时钟",
+            "网页上的工具",
+            "网页添加小人",
+            "网页显示小人",
+        )
+    ]
+    assert _include_title_candidate("网页上的小人", rows, 3) is rows  # two missing characters
+    for query in ("网页小人", "网页的小人"):
+        result = _include_title_candidate(query, rows, 3)
+        assert result == [rows[0], rows[1], rows[4], rows[2], rows[3], rows[5]]
+        assert _include_title_candidate(query, result, 3) is result
+    for query in ("网页", "网页上的头像", "网页无小人", "小人 网页", "长" * 17):
+        assert _include_title_candidate(query, rows, 3) is rows

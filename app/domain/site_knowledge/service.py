@@ -1800,11 +1800,14 @@ class SiteKnowledgeService:
                     "site_knowledge.invalid_article", "invalid article identity"
                 )
         documents, _ = _collapse_search_results_by_document(ranked)
-        # For a managed reader, preserve exact hits and membership of the first three.
+        # Reserve at most one semantic slot; never enlarge the quoted batch.
         policy = (self.budget_run.policy_json or {}) if self.budget_run else {}
         bounded = ARTICLE_SPACE in policy and "rerank_price_cny" in policy
         start = sum(bool(r.get("exact_query_match")) for r in documents[:3]) if bounded else 0
         stop = 3 if bounded else len(documents)
+        original = documents
+        if bounded and stop - start >= 2:
+            documents = _include_title_candidate(query, documents, stop)
         window = documents[start:stop]
         ordered: list[dict[str, object]]
         rank: dict[str, object]
@@ -1813,6 +1816,8 @@ class SiteKnowledgeService:
         else:
             ordered, rank = self._maybe_rerank_results(query=query, results=window, articles=True)
         ordered = documents[:start] + ordered + documents[stop:]
+        if bounded and rank.get("status") != "applied":
+            ordered = original
         return {
             "status": "ready",
             "search_surface": NATIVE_ARTICLES_SURFACE,
@@ -2825,6 +2830,31 @@ def _collapse_search_results_by_document(
             document["matched_chunk_count"] = len(matched_chunks)
 
     return documents, max(0, len(results) - len(documents))
+
+
+def _include_title_candidate(
+    query: str, documents: list[dict[str, object]], stop: int
+) -> list[dict[str, object]]:
+    """Allow one insertion in a short Chinese title phrase, not arbitrary token overlap."""
+    phrase = query.strip()
+    if len(documents) <= stop or not re.fullmatch(r"[\u4e00-\u9fff]{4,16}", phrase):
+        return documents
+    # Match two ordered spans covering all but at most one linking character.
+    pairs = [
+        (phrase[:i], phrase[i + gap :])
+        for gap in (0, 1)
+        for i in range(2, len(phrase) - gap - 1)
+        if not gap or phrase[i] == "的"
+    ]
+    for index, row in enumerate(documents):
+        title = str(row.get("title") or "")
+        if any(left in title and right in title.partition(left)[2] for left, right in pairs):
+            if index < stop:
+                return documents
+            result = documents.copy()
+            result.insert(stop - 1, result.pop(index))
+            return result
+    return documents
 
 
 def _query_match_info(query: str, chunk_text: str) -> dict[str, object]:
