@@ -53,7 +53,6 @@ from app.core.security import extract_trace_id
 from app.domain.agent_feedback.service import AgentFeedbackService
 from app.domain.agent_workflow_metadata import (
     MEDIA_DERIVATIVE_WORKFLOW_ID,
-    get_agent_workflow_metadata_projection,
     get_workflow_metadata,
 )
 from app.domain.catalog.pricing import (
@@ -4262,18 +4261,6 @@ async def get_admin_agent_feedback(
         revision="m6",
     )
 
-
-@admin_router.get("/agent-workflow-metadata")
-async def get_admin_agent_workflow_metadata(request: Request) -> Any:
-    auth = await authorize_internal_request(request, require_idempotency=False)
-    if auth is not None:
-        return auth
-    return build_envelope(
-        status="ok",
-        message="agent workflow metadata projection loaded",
-        data=get_agent_workflow_metadata_projection(),
-        revision="m6",
-    )
 
 
 @admin_router.get("/service-settings")

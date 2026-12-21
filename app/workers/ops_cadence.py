@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -12,7 +11,6 @@ from app.core.logging import configure_logging, get_logger
 from app.core.worker_shutdown import idle_wait, stop_requested, worker_signals
 from app.domain.commercial.service import CommercialService, ServiceAuditContext
 from app.domain.customer_journey.service import CustomerJourneyService
-from app.domain.observability.editor_assist_quality import EditorAssistQualityService
 from app.domain.observability.plugin_events import PluginObservabilityService
 from app.domain.observability.retention import cleanup_operational_evidence
 from app.domain.runtime.detail_retention import cleanup_runtime_details
@@ -31,7 +29,7 @@ CADENCE_SCOPE_ID = "managed"
 class CadenceTaskSpec:
     task_id: str
     event_kind: str
-    interval_seconds: Callable[[Settings], int] | None
+    interval_seconds: Callable[[Settings], int]
     runner: Callable[[Settings], dict[str, object]]
 
 
@@ -105,45 +103,6 @@ def _run_usage_rollup(settings: Settings) -> dict[str, object]:
         "instance_rollups_total": coerce_int(result.get("instance_rollups_total")),
         "health_snapshot_reads": coerce_int(result.get("health_snapshot_reads")),
         "timings_ms": dict_value(result.get("timings_ms")),
-    }
-
-
-def _run_editor_assist_quality_detection(settings: Settings) -> dict[str, object]:
-    summary = EditorAssistQualityService(settings.database_url).get_summary(window_hours=168)
-    raw_candidates = summary.get("issue_candidates")
-    candidates = (
-        [item for item in raw_candidates if isinstance(item, dict)]
-        if isinstance(raw_candidates, list)
-        else []
-    )
-    totals = dict_value(summary.get("totals"))
-    return {
-        "contract_version": str(summary.get("contract_version") or ""),
-        "window_hours": 168,
-        "session_total": coerce_int(totals.get("session_total")),
-        "resolved_session_total": coerce_int(totals.get("resolved_session_total")),
-        "sample_stage": str(totals.get("sample_stage") or "insufficient"),
-        "issue_candidate_total": len(candidates),
-        "sustained_issue_candidate_total": sum(
-            1 for item in candidates if item.get("persistence") == "sustained"
-        ),
-        "actionable_issue_candidate_total": sum(
-            1 for item in candidates if item.get("actionable") is True
-        ),
-        "candidate_refs": [
-            {
-                "code": str(item.get("code") or ""),
-                "task_key": str(item.get("task_key") or ""),
-                "confidence": str(item.get("confidence") or ""),
-                "persistence": str(item.get("persistence") or ""),
-                "sample_size": coerce_int(item.get("sample_size")),
-            }
-            for item in candidates
-        ],
-        "read_only": True,
-        "production_mutation": False,
-        "automatic_evaluation_trigger": False,
-        "content_storage": "omitted_metadata_only",
     }
 
 
@@ -247,12 +206,6 @@ def cadence_task_specs() -> list[CadenceTaskSpec]:
             runner=_run_site_knowledge_observability_cleanup,
         ),
         CadenceTaskSpec(
-            task_id="editor_assist_quality_detection",
-            event_kind="editor_assist.quality_detection.cadence",
-            interval_seconds=None,
-            runner=_run_editor_assist_quality_detection,
-        ),
-        CadenceTaskSpec(
             task_id="provider_health_scan",
             event_kind="provider.health_scan_cadence",
             interval_seconds=lambda settings: settings.provider_health_scan_interval_seconds,
@@ -341,8 +294,6 @@ def build_cadence_summary(
     items: list[dict[str, object]] = []
 
     for spec in cadence_task_specs():
-        if spec.interval_seconds is None:
-            continue
         interval_seconds = max(60, int(spec.interval_seconds(settings)))
         last_event = _latest_event(commercial_service, event_kind=spec.event_kind)
         last_success = _latest_event(
@@ -399,11 +350,6 @@ def build_cadence_summary(
     return {
         "generated_at": current_time.isoformat().replace("+00:00", "Z"),
         "items": items,
-        "manual_tasks": [
-            {"task_id": spec.task_id, "execution_mode": "manual"}
-            for spec in cadence_task_specs()
-            if spec.interval_seconds is None
-        ],
         "totals": {
             "tasks_total": len(items),
             "fresh_total": sum(1 for item in items if item["freshness"] == "fresh"),
@@ -428,8 +374,6 @@ def run_due_tasks(
     for spec in cadence_task_specs():
         if stop_requested():
             break
-        if spec.interval_seconds is None:
-            continue
         interval_seconds = max(60, int(spec.interval_seconds(settings)))
         last_event = _latest_event(commercial_service, event_kind=spec.event_kind)
         last_run_at = _parse_timestamp((last_event or {}).get("created_at"))
@@ -487,18 +431,10 @@ def run_due_tasks(
 
 
 def main() -> None:
-    manual_tasks = {
-        spec.task_id: spec for spec in cadence_task_specs() if spec.interval_seconds is None
-    }
-    parser = argparse.ArgumentParser(description="Run scheduled operations or one manual analysis.")
-    parser.add_argument("--manual-task", choices=sorted(manual_tasks))
-    args = parser.parse_args()
+    argparse.ArgumentParser(description="Run scheduled operations.").parse_args()
     settings = get_settings()
     configure_logging(settings.log_level)
     require_database_connection(settings.database_url)
-    if args.manual_task:
-        print(json.dumps(manual_tasks[args.manual_task].runner(settings), sort_keys=True))
-        return
     with worker_signals():
         _run_scheduled_worker(settings)
 
@@ -511,7 +447,7 @@ def _run_scheduled_worker(settings: Settings) -> None:
         worker_id="ops_cadence",
         interval_seconds=settings.worker_heartbeat_interval_seconds,
     )
-    task_ids = [spec.task_id for spec in cadence_task_specs() if spec.interval_seconds is not None]
+    task_ids = [spec.task_id for spec in cadence_task_specs()]
     logger.info(
         "ops cadence worker started (poll=%ss, tasks=%s)",
         settings.ops_cadence_poll_seconds,

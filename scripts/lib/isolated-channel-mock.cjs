@@ -24,10 +24,6 @@ function responseFor(lane, method, pathname) {
     capabilities: { can_review_diagnostics: true, can_manage_catalog: true },
   } };
   if (pathname === '/internal/admin/v1/ai-resources') return { data: { connections: [] } };
-  if (pathname === '/internal/admin/v1/agent-workflow-metadata') return { data: {
-    projection_version: 'cloud-agent-workflow-metadata.v1', projection_kind: 'read_only_runtime_metadata',
-    agents: [], workflows: [workflowMetadata],
-  } };
   if (pathname === '/internal/admin/v1/model-references') return { data: { items: [], total: 0 } };
   if (pathname === '/internal/admin/v1/media-observability') return { data: {
     contract_version: 'magick-media-observability-summary-v2',

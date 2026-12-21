@@ -18,7 +18,6 @@ from app.api.routes.admin_cli_auth import router as admin_cli_auth_router
 from app.api.routes.agent_feedback import router as agent_feedback_router
 from app.api.routes.auth import router as auth_router
 from app.api.routes.catalog import router as catalog_router
-from app.api.routes.customer_journey import router as customer_journey_router
 from app.api.routes.economics_admin import router as economics_admin_router
 from app.api.routes.entitlements import router as entitlements_router
 from app.api.routes.health import router as health_router
@@ -230,7 +229,6 @@ def create_app(
     app.include_router(admin_router)
     app.include_router(economics_admin_router, prefix="/internal/admin/v1")
     app.include_router(observability_router)
-    app.include_router(customer_journey_router)
     app.include_router(runtime_router)
     app.include_router(agent_feedback_router)
     app.include_router(media_derivatives_router)

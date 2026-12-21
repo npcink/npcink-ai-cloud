@@ -1,1 +1,1 @@
-"""Metadata-only customer journey diagnostics."""
+"""Retention only for historical customer journey events."""

@@ -17,7 +17,7 @@ There are at most five attempts, with delays of 1, 2, 4 and 8 seconds plus
 unchanged; the delay budget is at most 16 seconds, excluding connection time.
 
 The retry scope uses a ContextVar and resets on normal or exceptional exit.
-API requests, scripts, `ops_cadence --manual-task`, and unrelated worker threads
+API requests, scripts, read-only quality queries, and unrelated worker threads
 retain their original lazy acquisition and error behavior. The explicit startup
 `require_database_connection` check remains fail-fast.
 

@@ -1,5 +1,7 @@
 # Editor Assist Quality Flywheel v1
 
+> V15: legacy Addon save matching and journey transport are retired. Earlier producer descriptions below are historical, not instructions to recreate those signals.
+
 Status: active quality-evidence contract; metadata-only and non-authoritative
 for WordPress final writes.
 
@@ -226,30 +228,18 @@ WordPress remains the adoption and final-write owner.
 
 ## Manual Read-only Detection
 
-Quality analysis runs only on explicit operator request. The `ops-worker`
-keeps the existing bounded seven-day analysis available as a one-shot command:
+For a bounded historical read in an authorized runtime, use:
 
 ```bash
-python -m app.workers.ops_cadence --manual-task editor_assist_quality_detection
+python -m app.ops.editor_assist_quality_status --window-hours 168
 ```
 
-Run it inside the already-authorized named runtime, not by copying secrets to
-the authoring Mac. It prints aggregate counts and bounded candidate references
-and exits without starting the daemon, writing a worker heartbeat, updating
-cadence freshness or making Provider calls. The richer existing
-`python -m app.ops.editor_assist_quality_status` command and Admin read-only
-quality detail remain available on demand.
+This does not start a worker or generate samples. Admin quality detail and
+CLI adoption counts have different scopes. Missing observations do not mean
+zero adoption. The cadence worker now accepts scheduled operation only;
+retired manual arguments fail before startup. Its summary covers the nine
+scheduled tasks only. Historical quality audit events are not freshness signals.
 
-`build_cadence_summary` reports quality in `manual_tasks` with
-`execution_mode=manual`; the automatic task totals/freshness exclude it.
-Old quality cadence audit events remain historical evidence. An intentionally
-unscheduled analysis must not report missing/stale operational health.
-
-The metadata-only candidate references retain issue code, task key, sample
-size, confidence, persistence and actionable count. This creates no new table,
-notification, ticket, Eval run or production configuration change. Collection
-and existing retention still run; automatic prompt/model/router mutation is
-not enabled by the manual command.
 
 ## Existing Components Reused
 
