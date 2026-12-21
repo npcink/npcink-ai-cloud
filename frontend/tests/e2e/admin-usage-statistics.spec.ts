@@ -99,7 +99,7 @@ test('usage counts, period filters and source failure stay honest', async ({ pag
   await page.goto(`/admin/usage-statistics?window=720&site=site-a&since=${encodeURIComponent(since)}`);
   await expect.poll(() => requests.some(url => {
     const query = new URL(url).searchParams;
-    return query.get('recent_minutes') === '43200' && query.get('site_id') === 'site-a' && query.get('since') === since;
+    return query.get('view') === 'usage' && query.get('recent_minutes') === '43200' && query.get('site_id') === 'site-a' && query.get('since') === since;
   })).toBe(true);
   await runtimeTab.click();
   await expect(runtimeTab).toHaveAttribute('aria-current', 'page');

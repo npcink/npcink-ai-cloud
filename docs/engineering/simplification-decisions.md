@@ -205,3 +205,5 @@ SEO/AEO/GEO 专项、巡检、文章音频、高级媒体，以及各自的非�
 **执行边界**：M4 数据库收敛回执和备份不等于代码已发布。`scripts/simplify_m4_routes.py` 是 M4 开发专用、幂等、默认只读的复现入口；不在生产运行，不创建凭据，不重建历史向量索引。
 
 **兼容结论**：`wp-ai.image-editing` 依合同共用 `image_generation` 执行类型，靠独立任务、空候选和 `image_edits` 端点限制区分。不要再另造执行类型，也不要为四个文本链消费者复制候选；只改共享链。
+
+V23–26：Cloud 提供可靠执行与事实，WordPress 负责本地操作，本地 AI 经只读 CLI 分析。见[观测取舍与重开条件](../paused-capabilities/observation-reduction-v23.md)。

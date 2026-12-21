@@ -12,13 +12,10 @@ const service = readFileSync(resolve(root, 'src/components/portal/PortalSiteServ
 const knowledge = readFileSync(resolve(root, 'src/components/portal/PortalSiteKnowledgePanel.tsx'), 'utf8');
 const i18n = readFileSync(resolve(root, 'src/lib/i18n.ts'), 'utf8');
 
-assert.match(display, /export function isPortalPluginMissingAction/);
-assert.match(display, /export function extractMissingPluginSlugs/);
 assert.match(display, /export function getPortalCustomerIssueDetail/);
-assert.match(display, /export function isPortalRecheckHelpfulForAction/);
-assert.match(display, /Recheck will not install them/);
-
-assert.match(page, /pluginMissingPrimary/);
+assert.doesNotMatch(display, /plugin_observability|MissingPluginSlugs/);
+assert.doesNotMatch(service, /monitoring-gap-note/);
+assert.doesNotMatch(i18n, /portal\.monitoring\.(attention_missing|reporting_gap_runtime_ok)/);
 assert.match(page, /getPortalCustomerIssueDetail\(primaryMonitoringAction/);
 assert.match(page, /secondaryAction:\s*attentionSecondaryAction/);
 
@@ -67,14 +64,8 @@ assert.match(
   /detailDisplay === 'hint'[\s\S]*PortalInfoHint/,
   'Metric hint ⓘ must use PortalInfoHint (FloatingPortal), not native title spans'
 );
-assert.match(display, /PORTAL_BASELINE_PLUGIN_SLUGS/);
-assert.match(display, /isPortalCustomerPluginMissingAction/);
 assert.match(service, /errorCount > 0 \? \(/, 'Explicit errors row only when count > 0');
 
-assert.match(
-  i18n,
-  /'portal\.monitoring\.attention_missing_detail_with_plugins': 'Cloud is not receiving reports from: \{\{plugins\}\}[\s\S]*'portal\.monitoring\.attention_missing_detail_with_plugins': '云端未收到这些插件的上报：\{\{plugins\}\}/
-);
 assert.match(
   i18n,
   /'portal\.vector_obs\.status_usable': 'Knowledge is usable'[\s\S]*'portal\.vector_obs\.status_usable': '知识库可用'/
@@ -82,10 +73,6 @@ assert.match(
 assert.match(
   i18n,
   /'portal\.vector_obs\.soft_update_note': 'In the last \{\{days\}\} days[\s\S]*'portal\.vector_obs\.soft_update_note': '近 \{\{days\}\} 天有 \{\{count\}\} 次更新未成功/
-);
-assert.match(
-  i18n,
-  /'portal\.monitoring\.attention_missing_title': 'Cloud Addon is not reporting'[\s\S]*'portal\.monitoring\.attention_missing_title': 'Cloud Addon 未上报'/
 );
 assert.match(
   i18n,

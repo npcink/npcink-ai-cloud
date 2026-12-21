@@ -1,5 +1,9 @@
 # Admin 信息层级逐页落实台账
 
+## V24–25 · 2026-12-21 · 运行观测按需查询
+
+媒体与向量沿用同一导航下的两个入口。运行观测常显期间、站点、次数、失败及截断；定义与事件按需，详细诊断通过原跳转和只读 CLI。用量页改为 `view=usage`，不再计算供应商、计量覆盖及诊断明细。模拟 PC：`admin-usage-statistics.spec.ts` 与 `admin-observation-navigation.spec.ts` 通过，含 table-ready.png、table-1280.png、筛选、失败和范围传递。没有改布局，未做真实环境或人验。
+
 Status: active implementation ledger, updated 2026-12-20.
 
 ## 内部精简候选：供应商与运行配置

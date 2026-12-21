@@ -70,8 +70,7 @@ def build_usage_statistics(
             )
             daily.setdefault(key, []).append(run)
 
-    def comparison(attribute: str) -> dict[str, object]:
-        ranked = groups(attribute)
+    def comparison(attribute: str, ranked: list[dict[str, object]]) -> dict[str, object]:
         selected = [str(row["id"]) for row in ranked[:5]]
         points: dict[str, list[dict[str, object]]] = {key: [] for key in selected}
         other = []
@@ -107,6 +106,8 @@ def build_usage_statistics(
             "ranking": "runs_desc_id_asc",
         }
 
+    sites = groups("site_id")
+    functions = groups("profile_id")
     abilities = groups("ability_name")
     errors = Counter(r.error_code or "unknown" for r in runs if r.status == "failed")
     return {
@@ -118,9 +119,12 @@ def build_usage_statistics(
         "active_sites": len({run.site_id for run in runs}),
         "sample_limit": 5000,
         "possibly_truncated": len(runs) >= 5000,
-        "sites": groups("site_id"),
-        "functions": groups("profile_id"),
+        "sites": sites,
+        "functions": functions,
         "timeline": [{"day": day, **summary(items)} for day, items in sorted(daily.items())],
         "timezone": "UTC",
-        "comparison": {"sites": comparison("site_id"), "functions": comparison("profile_id")},
+        "comparison": {
+            "sites": comparison("site_id", sites),
+            "functions": comparison("profile_id", functions),
+        },
     }

@@ -3074,7 +3074,7 @@ async def get_admin_overview(
     result["runtime_telemetry"] = runtime_service.get_runtime_telemetry_diagnostics(
         recent_minutes=hosted_model_recent_minutes,
         limit=10,
-        overview_only=True,
+        projection="overview",
     )
     attention_subscriptions = _dict_list(result.get("attention_subscriptions"))
     first_attention = attention_subscriptions[0] if attention_subscriptions else {}
@@ -6257,6 +6257,7 @@ async def get_diagnostic_events(
 @router.get("/runtime/diagnostics/runtime-telemetry")
 async def get_runtime_telemetry_diagnostics(
     request: Request,
+    view: Literal["full", "usage"] = "full",
     history_days: int | None = Query(default=None, ge=1, le=270),
     site_id: str | None = Query(default=None),
     capability: str | None = Query(default=None, max_length=191),
@@ -6282,9 +6283,11 @@ async def get_runtime_telemetry_diagnostics(
             history_days, services.settings.usage_rollup_retention_days,
         )
         return build_envelope(status="ok", message="UTC runtime days", data=history, revision="m1")
+    cli = getattr(request.state, "internal_actor_kind", None) == "admin_cli_token"
     result = await run_in_threadpool(
         RuntimeService(services.settings.database_url).get_runtime_telemetry_diagnostics,
-        cli_evidence=getattr(request.state, "internal_actor_kind", None) == "admin_cli_token",
+        cli_evidence=cli,
+        projection="full" if cli else view,
         site_id=site_id,
         capability=capability,
         recent_minutes=recent_minutes,
