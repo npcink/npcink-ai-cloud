@@ -401,3 +401,20 @@ def test_build_only_skips_unchanged_sources(monkeypatch, changed):
     monkeypatch.setattr(cli, "remote", remote)
     cli.main(["sync", "--build-only"])
     assert sent == ([changed] if changed else [])
+
+
+def test_proxy_preparation_only_removes_adoption(monkeypatch):
+    new = (cli.Path(cli.__file__).parents[1] / cli.PROXY).read_bytes()
+    assert b"editor-adoption" not in new
+    old = new.replace(
+        b"agent-feedback|diagnostic-events", b"agent-feedback|editor-adoption|diagnostic-events"
+    )
+    files = {op.DEPLOYED_REVISION: old, HEAD: new}
+    monkeypatch.setattr(cli, "git", lambda cmd, path: files[path.split(":")[0]])
+    before, after = cli.proxy_delta(HEAD, op.PRE_CUTOVER)
+    assert old.replace(before, after) == new and new.replace(after, before) == old
+    with pytest.raises(ValueError, match="代理版本"):
+        cli.require_paired_templates(HEAD, op.DEPLOYED_REVISION)
+    files[HEAD] = new.replace(b"|agent-feedback", b"")
+    with pytest.raises(ValueError, match="代理模板"):
+        cli.proxy_delta(HEAD, op.PRE_CUTOVER)
