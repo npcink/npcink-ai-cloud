@@ -4,7 +4,6 @@ import { fromFrontendRoot } from './_paths.mjs';
 
 const repositoryRoot = fromFrontendRoot('..');
 const scaffoldSource = readFileSync(fromFrontendRoot('src/components/backoffice/BackofficeScaffold.tsx'), 'utf8');
-const pluginSource = readFileSync(fromFrontendRoot('src/app/admin/plugin-observability/page.tsx'), 'utf8');
 const coverageSource = readFileSync(fromFrontendRoot('src/app/admin/coverage/page.tsx'), 'utf8');
 const mediaSource = readFileSync(fromFrontendRoot('src/app/admin/media-observability/page.tsx'), 'utf8');
 const vectorSource = readFileSync(fromFrontendRoot('src/app/admin/vector-observability/page.tsx'), 'utf8');
@@ -122,36 +121,6 @@ assert.match(
   'shared page context still places scope on the left and freshness on the right'
 );
 
-assert.match(
-  pluginSource,
-  /<BackofficePageHeader[\s\S]*scope=\{data \? <div data-ui="plugin-obs-header-disclaimer"[\s\S]*<div data-ui="plugin-obs-header-filters"[\s\S]*<\/BackofficePageHeader>/,
-  'plugin page packs current status/freshness once and keeps filters and the records link in the header'
-);
-assert.match(
-  pluginSource,
-  /<button className="btn btn-secondary btn-sm" onClick=\{handleSiteIdSubmit\}>\{t\('common\.apply'\)\}<\/button>/,
-  'plugin Apply stays a visible labeled btn'
-);
-assert.doesNotMatch(
-  pluginSource,
-  /t\('common\.apply'\)[\s\S]{0,80}sr-only|sr-only[\s\S]{0,80}t\('common\.apply'\)/,
-  'plugin Apply must not be sr-only'
-);
-assert.match(
-  pluginSource,
-  /secondaryAction=\{<div className="flex gap-2"><button className="btn btn-secondary btn-sm" onClick=\{\(\) => setMoreOpen\(true\)\}>\{t\('admin\.plugin_obs_more'\)\}/,
-  '提醒与更多记录 stays on the title-row right as secondaryAction'
-);
-assert.doesNotMatch(
-  pluginSource,
-  /<\/BackofficePageHeader>\s*<div className="flex flex-wrap items-center gap-3">/,
-  'plugin filters must not remain a loose stack sibling under the header'
-);
-assert.doesNotMatch(
-  pluginSource,
-  /\{data \? <>\s*<p className="text-sm text-slate-600">\{data\.totals\.eventsTotal/,
-  'plugin disclaimer must not remain a loose text-sm stack sibling above the tables'
-);
 
 assert.match(coverageSource, /density="compact"/, 'coverage stays a compact header');
 assert.match(

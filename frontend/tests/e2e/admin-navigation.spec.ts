@@ -186,22 +186,15 @@ test('CLI tokens ship the advertised installer without an Admin session', async 
 
 test('all observation pages expose one shared family with the correct parent', async ({ page }, testInfo) => {
   await navigationMocks(page);
-  const pluginRequests: string[] = [];
-  page.on('request', request => { if (request.url().includes('/api/admin/plugin-observability?')) pluginRequests.push(request.url()); });
-  const routes = ['/admin/usage-statistics', '/admin/plugin-observability', '/admin/media-observability', '/admin/vector-observability'];
+  const routes = ['/admin/usage-statistics', '/admin/media-observability', '/admin/vector-observability'];
   for (const route of routes) {
     await page.goto(`${route}${route.includes('?') ? '&' : '?'}window=720&site=site_mvp`);
     await expectParent(page, '/admin/usage-statistics');
     const nav = page.locator('[data-ui="admin-observability-tabs"]');
-    await expect(nav.getByRole('link')).toHaveCount(4);
+    await expect(nav.getByRole('link')).toHaveCount(3);
     const active = nav.locator('[aria-current="page"]');
     await expect(active).toHaveCount(1);
     await expect(active).toHaveAttribute('href', `${route}${route.includes('?') ? '&' : '?'}window=720&site=site_mvp`);
-    await expect(nav.locator('a[href="/admin/plugin-observability?window=720&site=site_mvp"]')).toBeVisible();
-    if (route === '/admin/plugin-observability') {
-      await expect(page.locator('[data-ui="admin-observation-window"]').getByRole('button', { name: /^30 天$|^30 days$/i })).toHaveAttribute('aria-pressed', 'true');
-      await expect.poll(() => pluginRequests.some(url => url.includes('window_hours=720') && url.includes('site_id=site_mvp'))).toBe(true);
-    }
     await page.screenshot({ path: testInfo.outputPath(`${route.split('/').at(-1)!.replace('?', '-')}-1440.png`), fullPage: true });
   }
 });
@@ -209,13 +202,10 @@ test('all observation pages expose one shared family with the correct parent', a
 test('observation links and parent return preserve scope through browser history', async ({ page }) => {
   await navigationMocks(page);
   await page.goto('/admin/usage-statistics?window=720&site=site_mvp');
-  await page.locator('[data-ui="admin-observability-tabs"] a[href^="/admin/plugin-observability"]').click();
-  await expect(page).toHaveURL(/\/admin\/plugin-observability\?window=720&site=site_mvp$/);
-  await expect(page.getByRole('heading', { name: /^插件观测$|^Plugin Observability$/i })).toBeVisible();
   await page.locator('[data-ui="admin-observability-tabs"] a[href^="/admin/media-observability"]').click();
   await expect(page).toHaveURL(/\/admin\/media-observability\?window=720&site=site_mvp$/);
   await page.goBack();
-  await expect(page).toHaveURL(/\/admin\/plugin-observability\?window=720&site=site_mvp$/);
+  await expect(page).toHaveURL(/\/admin\/usage-statistics\?window=720&site=site_mvp$/);
   await page.reload();
   await expectParent(page, '/admin/usage-statistics');
   await page.locator('[data-ui="admin-observability-tabs"] a[href^="/admin/usage-statistics?"]').first().click();
@@ -225,13 +215,13 @@ test('observation links and parent return preserve scope through browser history
 test('observation navigation wraps on mobile and remains keyboard reachable', async ({ page }, testInfo) => {
   await navigationMocks(page);
   const requests: string[] = [];
-  page.on('request', request => { if (request.url().includes('/api/admin/plugin-observability?')) requests.push(request.url()); });
+  page.on('request', request => { if (request.url().includes('/api/admin/media-observability?')) requests.push(request.url()); });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/admin/plugin-observability?window=336');
+  await page.goto('/admin/media-observability?window=336');
   await expect(page.locator('[data-ui="admin-observation-window"]').getByRole('button', { name: /^14 天$|^14 days$/i })).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(() => requests.some(url => url.includes('window_hours=336'))).toBe(true);
   const nav = page.locator('[data-ui="admin-observability-tabs"]');
-  await expect(nav.getByRole('link')).toHaveCount(4);
+  await expect(nav.getByRole('link')).toHaveCount(3);
   for (const link of await nav.getByRole('link').all()) {
     const box = await link.boundingBox();
     expect(box).not.toBeNull();
@@ -241,9 +231,9 @@ test('observation navigation wraps on mobile and remains keyboard reachable', as
   }
   await nav.getByRole('link').first().focus();
   await page.keyboard.press('Tab');
-  await expect(nav.locator('a[href^="/admin/plugin-observability"]')).toBeFocused();
+  await expect(nav.locator('a[href^="/admin/media-observability"]')).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.screenshot({ path: testInfo.outputPath('plugin-navigation-mobile.png'), fullPage: true });
+  await page.screenshot({ path: testInfo.outputPath('media-navigation-mobile.png'), fullPage: true });
 });
 
 test('diagnostic pages share visible entrances and retain an owning parent', async ({ page }, testInfo) => {
@@ -277,31 +267,6 @@ test('audit navigation translates supported site scope and exposes a return entr
   await expect(nav.locator('a[href^="/admin/agent-feedback"]')).toHaveAttribute('href', '/admin/agent-feedback?window=24&site=site_mvp');
 });
 
-test('plugin navigation stays available on a load error and explains short-window transitions', async ({ page }) => {
-  await navigationMocks(page);
-  await page.route('**/api/admin/plugin-observability?*', route => route.fulfill({ status: 503, json: {} }));
-  await page.goto('/admin/plugin-observability?window=24');
-  await expect(page.locator('main').getByRole('alert')).toBeVisible();
-  const nav = page.locator('[data-ui="admin-observability-tabs"]');
-  await expect(nav).toBeVisible();
-  await expect(nav.locator('a[href^="/admin/media-observability"]')).toHaveAttribute('title', /近 14 天|last 14 days/);
-  await expect(nav.locator('a[href^="/admin/media-observability"]')).toHaveAttribute('href', '/admin/media-observability?window=336');
-  const change = nav.locator('[data-ui="admin-navigation-scope-change"]').first();
-  await expect(change).toContainText(/近 14 天|Last 14 days/);
-  await change.getByRole('button').focus();
-  await expect(page.getByRole('tooltip')).toContainText(/不支持当前时间窗|does not support the current window/);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByRole('tooltip')).toBeVisible();
-  await expect.poll(() => page.getByRole('tooltip').evaluate(element => {
-    const rect = element.getBoundingClientRect();
-    return rect.left >= 0 && rect.right <= window.innerWidth;
-  })).toBe(true);
-  await page.setViewportSize({ width: 1440, height: 1050 });
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('tooltip')).toHaveCount(0);
-  await change.getByRole('button').click();
-  await expect(page.getByRole('tooltip')).toBeVisible();
-});
 
 async function expectWholePageFits(page: Page) {
   await expect.poll(() => page.evaluate(() => ({
@@ -314,7 +279,7 @@ async function expectWholePageFits(page: Page) {
 test('every observation and diagnostic page fits the whole narrow viewport', async ({ page }, testInfo) => {
   await navigationMocks(page);
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const route of ['/admin/usage-statistics', '/admin/plugin-observability', '/admin/media-observability', '/admin/vector-observability', '/admin/audit', '/admin/agent-feedback', '/admin/troubleshooting']) {
+  for (const route of ['/admin/usage-statistics', '/admin/media-observability', '/admin/vector-observability', '/admin/audit', '/admin/agent-feedback', '/admin/troubleshooting']) {
     const endpoint = route === '/admin/audit' ? '/api/admin/audit-events'
           : route.includes('usage-statistics') || route === '/admin/troubleshooting' ? '/api/admin/runtime-telemetry'
             : `/api${route}`;
@@ -335,12 +300,11 @@ test('summary windows match controls, URL and requests while runtime keeps 90 da
   for (const [route, endpoint] of [
     ['/admin/media-observability', '/api/admin/media-observability'],
     ['/admin/vector-observability', '/api/admin/vector-observability'],
-    ['/admin/plugin-observability', '/api/admin/plugin-observability'],
   ]) {
     requests.length = 0;
     await page.goto(`${route}${route.includes('?') ? '&' : '?'}window=2160`);
     await expect(page).toHaveURL(/window=720$/);
-    const controls = route.includes('plugin-observability') ? page : page.locator('[data-ui="admin-observation-window"]');
+    const controls = page.locator('[data-ui="admin-observation-window"]');
     await expect(controls.getByRole('button', { name: /^(近 )?30 天$|^(Last )?30 days$/i })).toHaveAttribute('aria-pressed', 'true');
     await expect(controls.getByRole('button', { name: /90 天|90 days/i })).toHaveCount(0);
     await expect.poll(() => requests.some(url => url.includes(`${endpoint}?`) && url.includes('window_hours=720'))).toBe(true);
@@ -361,7 +325,7 @@ test('diagnostics returns to runtime observation without dropping the supported 
   await observation.click();
   await expect(page).toHaveURL(/\/admin\/usage-statistics\?window=2160.*site=site_mvp&function=text/);
   const nav = page.locator('[data-ui="admin-observability-tabs"]');
-  for (const route of ['/admin/plugin-observability', '/admin/media-observability', '/admin/vector-observability']) {
+  for (const route of ['/admin/media-observability', '/admin/vector-observability']) {
     await expect(nav.locator(`a[href^="${route}"]`)).toHaveAttribute('href', `${route}?window=720&site=site_mvp`);
   }
   await expect(nav.locator('a[href*="view=quality"]')).toHaveCount(0);
@@ -418,3 +382,27 @@ test('all six Admin families use one centered PC header navigation without utili
   await expect(page.getByRole('dialog', { name: /Quick switcher/i })).toBeVisible();
   await page.keyboard.press('Escape');
 });
+
+for (const width of [1440, 1056]) {
+  test(`retired plugin dashboard preserves only record scope at ${width}`, async ({ page }, testInfo) => {
+    await navigationMocks(page);
+    await page.setViewportSize({ width, height: 960 });
+    const requests: string[] = [];
+    page.on('request', request => requests.push(request.url()));
+    await page.goto('/admin/plugin-observability?window=72&site=site_mvp&plugin=npcink-cloud-addon&return_to=bad');
+    await expect(page.locator('[data-ui="usage-all-plugin-records"]')).toBeVisible();
+    await expect(page).not.toHaveURL(/return_to/);
+    await expect.poll(() => requests.some(url => url.includes('/plugin-observability/history?'))).toBe(true);
+    const query = new URL(requests.find(url => url.includes('/plugin-observability/history?'))!).searchParams;
+    expect(Object.fromEntries(query)).toMatchObject({ window_hours: '72', site_id: 'site_mvp', plugin_slug: 'npcink-cloud-addon', record_scope: 'all' });
+    expect(requests.some(url => url.includes('/api/admin/plugin-observability?') || url.includes('/api/admin/runtime-telemetry?'))).toBe(false);
+    await expect(page.locator('[data-ui="admin-observability-tabs"] a')).toHaveCount(3);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    const active = page.locator('[data-ui="admin-observability-tabs"] [aria-current="page"]');
+    await expect(active).toHaveAttribute('href', '/admin/usage-statistics?group=plugins&window=72&site=site_mvp&records=all&plugin=npcink-cloud-addon');
+    await expect(page.locator('[data-ui="admin-observation-window"] [aria-pressed="true"]')).toHaveText(/3/);
+    await page.screenshot({ animations: 'disabled', path: testInfo.outputPath(`records-${width}.png`), fullPage: true });
+    await page.getByRole('link', { name: /Back to activity records|返回运行记录/ }).click();
+    await expect.poll(() => requests.some(url => url.includes('record_scope=operational'))).toBe(true);
+  });
+}

@@ -67,18 +67,8 @@ export const FAMILY_SOURCES = {
     'src/app/admin/accounts/page.tsx, [accountId]/page.tsx, CustomerAccessPanel.tsx; identity_relationship_state enum from backend accounts',
   'admin.accounts.directory_identity_':
     'src/app/admin/accounts/page.tsx; compact directory labels over the backend identity_relationship_state enum',
-  'admin.plugin_obs_action_':
-    'src/app/admin/plugin-observability/page.tsx attentionActionLabel; bounded AttentionStateAction values (acknowledge/mute/...)',
   'admin.plans.state_':
     'src/app/admin/plans/page.tsx; plan state values from backend plans directory',
-  'admin.plugin_obs_attention_':
-    'src/app/admin/plugin-observability/page.tsx attentionCopy; field title/detail with suffixes from attentionCodeSuffix over backend plugin_observability.* attention codes, plus *_default',
-  'admin.plugin_obs_col_':
-    'src/app/admin/plugin-observability/page.tsx; problem/site table column key arrays',
-  'admin.plugin_obs_severity_':
-    'src/app/admin/plugin-observability/page.tsx; item.severity from backend attention items',
-  'admin.plugin_obs_workflow_':
-    'src/app/admin/plugin-observability/page.tsx; item.workflowStatus from backend attention items',
   'admin.subscriptions.risk_':
     'src/app/admin/subscriptions/page.tsx; ALLOWED_RISK_LEVELS values from backend operator risk levels',
   'admin.subscription_detail.site_issue_':

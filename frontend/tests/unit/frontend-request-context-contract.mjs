@@ -7,7 +7,6 @@ const FRONTEND_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const readSource = (path) => readFileSync(resolve(FRONTEND_ROOT, path), 'utf8');
 
 const layoutSource = readSource('src/app/admin/layout.tsx');
-const pluginSource = readSource('src/app/admin/plugin-observability/page.tsx');
 const troubleshootingSource = readSource('src/app/admin/troubleshooting/page.tsx');
 const exactRunSource = readSource('src/features/admin/observability/useRuntimeRunEvidence.ts');
 
@@ -23,7 +22,6 @@ assert.match(
 );
 
 for (const [label, source] of [
-  ['plugin observability', pluginSource],
 ]) {
   assert.match(
     source,

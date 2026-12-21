@@ -10,12 +10,8 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from app.core.db import get_session
 from app.core.models import (
-    PluginObservabilityAttentionState,
     PluginObservabilityEvent,
-    RunRecord,
-    Site,
 )
-from app.domain.observability.plugin_event_filters import plugin_event_category_conditions
 from app.domain.observability.plugin_event_projection import (
     _attention_key as _attention_key_value,
 )
@@ -366,16 +362,11 @@ class PluginObservabilityService:
                 else EXPECTED_PLUGIN_SLUGS
             ),
         )
-        attention, attention_workflow = self._apply_attention_states(
-            attention,
-            current_time=current_time,
-        )
         digest = self._build_digest(
             totals=totals,
             plugins=plugins,
             errors=errors,
             attention=attention,
-            attention_workflow=attention_workflow,
             window_hours=bounded_hours,
         )
         return {
@@ -389,7 +380,11 @@ class PluginObservabilityService:
             "totals": totals,
             "health": health,
             "attention": attention,
-            "attention_workflow": attention_workflow,
+            # Keep the signed site summary shape, never consult retired operator state.
+            "attention_workflow": {
+                "active": len(attention), "total": len(attention),
+                "needs_attention": len(attention), "acknowledged": 0, "muted": 0, "resolved": 0,
+            },
             "digest": digest,
             "plugins": plugins,
             "timeline": timeline,
@@ -420,399 +415,6 @@ class PluginObservabilityService:
             "retention_days": bounded_days,
             "cutoff_at": self._format_datetime(cutoff_at),
         }
-
-    def get_admin_summary(
-        self,
-        *,
-        window_hours: int = 24,
-        site_id: str = "",
-        plugin_slug: str = "",
-        record_scope: str = "all",
-        activity_category: str = "all",
-        now: datetime | None = None,
-    ) -> dict[str, object]:
-        current_time = (now or datetime.now(UTC)).astimezone(UTC)
-        bounded_hours = min(720, max(1, int(window_hours or 24)))
-        start_at = current_time - timedelta(hours=bounded_hours)
-
-        if record_scope not in {"all", "operational", "test"}:
-            raise ValueError("unsupported plugin record scope")
-
-        with get_session(self.database_url) as session:
-            base_conditions: list[SQLAFilter] = [
-                PluginObservabilityEvent.received_at >= start_at,
-                PluginObservabilityEvent.received_at <= current_time,
-            ]
-            if site_id:
-                base_conditions.append(PluginObservabilityEvent.site_id == site_id)
-            if plugin_slug:
-                base_conditions.append(PluginObservabilityEvent.plugin_slug == plugin_slug)
-
-            # The two-site validation emits this explicit marker. Do not infer
-            # test data from arbitrary plugin names or exclude unknown plugins.
-            test_event = (
-                PluginObservabilityEvent.event_kind == "validation.technical_monitoring_only"
-            )
-            if record_scope == "operational":
-                base_conditions.append(~test_event)
-            elif record_scope == "test":
-                base_conditions.append(test_event)
-
-            totals_row = session.execute(
-                select(
-                    func.count(PluginObservabilityEvent.id),
-                    func.sum(
-                        case(
-                            (PluginObservabilityEvent.status.in_(("error", "failed")), 1),
-                            else_=0,
-                        )
-                    ),
-                    func.avg(_connection_health_latency_ms()),
-                    func.max(PluginObservabilityEvent.received_at),
-                ).where(*base_conditions)
-            ).one()
-
-            active_site_count = (
-                session.execute(
-                    select(func.count(func.distinct(PluginObservabilityEvent.site_id))).where(
-                        *base_conditions
-                    )
-                ).scalar()
-                or 0
-            )
-
-            active_plugin_count = (
-                session.execute(
-                    select(func.count(func.distinct(PluginObservabilityEvent.plugin_slug))).where(
-                        *base_conditions
-                    )
-                ).scalar()
-                or 0
-            )
-
-            plugin_rows = session.execute(
-                select(
-                    PluginObservabilityEvent.plugin_slug,
-                    func.count(PluginObservabilityEvent.id),
-                    func.sum(
-                        case(
-                            (PluginObservabilityEvent.status.in_(("error", "failed")), 1),
-                            else_=0,
-                        )
-                    ),
-                    func.avg(PluginObservabilityEvent.latency_ms),
-                    func.max(PluginObservabilityEvent.received_at),
-                )
-                .where(*base_conditions)
-                .group_by(PluginObservabilityEvent.plugin_slug)
-                .order_by(PluginObservabilityEvent.plugin_slug.asc())
-            ).all()
-
-            event_kind_rows = session.execute(
-                select(
-                    PluginObservabilityEvent.plugin_slug,
-                    PluginObservabilityEvent.event_kind,
-                    func.count(PluginObservabilityEvent.id),
-                    func.sum(
-                        case(
-                            (PluginObservabilityEvent.status.in_(("error", "failed")), 1),
-                            else_=0,
-                        )
-                    ),
-                    func.avg(PluginObservabilityEvent.latency_ms),
-                    func.max(PluginObservabilityEvent.received_at),
-                )
-                .where(*base_conditions)
-                .group_by(
-                    PluginObservabilityEvent.plugin_slug,
-                    PluginObservabilityEvent.event_kind,
-                )
-                .order_by(
-                    PluginObservabilityEvent.plugin_slug.asc(),
-                    PluginObservabilityEvent.event_kind.asc(),
-                )
-            ).all()
-
-            site_rows = session.execute(
-                select(
-                    PluginObservabilityEvent.site_id,
-                    Site.name,
-                    Site.site_url,
-                    func.count(PluginObservabilityEvent.id),
-                    func.sum(
-                        case(
-                            (PluginObservabilityEvent.status.in_(("error", "failed")), 1),
-                            else_=0,
-                        )
-                    ),
-                    func.avg(_connection_health_latency_ms()),
-                    func.count(func.distinct(PluginObservabilityEvent.plugin_slug)),
-                    func.max(PluginObservabilityEvent.received_at),
-                )
-                .select_from(PluginObservabilityEvent)
-                .outerjoin(Site, Site.site_id == PluginObservabilityEvent.site_id)
-                .where(*base_conditions)
-                .group_by(
-                    PluginObservabilityEvent.site_id,
-                    Site.name,
-                    Site.site_url,
-                )
-                .order_by(PluginObservabilityEvent.site_id.asc())
-            ).all()
-
-            # Reuse the bind: PostgreSQL requires the same GROUP BY expression.
-            error_code = func.coalesce(PluginObservabilityEvent.error_code, "")
-            error_rows = session.execute(
-                select(
-                    PluginObservabilityEvent.site_id,
-                    PluginObservabilityEvent.plugin_slug,
-                    PluginObservabilityEvent.event_kind,
-                    error_code,
-                    func.count(PluginObservabilityEvent.id),
-                    func.max(PluginObservabilityEvent.received_at),
-                )
-                .where(
-                    *base_conditions,
-                    PluginObservabilityEvent.status.in_(("error", "failed")),
-                )
-                .group_by(
-                    PluginObservabilityEvent.site_id,
-                    PluginObservabilityEvent.plugin_slug,
-                    PluginObservabilityEvent.event_kind,
-                    error_code,
-                )
-                .order_by(desc(func.count(PluginObservabilityEvent.id)))
-                .limit(25)
-            ).all()
-
-            recent_errors = list(
-                session.scalars(
-                    select(PluginObservabilityEvent)
-                    .where(
-                        *base_conditions,
-                        PluginObservabilityEvent.status.in_(("error", "failed")),
-                    )
-                    .order_by(PluginObservabilityEvent.received_at.desc())
-                    .limit(10)
-                )
-            )
-
-            activity_conditions = plugin_event_category_conditions(activity_category)
-            # Bounded, metadata-only join; a supplied correlation must not cross sites.
-            activity_rows = session.execute(
-                select(PluginObservabilityEvent, RunRecord)
-                .outerjoin(
-                    RunRecord,
-                    (RunRecord.run_id == PluginObservabilityEvent.correlation_id)
-                    & (RunRecord.site_id == PluginObservabilityEvent.site_id),
-                )
-                .where(*base_conditions, *activity_conditions)
-                .order_by(
-                    PluginObservabilityEvent.received_at.desc(),
-                    PluginObservabilityEvent.id.desc(),
-                )
-                .limit(50)
-            ).all()
-            recent_activity = [
-                {
-                    **self._admin_recent_error(event),
-                    "event_id": event.event_id or str(event.id),
-                    "captured_at": self._format_datetime(event.captured_at),
-                    "run": {
-                        "run_id": run.run_id,
-                        "status": run.status,
-                        "started_at": self._format_datetime(run.started_at),
-                        "finished_at": self._format_datetime(run.finished_at),
-                        "error_code": run.error_code or "",
-                    } if run is not None else None,
-                }
-                for event, run in activity_rows
-            ]
-
-            timeline = self._build_timeline(
-                session,
-                base_conditions=base_conditions,
-                start_at=start_at,
-                end_at=current_time,
-            )
-
-        events_total = int(totals_row[0] or 0)
-        error_total = int(totals_row[1] or 0)
-        ok_total = max(0, events_total - error_total)
-
-        plugins = self._build_plugin_summary(plugin_rows, event_kind_rows)
-
-        sites = []
-        for row in site_rows:
-            site_events_total = int(row[3] or 0)
-            site_error_total = int(row[4] or 0)
-            site_summary: dict[str, object] = {
-                "site_id": str(row[0] or ""),
-                "site_name": str(row[1] or ""),
-                "site_url": str(row[2] or ""),
-                "events_total": site_events_total,
-                "error_total": site_error_total,
-                "ok_total": max(0, site_events_total - site_error_total),
-                "success_rate": self._success_rate(site_events_total, site_error_total),
-                "avg_latency_ms": self._optional_avg(row[5]),
-                "plugin_count": self._coerce_int(row[6]),
-                "last_seen_at": self._format_datetime(row[7]),
-            }
-            site_summary["health"] = self._build_health(
-                events_total=site_events_total,
-                error_total=site_error_total,
-                avg_latency_ms=self._coerce_int(site_summary.get("avg_latency_ms")),
-                last_seen_at=str(site_summary["last_seen_at"]),
-                current_time=current_time,
-                window_hours=bounded_hours,
-            )
-            sites.append(site_summary)
-
-        errors: list[dict[str, object]] = []
-        for row in error_rows:
-            errors.append(
-                {
-                    "site_id": str(row[0] or "") or None,
-                    "plugin_slug": str(row[1] or ""),
-                    "event_kind": str(row[2] or ""),
-                    "error_code": str(row[3] or ""),
-                    "count": int(row[4] or 0),
-                    "last_seen_at": self._format_datetime(row[5]),
-                }
-            )
-
-        totals = {
-            "events_total": events_total,
-            "ok_total": ok_total,
-            "error_total": error_total,
-            "success_rate": self._success_rate(events_total, error_total),
-            "avg_latency_ms": self._optional_avg(totals_row[2]),
-            "last_seen_at": self._format_datetime(totals_row[3]),
-            "active_site_count": self._coerce_int(active_site_count),
-            "active_plugin_count": self._coerce_int(active_plugin_count),
-        }
-        health, attention = self._build_health_and_attention(
-            totals=totals,
-            plugins=plugins,
-            errors=errors,
-            current_time=current_time,
-            window_hours=bounded_hours,
-            include_missing_plugins="" == plugin_slug,
-            site_id=site_id or "",
-        )
-        attention, attention_workflow = self._apply_attention_states(
-            attention,
-            current_time=current_time,
-        )
-        digest = self._build_digest(
-            totals=totals,
-            plugins=plugins,
-            errors=errors,
-            attention=attention,
-            attention_workflow=attention_workflow,
-            window_hours=bounded_hours,
-        )
-
-        return {
-            "contract_version": "magick-plugin-observability-admin-summary-v1",
-            "record_scope": record_scope,
-            "generated_at": self._format_datetime(current_time),
-            "window": {
-                "hours": bounded_hours,
-                "start_at": self._format_datetime(start_at),
-                "end_at": self._format_datetime(current_time),
-            },
-            "totals": totals,
-            "health": health,
-            "attention": attention,
-            "attention_workflow": attention_workflow,
-            "digest": digest,
-            "plugins": plugins,
-            "sites": sites,
-            "timeline": timeline,
-            "errors": errors,
-            "recent_errors": [self._admin_recent_error(event) for event in recent_errors],
-            "recent_activity": recent_activity,
-            "recent_activity_limit": 50,
-            "activity_category": activity_category,
-        }
-
-    def update_attention_state(
-        self,
-        *,
-        attention_key: str,
-        attention_code: str,
-        action: str,
-        site_id: str = "",
-        plugin_slug: str = "",
-        event_kind: str = "",
-        error_code: str = "",
-        mute_hours: int = 24,
-        operator_note: str = "",
-        actor_ref: str = "internal",
-        now: datetime | None = None,
-    ) -> dict[str, object]:
-        current_time = (now or datetime.now(UTC)).astimezone(UTC)
-        normalized_action = str(action or "").strip().lower()
-        if normalized_action == "clear":
-            with get_session(self.database_url) as session:
-                state = session.scalar(
-                    select(PluginObservabilityAttentionState).where(
-                        PluginObservabilityAttentionState.attention_key == attention_key
-                    )
-                )
-                if state is not None:
-                    session.delete(state)
-                    session.commit()
-            return {
-                "attention_key": attention_key,
-                "workflow_status": "active",
-                "cleared": True,
-            }
-
-        workflow_status = ATTENTION_STATE_ACTIONS.get(normalized_action)
-        if workflow_status is None:
-            raise ValueError("unsupported attention state action")
-
-        bounded_mute_hours = min(720, max(1, int(mute_hours or 24)))
-        muted_until = (
-            current_time + timedelta(hours=bounded_mute_hours)
-            if workflow_status == "muted"
-            else None
-        )
-
-        with get_session(self.database_url) as session:
-            state = session.scalar(
-                select(PluginObservabilityAttentionState).where(
-                    PluginObservabilityAttentionState.attention_key == attention_key
-                )
-            )
-            if state is None:
-                state = PluginObservabilityAttentionState(
-                    attention_key=attention_key,
-                    attention_code=attention_code,
-                    site_id=site_id or None,
-                    plugin_slug=plugin_slug or None,
-                    event_kind=event_kind or None,
-                    error_code=error_code or None,
-                    workflow_status=workflow_status,
-                    muted_until=muted_until,
-                    operator_note=operator_note or None,
-                    actor_ref=actor_ref or None,
-                )
-                session.add(state)
-            else:
-                state.attention_code = attention_code or state.attention_code
-                state.site_id = site_id or state.site_id
-                state.plugin_slug = plugin_slug or state.plugin_slug
-                state.event_kind = event_kind or state.event_kind
-                state.error_code = error_code or state.error_code
-                state.workflow_status = workflow_status
-                state.muted_until = muted_until
-                state.operator_note = operator_note or None
-                state.actor_ref = actor_ref or state.actor_ref
-            session.commit()
-            return self._attention_state_summary(state, current_time=current_time)
 
     def _parse_datetime(self, value: object) -> datetime | None:
         return _parse_datetime_value(value)
@@ -1034,111 +636,6 @@ class PluginObservabilityService:
 
 
 
-    def _apply_attention_states(
-        self,
-        attention: list[dict[str, object]],
-        *,
-        current_time: datetime,
-    ) -> tuple[list[dict[str, object]], dict[str, object]]:
-        if not attention:
-            return attention, self._attention_workflow_summary(attention)
-
-        keys = [str(item.get("attention_key") or "") for item in attention]
-        keys = [key for key in keys if key]
-        if not keys:
-            return attention, self._attention_workflow_summary(attention)
-
-        with get_session(self.database_url) as session:
-            states = {
-                state.attention_key: state
-                for state in session.scalars(
-                    select(PluginObservabilityAttentionState).where(
-                        PluginObservabilityAttentionState.attention_key.in_(keys)
-                    )
-                )
-            }
-
-        resolved_attention = []
-        for item in attention:
-            attention_key = str(item.get("attention_key") or "")
-            state = states.get(attention_key)
-            workflow_status = "active"
-            if state is not None:
-                workflow_status = self._effective_workflow_status(
-                    state,
-                    current_time=current_time,
-                )
-                item["state"] = self._attention_state_summary(
-                    state,
-                    current_time=current_time,
-                )
-            item["workflow_status"] = workflow_status
-            resolved_attention.append(item)
-        return resolved_attention, self._attention_workflow_summary(resolved_attention)
-
-    def _effective_workflow_status(
-        self,
-        state: PluginObservabilityAttentionState,
-        *,
-        current_time: datetime,
-    ) -> str:
-        workflow_status = str(state.workflow_status or "active")
-        if workflow_status not in ATTENTION_WORKFLOW_STATUSES:
-            return "active"
-        if workflow_status == "muted":
-            muted_until = state.muted_until
-            if muted_until is None:
-                return "active"
-            normalized = (
-                muted_until.replace(tzinfo=UTC)
-                if muted_until.tzinfo is None
-                else muted_until.astimezone(UTC)
-            )
-            if normalized <= current_time:
-                return "active"
-        return workflow_status
-
-    def _attention_state_summary(
-        self,
-        state: PluginObservabilityAttentionState,
-        *,
-        current_time: datetime,
-    ) -> dict[str, object]:
-        return {
-            "attention_key": state.attention_key,
-            "attention_code": state.attention_code,
-            "workflow_status": self._effective_workflow_status(
-                state,
-                current_time=current_time,
-            ),
-            "stored_workflow_status": state.workflow_status,
-            "muted_until": self._format_datetime(state.muted_until),
-            "operator_note": state.operator_note or "",
-            "actor_ref": state.actor_ref or "",
-            "updated_at": self._format_datetime(state.updated_at),
-        }
-
-    def _attention_workflow_summary(
-        self,
-        attention: list[dict[str, object]],
-    ) -> dict[str, object]:
-        counts = {
-            "active": 0,
-            "acknowledged": 0,
-            "muted": 0,
-            "resolved": 0,
-        }
-        for item in attention:
-            status = str(item.get("workflow_status") or "active")
-            if status not in counts:
-                status = "active"
-            counts[status] += 1
-        return {
-            **counts,
-            "total": len(attention),
-            "needs_attention": counts["active"],
-        }
-
     def _build_digest(
         self,
         *,
@@ -1146,13 +643,12 @@ class PluginObservabilityService:
         plugins: list[dict[str, object]],
         errors: list[dict[str, object]],
         attention: list[dict[str, object]],
-        attention_workflow: dict[str, object],
         window_hours: int,
     ) -> dict[str, object]:
         events_total = self._coerce_int(totals.get("events_total"))
         error_total = self._coerce_int(totals.get("error_total"))
         success_rate = self._coerce_float(totals.get("success_rate"))
-        needs_attention = self._coerce_int(attention_workflow.get("needs_attention"))
+        needs_attention = len(attention)
         period_label = "weekly" if window_hours >= 168 else "daily"
         top_plugin_candidate = max(
             plugins,
@@ -1173,7 +669,7 @@ class PluginObservabilityService:
         elif needs_attention > 0:
             headline = f"{needs_attention} plugin monitoring item(s) need review."
         else:
-            headline = "Plugin monitoring has handled items in this window."
+            headline = "Plugin errors occurred in this window."
 
         bullets = [
             f"{events_total} metadata event(s), {error_total} error event(s).",
@@ -1191,14 +687,6 @@ class PluginObservabilityService:
                 f"{top_error.get('error_code')} "
                 f"({top_error.get('count')} occurrence(s))."
             )
-        if attention:
-            bullets.append(
-                "Current watch workflow: "
-                f"{attention_workflow.get('active', 0)} open, "
-                f"{attention_workflow.get('acknowledged', 0)} acknowledged, "
-                f"{attention_workflow.get('muted', 0)} muted."
-            )
-
         return {
             "period_label": period_label,
             "window_hours": window_hours,
@@ -1540,15 +1028,6 @@ class PluginObservabilityService:
             "route": event.route or "",
             "received_at": self._format_datetime(event.received_at),
         }
-
-    def _admin_recent_error(self, event: PluginObservabilityEvent) -> dict[str, object]:
-        return {
-            **self._recent_error(event),
-            "site_id": event.site_id,
-        }
-
-
-
 
     def _hour_floor(self, value: datetime) -> datetime:
         return _hour_floor_value(value)

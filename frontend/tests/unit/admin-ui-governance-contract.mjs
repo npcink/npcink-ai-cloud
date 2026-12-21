@@ -53,7 +53,6 @@ const unifiedOperationalHeaderSources = [
   ['usage statistics', 'src/app/admin/usage-statistics/page.tsx'],
   ['agent feedback', 'src/app/admin/agent-feedback/page.tsx'],
   ['media observability', 'src/app/admin/media-observability/page.tsx'],
-  ['plugin observability', 'src/app/admin/plugin-observability/page.tsx'],
   ['vector observability', 'src/app/admin/vector-observability/page.tsx'],
 ].map(([name, path]) => [name, readFileSync(fromFrontendRoot(path), 'utf8')]);
 

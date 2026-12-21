@@ -101,18 +101,6 @@
         ],
         "browserSpec": "tests/e2e/admin-usage-statistics.spec.ts"
       },
-      "/admin/plugin-observability": {
-        "pageModel": "diagnostic",
-        "riskTier": "material",
-        "workingSurface": "[data-ui=\"plugin-problems\"]",
-        "requiredStates": [
-          "ready",
-          "selected",
-          "partial_error",
-          "disclosure"
-        ],
-        "browserSpec": "tests/e2e/admin-plugin-observability-v2.spec.ts"
-      },
       "/admin/ai-resources": {
         "pageModel": "queue",
         "riskTier": "material",
@@ -258,7 +246,6 @@
     "/admin/runtime-profiles": "configuration",
     "/admin/troubleshooting": "diagnostic",
     "/admin/audit": "diagnostic",
-    "/admin/plugin-observability": "diagnostic",
     "/admin/media-observability": "diagnostic",
     "/admin/vector-observability": "diagnostic",
     "/admin/agent-feedback": "diagnostic",

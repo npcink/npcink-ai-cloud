@@ -7,7 +7,6 @@ const scaffoldSource = readFileSync(fromFrontendRoot('src/components/backoffice/
 const overviewSource = readFileSync(fromFrontendRoot('src/app/admin/page.tsx'), 'utf8');
 const accountDetailSource = readFileSync(fromFrontendRoot('src/app/admin/accounts/[accountId]/page.tsx'), 'utf8');
 const accessPanelSource = readFileSync(fromFrontendRoot('src/features/admin/accounts/CustomerAccessPanel.tsx'), 'utf8');
-const pluginSource = readFileSync(fromFrontendRoot('src/app/admin/plugin-observability/page.tsx'), 'utf8');
 const mediaSource = readFileSync(fromFrontendRoot('src/app/admin/media-observability/page.tsx'), 'utf8');
 const vectorSource = readFileSync(fromFrontendRoot('src/app/admin/vector-observability/page.tsx'), 'utf8');
 const feedbackSource = readFileSync(fromFrontendRoot('src/app/admin/agent-feedback/page.tsx'), 'utf8');
@@ -148,7 +147,6 @@ assert.match(
 );
 
 const diagnosticSources = [
-  ['plugin observability', pluginSource],
   ['media observability', mediaSource],
   ['vector observability', vectorSource],
   ['agent feedback', feedbackSource],

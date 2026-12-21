@@ -7,8 +7,7 @@ export const PLUGIN_EVENT_FALLBACK: PluginEventLabel = {
 
 /**
  * Human-readable labels for known plugin observability event kinds.
- * Shared by the plugin observability recent list and PluginHistory so the
- * two surfaces do not drift. Unknown kinds use PLUGIN_EVENT_FALLBACK as the
+ * Unknown kinds use PLUGIN_EVENT_FALLBACK as the
  * primary title; callers should keep the raw event kind as secondary meta.
  */
 export const PLUGIN_EVENT_LABELS: Record<string, PluginEventLabel> = {
@@ -49,19 +48,6 @@ export function isKnownPluginEvent(code: string): boolean {
 
 export function pluginEventLabel(code: string, locale: string): string {
   const key = (code || '').trim();
-  const entry = key && PLUGIN_EVENT_LABELS[key] ? PLUGIN_EVENT_LABELS[key] : PLUGIN_EVENT_FALLBACK;
+  const entry = isKnownPluginEvent(key) ? PLUGIN_EVENT_LABELS[key] : PLUGIN_EVENT_FALLBACK;
   return locale === 'zh-CN' ? entry.zh : entry.en;
-}
-
-export function pluginEventDisplay(code: string, locale: string): {
-  title: string;
-  kind: string;
-  known: boolean;
-} {
-  const kind = (code || '').trim();
-  return {
-    title: pluginEventLabel(kind, locale),
-    kind,
-    known: isKnownPluginEvent(kind),
-  };
 }

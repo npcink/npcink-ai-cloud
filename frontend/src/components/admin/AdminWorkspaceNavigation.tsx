@@ -43,12 +43,14 @@ export function AdminWorkspaceNavigation() {
         const active = observation
           ? pathname === item.href
           : matchesRoute(item.href, pathname);
+        const pluginRecords = active && item.href === '/admin/usage-statistics' && params.get('group') === 'plugins';
+        const destination = pluginRecords ? `${item.href}?group=plugins` : item.href;
         return (
           <span key={item.href} className="inline-flex shrink-0 items-center">
             <Link
-              href={observation || diagnostic ? adminScopedNavigationHref(item.href, params) : item.href}
+              href={observation || diagnostic ? adminScopedNavigationHref(destination, params) : item.href}
               aria-current={active ? 'page' : undefined}
-              title={observation || diagnostic ? adminNavigationWindowHint(item.href, params, locale) : undefined}
+              title={observation || diagnostic ? adminNavigationWindowHint(destination, params, locale) : undefined}
               className={cn(
                 'inline-flex min-h-[var(--admin-compact-control-height)] items-center whitespace-nowrap border-b-2 px-2.5 py-1.5 text-sm font-semibold transition',
                 active
@@ -58,7 +60,7 @@ export function AdminWorkspaceNavigation() {
             >
               {t(item.labelKey, {}, item.fallback)}
             </Link>
-            {observation || diagnostic ? <AdminNavigationScopeHint href={item.href} params={params} /> : null}
+            {observation || diagnostic ? <AdminNavigationScopeHint href={destination} params={params} /> : null}
           </span>
         );
       })}

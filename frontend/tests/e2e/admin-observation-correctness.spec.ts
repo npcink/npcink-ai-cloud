@@ -112,47 +112,6 @@ test('media preserves requested run, normal success tone and delivery in empty h
   await capture(page, testInfo.outputPath('media-empty-900.png'));
 });
 
-test('plugin problem history keeps exact conditions through paging and links the same run', async ({ page }, testInfo) => {
-  await installAdminMocks(page);
-  const summaries: URL[] = [];
-  await page.route('**/api/admin/plugin-observability?*', route => {
-    summaries.push(new URL(route.request().url()));
-    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buildAdminApiEnvelope({ generated_at, window,
-      totals: { events_total: 80, error_total: 32 }, sites: [{ site_id: 'site_mvp', events_total: 80, error_total: 32 }],
-      errors: [{ site_id: 'site_mvp', plugin_slug: 'npcink-cloud-addon', event_kind: 'unknown.event', error_code: 'unknown.reason', count: 32, last_seen_at: generated_at }], recent_activity: [],
-    })) });
-  });
-  const historyRequests: URL[] = [];
-  await page.route('**/api/admin/plugin-observability/history?*', route => {
-    const url = new URL(route.request().url()); historyRequests.push(url);
-    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buildAdminApiEnvelope({ items: [{ id: Number(url.searchParams.get('page')), event_id: 'fixture-event', site_id: 'site_mvp', plugin_slug: 'npcink-cloud-addon', event_kind: 'unknown.event', error_code: 'unknown.reason', status: 'failed', received_at: generated_at, run_id: 'target-run' }], page: Number(url.searchParams.get('page')), pages: 2, total: 32, totals: { events: 32, failed: 32, succeeded: 0 }, snapshot: { at: generated_at, id: 80 } })) });
-  });
-  await reply(page, '**/api/admin/runtime-telemetry/runs?*', buildRuntimeRunsFixture({ items: [{ run_id: 'target-run', site_id: 'site_mvp', ability_name: 'fixture-ability', ability_family: 'text', profile_id: 'text.ai', status: 'failed', error_code: 'unknown.reason', started_at: generated_at, finished_at: generated_at, duration_ms: 1, provider_call_count: 0, has_meter_event: false }] }));
-  await page.goto('/admin/plugin-observability?window=720');
-  const problems = page.locator('[data-ui="plugin-problems"]');
-  await expect(problems).toContainText(/未归类错误|Unclassified errors/);
-  await expect(problems).not.toContainText('unknown.reason');
-  await expect(problems).not.toContainText('unknown.event');
-  await page.getByText(/近期上报样本与关联运行|Recent report sample and linked runs/, {exact:true}).click();
-  await page.getByLabel(/近期事件类别|Recent event category/).selectOption('activity');
-  await expect.poll(() => summaries.at(-1)?.searchParams.get('activity_category')).toBe('activity');
-  expect(historyRequests).toHaveLength(0);
-  await problems.getByRole('button', { name: /排查|Inspect/ }).click();
-  const history = page.locator('[data-ui="usage-recent-activity"]').filter({ hasText: /此问题的留存记录|Retained records for this problem/ });
-  await expect(history).toContainText('unknown.reason');
-  await history.getByRole('button', { name: /下一页|Next/ }).click();
-  await expect.poll(() => historyRequests.at(-1)?.searchParams.get('page')).toBe('2');
-  const params = historyRequests.at(-1)!.searchParams;
-  for (const [key, value] of Object.entries({ site_id: 'site_mvp', plugin_slug: 'npcink-cloud-addon', event_kind: 'unknown.event', error_code: 'unknown.reason', status: 'failed', snapshot_id: '80' })) expect(params.get(key)).toBe(value);
-  await capture(page, testInfo.outputPath('plugin-problem-1440.png'));
-  await history.getByRole('link', { name: /查看此运行|Inspect this run/ }).click();
-  await expect(page).toHaveURL(/run_id=target-run/);
-  await expect(page.locator('[data-ui="runtime-exact-run"]')).toContainText('fixture-ability');
-  await page.reload();
-  await expect(page.locator('[data-ui="runtime-exact-run"]')).toContainText('fixture-ability');
-  await capture(page, testInfo.outputPath('exact-run-1440.png'));
-});
-
 test('exact run lookup distinguishes absent evidence from source failure', async ({ page }) => {
   await installAdminMocks(page);
   let fail = false;

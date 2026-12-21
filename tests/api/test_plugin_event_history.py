@@ -203,12 +203,6 @@ def test_exact_problem_filter_keeps_older_records_and_missing_codes(tmp_path: Pa
     missing = client.get(PATH, params={**query, "error_code": ""}, headers=HEADERS).json()["data"]
     assert missing["total"] == 2
     assert {item["event_id"] for item in missing["items"]} == {"event-3", "event-6"}
-    summary = client.get(
-        "/internal/admin/v1/plugin-observability", params={"window_hours": 720},
-        headers=HEADERS,
-    ).json()["data"]
-    missing_groups = [item for item in summary["errors"] if not item["error_code"]]
-    assert len(missing_groups) == 1 and missing_groups[0]["count"] == 2
     assert client.get(PATH, params={**query, "site_id": "other-site"}, headers=HEADERS).json()[
         "data"
     ]["items"] == []
@@ -229,14 +223,10 @@ def test_event_category_filters_before_limits_and_preserves_totals(tmp_path: Pat
                 status="ok", received_at=now,
             ))
         session.commit()
-    path = "/internal/admin/v1/plugin-observability"
-    all_data = client.get(path, params={"window_hours": 720}, headers=HEADERS).json()["data"]
-    activity = client.get(path, params={"window_hours": 720, "activity_category": "activity"},
-                          headers=HEADERS).json()["data"]
-    assert len(all_data["recent_activity"]) == 50
-    assert len(activity["recent_activity"]) == 1
-    assert activity["recent_activity"][0]["event_id"] == "event-0"
-    assert activity["totals"] == all_data["totals"]
+    activity = client.get(PATH, params={"window_hours": 720, "event_category": "activity",
+                                       "view": "events"}, headers=HEADERS).json()["data"]
+    assert activity["totals"]["events"] == 1
+    assert activity["items"][0]["event_id"] == "event-0"
     history = client.get(PATH, params={"window_hours": 720, "event_category": "status"},
                          headers=HEADERS).json()["data"]
     assert history["totals"]["events"] == 60

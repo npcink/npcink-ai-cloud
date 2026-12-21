@@ -14,14 +14,12 @@ describe('Admin navigation scope contracts', () => {
     }
   });
 
-  it('respects plugin and feedback runtime limits and explains the changed scope', () => {
+  it('respects feedback runtime limits and explains the changed scope', () => {
     const source = new URLSearchParams('window=2160&site=site-a');
     for (const route of ['/admin/media-observability', '/admin/vector-observability']) {
       expect(new URL(adminScopedNavigationHref(route, source), 'https://example.com').searchParams.get('window')).toBe('720');
       expect(adminNavigationWindowHint(route, source, 'zh-CN')).toContain('近 30 天');
     }
-    expect(adminScopedNavigationHref('/admin/plugin-observability', source)).toBe('/admin/plugin-observability?window=720&site=site-a');
-    expect(adminNavigationWindowHint('/admin/plugin-observability', source, 'zh-CN')).toContain('近 30 天');
     expect(adminScopedNavigationHref('/admin/agent-feedback', source)).toBe('/admin/agent-feedback?window=168&site=site-a');
     expect(adminNavigationWindowHint('/admin/agent-feedback', source, 'en')).toContain('last 7 days');
     expect(adminScopedNavigationHref('/admin/agent-feedback', new URLSearchParams())).toBe('/admin/agent-feedback?window=24');
@@ -38,33 +36,29 @@ describe('Admin navigation scope contracts', () => {
 
   it('keeps supported legacy windows and identifies an adjusted destination', () => {
     const source = new URLSearchParams('window=24');
-    expect(adminScopedNavigationHref('/admin/plugin-observability', source)).toBe('/admin/plugin-observability?window=24');
-    expect(adminNavigationWindowAdjusted('/admin/plugin-observability', source)).toBe(false);
     expect(adminScopedNavigationHref('/admin/media-observability', source)).toBe('/admin/media-observability?window=336');
     expect(adminNavigationWindowAdjusted('/admin/media-observability', source)).toBe(true);
     expect(adminNavigationWindowAdjusted('/admin/audit', source)).toBe(false);
   });
 
   it('ignores invalid windows and unrelated external-looking parameters', () => {
-    expect(adminScopedNavigationHref('/admin/plugin-observability', new URLSearchParams('window=999999&return_to=https://evil.example&focus=secret')))
-      .toBe('/admin/plugin-observability?window=24');
+    expect(adminScopedNavigationHref('/admin/usage-statistics?group=plugins', new URLSearchParams('window=999999&return_to=https://evil.example&focus=secret')))
+      .toBe('/admin/usage-statistics?group=plugins&window=336');
   });
 
   it.each([null, '', 'invalid', '999999'])('uses the destination default for an absent or invalid window (%s)', raw => {
     const source = new URLSearchParams({ site: 'site-a' });
     if (raw !== null) source.set('window', raw);
-    expect(adminScopedNavigationHref('/admin/plugin-observability', source)).toBe('/admin/plugin-observability?window=24&site=site-a');
     expect(adminScopedNavigationHref('/admin/agent-feedback', source)).toBe('/admin/agent-feedback?window=24&site=site-a');
     expect(adminScopedNavigationHref('/admin/troubleshooting', source)).toBe('/admin/troubleshooting?window=336&site=site-a');
   });
 
   it('preserves an explicitly chosen 14-day plugin window', () => {
-    expect(adminScopedNavigationHref('/admin/plugin-observability', new URLSearchParams('window=336&site=site-a')))
-      .toBe('/admin/plugin-observability?window=336&site=site-a');
+    expect(adminScopedNavigationHref('/admin/usage-statistics?group=plugins', new URLSearchParams('window=336&site=site-a')))
+      .toBe('/admin/usage-statistics?group=plugins&window=336&site=site-a');
   });
 
   it('assigns evidence pages to the correct parent without claiming unrelated routes', () => {
-    expect(adminSecondaryParentHref('/admin/plugin-observability')).toBe('/admin/usage-statistics');
     for (const route of ['/admin/audit', '/admin/agent-feedback']) {
       expect(adminSecondaryParentHref(route)).toBe('/admin/troubleshooting');
     }
@@ -91,8 +85,6 @@ describe('Observation capability choices', () => {
     expect(normalizeObservationWindow('2160', 336, 'pluginHistory')).toBe(2160);
   });
   it('uses each consumer default and narrows known incompatible legacy windows', () => {
-    expect(normalizeObservationWindow(null, undefined, 'plugin')).toBe(24);
-    expect(normalizeObservationWindow('2160', 24, 'plugin')).toBe(720);
     expect(normalizeObservationWindow('336', 24, 'feedback')).toBe(168);
     expect(normalizeObservationWindow('24', 336, 'media')).toBe(336);
   });

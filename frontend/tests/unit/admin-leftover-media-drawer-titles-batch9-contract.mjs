@@ -9,7 +9,6 @@ const metadataSource = readFileSync(fromFrontendRoot('src/components/backoffice/
 const inspectorSource = readFileSync(fromFrontendRoot('src/components/admin/AdminInspectorDrawer.tsx'), 'utf8');
 const scaffoldSource = readFileSync(fromFrontendRoot('src/components/backoffice/BackofficeScaffold.tsx'), 'utf8');
 const mediaSource = readFileSync(fromFrontendRoot('src/app/admin/media-observability/page.tsx'), 'utf8');
-const pluginSource = readFileSync(fromFrontendRoot('src/app/admin/plugin-observability/page.tsx'), 'utf8');
 const loginSource = readFileSync(fromFrontendRoot('src/app/admin/login/page.tsx'), 'utf8');
 const siteSource = readFileSync(fromFrontendRoot('src/app/admin/site-compliance/page.tsx'), 'utf8');
 const subscriptionSource = readFileSync(fromFrontendRoot('src/app/admin/subscriptions/[subscriptionId]/page.tsx'), 'utf8');
@@ -120,11 +119,6 @@ assert.match(
   mediaSource,
   /<h2 id="media-failure-heading"[^>]*>\{isEmpty\s*\? t\('admin\.media_obs\.empty_title'/,
   'empty derivative history replaces the queue heading without a second panel'
-);
-assert.match(
-  pluginSource,
-  /<AdminInspectorDrawer[^>]*title=\{t\('admin\.plugin_obs_more'\)/,
-  'plugin reminders drawer still uses the shared inspector drawer title'
 );
 
 assert.match(loginSource, /text-\[length:var\(--admin-font-title\)\]/, 'login page title uses the default admin title token (unparked in batch 18)');

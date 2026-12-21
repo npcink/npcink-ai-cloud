@@ -2210,16 +2210,6 @@ export async function installAdminMocks(
         snapshot: { at: '2026-10-07T06:00:00Z', id: 0 } });
       return;
     }
-    if (pathname === '/api/admin/plugin-observability' && route.request().method() === 'GET') {
-      await fulfillJson(route, {
-        generated_at: '2026-10-07T06:00:00Z',
-        window: { hours: Number(searchParams.get('window_hours') || 24), start_at: new Date(Date.parse('2026-10-07T06:00:00Z') - Number(searchParams.get('window_hours') || 24) * 3600000).toISOString(), end_at: '2026-10-07T06:00:00Z' },
-        totals: { events_total: 0, ok_total: 0, error_total: 0, success_rate: 0, avg_latency_ms: 0, active_site_count: 0, active_plugin_count: 0 },
-        health: { status: 'inactive', score: 0, summary: 'No plugin events in this window.', reasons: [] },
-        attention: [], timeline: [], sites: [], plugins: [], errors: [], recent_events: [],
-      });
-      return;
-    }
     if (pathname === '/api/admin/ai-resources' && route.request().method() === 'GET') {
       await fulfillJson(route, { surface: 'admin_ai_resources', connections: [], provider_model_health: { default_window_id: 'last_24h', windows: [{ window_id: 'last_24h', label: 'Last 24h', rows: [] }] }, capabilities: [], capability_matrix: [], runtime_resolution: [], feature_model_usage: [], runtime_profiles: [], boundary: { direct_wordpress_write: false, final_writes: 'excluded', secret_exposure: 'masked', not_a_control_plane: true } });
       return;

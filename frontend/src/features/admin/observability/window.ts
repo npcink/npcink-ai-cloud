@@ -9,11 +9,11 @@ export function observationCapability(href: string): ObservationCapability | nul
   const [route, query] = href.split('?');
   if (route === '/admin/usage-statistics') {
     const params = new URLSearchParams(query);
-    if (params.get('group') === 'plugins') return params.get('from') === 'plugin-observability' ? 'plugin' : 'pluginHistory';
+    if (params.get('group') === 'plugins') return 'pluginHistory';
     return 'runtime';
   }
   const routes: Record<string, ObservationCapability> = {
-    '/admin/troubleshooting': 'runtime', '/admin/plugin-observability': 'plugin',
+    '/admin/troubleshooting': 'runtime',
     '/admin/media-observability': 'media', '/admin/vector-observability': 'vector',
     '/admin/agent-feedback': 'feedback',
   };

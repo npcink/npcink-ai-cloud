@@ -251,7 +251,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
           labelKey: 'admin.nav_runtime_observation',
           fallback: 'Observability overview',
           collapsedLabel: 'US',
-          activePrefixes: ['/admin/usage-statistics', '/admin/plugin-observability', '/admin/media-observability', '/admin/vector-observability'],
+          activePrefixes: ['/admin/usage-statistics', '/admin/media-observability', '/admin/vector-observability'],
         },
         {
           href: '/admin/troubleshooting',
@@ -346,7 +346,6 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
         ]),
         ...withGroup('admin.nav_group_diagnostics', 'Diagnostics', [
           { href: '/admin/audit', labelKey: 'admin.audit_workspace.title', fallback: 'Audit Evidence', collapsedLabel: 'AE' },
-          { href: '/admin/plugin-observability', labelKey: 'admin.plugin_observability_title', fallback: 'Plugin Observability', collapsedLabel: 'PO' },
           { href: '/admin/media-observability', labelKey: 'admin.media_obs.title', fallback: 'Media Processing Observability', collapsedLabel: 'MO' },
           { href: '/admin/vector-observability', labelKey: 'admin.vector_obs.title', fallback: 'Vector Observability', collapsedLabel: 'VO' },
           { href: '/admin/agent-feedback', labelKey: 'admin.agent_feedback.title', fallback: 'Agent Feedback Quality', collapsedLabel: 'AF' },

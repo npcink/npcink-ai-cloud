@@ -15,6 +15,9 @@
   },
   "pluginHistory": {
     "hours": [
+      24,
+      72,
+      168,
       336,
       720,
       2160
@@ -26,22 +29,6 @@
     "runtimeSource": "app/domain/observability/plugin_event_history.py",
     "runtimeFunction": "get_plugin_event_history",
     "runtimeMaxHours": null
-  },
-  "plugin": {
-    "hours": [
-      24,
-      72,
-      168,
-      336,
-      720
-    ],
-    "defaultHours": 24,
-    "apiFunction": "get_admin_plugin_observability",
-    "queryParameter": "window_hours",
-    "unitsPerHour": 1,
-    "runtimeSource": "app/domain/observability/plugin_events.py",
-    "runtimeFunction": "get_admin_summary",
-    "runtimeMaxHours": 720
   },
   "media": {
     "hours": [

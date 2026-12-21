@@ -95,7 +95,6 @@ from app.domain.model_capabilities.probes import (
 from app.domain.model_references import ModelReferenceError, ModelReferenceService
 from app.domain.observability.cli_events import EventDataset, event_page
 from app.domain.observability.plugin_event_history import get_plugin_event_history
-from app.domain.observability.plugin_events import PluginObservabilityService
 from app.domain.observability.service import ObservabilityService
 from app.domain.provider_connections.model_allowlist import (
     hosted_candidate_catalog_block,
@@ -690,18 +689,6 @@ class PaymentRefundSucceededPayload(BaseModel):
     provider_event_id: str = ""
     succeeded_at: datetime | None = None
     raw_event: dict[str, Any] = Field(default_factory=dict)
-
-
-class PluginAttentionStatePayload(BaseModel):
-    attention_key: str = Field(min_length=16, max_length=128)
-    attention_code: str = Field(default="", max_length=128)
-    action: str = Field(default="acknowledge", max_length=32)
-    site_id: str = Field(default="", max_length=191)
-    plugin_slug: str = Field(default="", max_length=64)
-    event_kind: str = Field(default="", max_length=96)
-    error_code: str = Field(default="", max_length=128)
-    mute_hours: int = Field(default=24, ge=1, le=720)
-    note: str = Field(default="", max_length=512)
 
 
 class ProviderConnectionPayload(BaseModel):
@@ -4102,35 +4089,6 @@ async def get_admin_plugin_history(
     )
 
 
-@admin_router.get("/plugin-observability")
-async def get_admin_plugin_observability(
-    request: Request,
-    window_hours: int = Query(default=24, ge=1, le=2160),
-    site_id: str = Query(default=""),
-    plugin_slug: str = Query(default=""),
-    activity_category: Literal["all", "activity", "status"] = Query(default="all"),
-    record_scope: Literal["all", "operational", "test"] = Query(default="all"),
-) -> Any:
-    auth = await authorize_internal_request(request, require_idempotency=False)
-    if auth is not None:
-        return auth
-    services = get_cloud_services(request)
-    service = PluginObservabilityService(services.settings.database_url)
-    result = service.get_admin_summary(
-        window_hours=window_hours,
-        site_id=site_id,
-        plugin_slug=plugin_slug,
-        record_scope=record_scope,
-        activity_category=activity_category,
-    )
-    return build_envelope(
-        status="ok",
-        message="plugin observability admin summary loaded",
-        data=result,
-        revision="m6",
-    )
-
-
 @admin_router.get("/media-observability")
 async def get_admin_media_observability(
     request: Request,
@@ -5962,48 +5920,6 @@ async def update_admin_hosted_runtime_profiles(
                 audit_state="persisted" if audit_event else "unavailable",
             ),
         ),
-        revision="m6",
-    )
-
-
-@admin_router.post("/plugin-observability/attention-state")
-async def update_admin_plugin_observability_attention_state(
-    request: Request,
-    payload: PluginAttentionStatePayload,
-) -> Any:
-    auth = await authorize_internal_request(request, require_idempotency=True)
-    if auth is not None:
-        return auth
-    services = get_cloud_services(request)
-    service = PluginObservabilityService(services.settings.database_url)
-    try:
-        result = service.update_attention_state(
-            attention_key=payload.attention_key.strip(),
-            attention_code=payload.attention_code.strip(),
-            action=payload.action.strip(),
-            site_id=payload.site_id.strip(),
-            plugin_slug=payload.plugin_slug.strip(),
-            event_kind=payload.event_kind.strip(),
-            error_code=payload.error_code.strip(),
-            mute_hours=payload.mute_hours,
-            operator_note=payload.note.strip(),
-            actor_ref="internal",
-        )
-    except ValueError:
-        return JSONResponse(
-            status_code=422,
-            content=build_envelope(
-                status="error",
-                error_code="plugin_observability.attention_action_invalid",
-                message="invalid plugin observability attention action",
-                trace_id=extract_trace_id(request.headers.get("traceparent", "")),
-                revision="m6",
-            ),
-        )
-    return build_envelope(
-        status="ok",
-        message="plugin observability attention state updated",
-        data=result,
         revision="m6",
     )
 

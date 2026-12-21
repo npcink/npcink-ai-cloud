@@ -26,9 +26,9 @@ export default function UsageStatisticsPage() {
   const params = useSearchParams();
   const hours = normalizeObservationWindow(params.get('window'), 336, observationCapability(`/admin/usage-statistics?${params}`) ?? 'runtime');
   const dimension = ['sites', 'functions', 'plugins'].includes(params.get('group') || '') ? params.get('group')! : 'sites';
-  const scopedPluginHistory = dimension === 'plugins' && params.get('from') === 'plugin-observability';
-  const pluginFilter = scopedPluginHistory ? params.get('plugin') || '' : '';
-  const recordScope = params.get('records') === 'test' ? 'test' : scopedPluginHistory && params.get('records') === 'all' ? 'all' : 'operational';
+  const pluginMode = dimension === 'plugins';
+  const pluginFilter = pluginMode ? params.get('plugin') || '' : '';
+  const recordScope = params.get('records') === 'test' ? 'test' : pluginMode && params.get('records') === 'all' ? 'all' : 'operational';
   const since = params.get('since') || '';
   const siteFilter = params.get('site') || '';
   const functionFilter = params.get('function') || '';
@@ -41,6 +41,7 @@ export default function UsageStatisticsPage() {
   const [referenceOpen, setReferenceOpen] = useState(false);
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
+    if (pluginMode) { setRuntime(null); setErrors([]); return; }
     const controller = new AbortController();
     setLoading(true); setRuntime(null); setErrors([]);
     void client.request<Runtime>(`/api/admin/runtime-telemetry?recent_minutes=${hours * 60}&limit=100${siteFilter ? `&site_id=${encodeURIComponent(siteFilter)}` : ''}${functionFilter ? `&capability=${encodeURIComponent(functionFilter)}` : ''}${since ? `&since=${encodeURIComponent(since)}` : ''}`, { signal: controller.signal }).then(response => {
@@ -48,14 +49,10 @@ export default function UsageStatisticsPage() {
     }).catch(() => { if (!controller.signal.aborted) setErrors(['runtime']); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [hours, refresh, siteFilter, functionFilter, since]);
+  }, [pluginMode, hours, refresh, siteFilter, functionFilter, since]);
   const filterHref = (key: string, value: string) => { const next = new URLSearchParams(params.toString()); if (value) next.set(key, value); else next.delete(key); if (key === 'group' && value === 'plugins') { next.delete('function'); next.delete('since'); } if (key !== 'page') next.delete('page'); return `/admin/usage-statistics?${next}`; };
   const stats = runtime?.usage_statistics;
   const number = (value: number | null | undefined, suffix = '') => value == null ? '—' : `${Number(value.toFixed(1)).toLocaleString()}${suffix}`;
-  const pluginMode = dimension === 'plugins';
-  const pluginObservationQuery = new URLSearchParams({ window: String(hours) });
-  if (siteFilter) pluginObservationQuery.set('site', siteFilter);
-  if (pluginFilter) pluginObservationQuery.set('plugin', pluginFilter);
   const localTime = (value?: string) => formatDateTime(value, locale) || '—';
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const rows: Row[] = dimension === 'functions' ? stats?.functions || [] : stats?.sites || [];
@@ -123,7 +120,7 @@ export default function UsageStatisticsPage() {
       descriptionDisplay="hint"
       title={c('运行观测', 'Runtime observation')}
       toolbarControls={<AdminObservationWindow />}
-      secondaryAction={<AdminRefreshButton label={c('刷新', 'Refresh')} disabled={loading} onClick={() => setRefresh(v => v + 1)} />}
+      secondaryAction={<AdminRefreshButton label={c('刷新', 'Refresh')} disabled={!pluginMode && loading} onClick={() => setRefresh(v => v + 1)} />}
       scope={<div data-ui="usage-summary" className="space-y-1">
         <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm text-slate-700 dark:text-slate-200">
           {pluginMode ? <span>{c('插件上报事件，不是 Cloud 运行次数', 'Plugin report events, not Cloud runs')}</span> : loading ? (
@@ -164,16 +161,11 @@ export default function UsageStatisticsPage() {
         </nav>
 
         {pluginMode ? <>
-          {scopedPluginHistory ? <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+          {(pluginFilter || recordScope !== 'operational') && <div className="flex flex-wrap items-center gap-3 text-sm">
+            {pluginFilter && <Link className="break-all underline" href={filterHref('plugin', '')}>{c('清除插件筛选', 'Clear plugin filter')}: {pluginFilter}</Link>}
             {recordScope === 'all' && <span data-ui="usage-all-plugin-records">{c('全部留存上报，含技术验证记录', 'All retained reports, including technical validation')}</span>}
-            {pluginFilter && <span>{c('插件', 'Plugin')}: <span className="break-all">{pluginFilter}</span></span>}
-            <Link className="text-blue-700 underline dark:text-blue-400" href={`/admin/plugin-observability?${pluginObservationQuery}`}>
-              {c('返回插件观测', 'Back to plugin observability')}
-            </Link>
-          </div> : null}
-          {recordScope === 'test' && <div data-ui="usage-test-scope" className="flex flex-wrap items-center gap-3 text-sm">
-            <span className="text-amber-700 dark:text-amber-300">{c('技术验证记录，不代表业务使用。', 'Technical validation records, not business usage.')}</span>
-            <Link className="text-blue-700 underline dark:text-blue-400" href={filterHref('records', scopedPluginHistory ? 'all' : 'operational')}>{scopedPluginHistory ? c('返回全部上报', 'Back to all reports') : c('返回运行记录', 'Back to activity records')}</Link>
+            {recordScope === 'test' && <span data-ui="usage-test-scope" className="text-amber-700 dark:text-amber-300">{c('技术验证记录，不代表业务使用。', 'Technical validation records, not business usage.')}</span>}
+            {recordScope !== 'operational' && <Link className="underline" href={filterHref('records', '')}>{c('返回运行记录', 'Back to activity records')}</Link>}
           </div>}
           <PluginHistory key={`${hours}:${siteFilter}:${recordScope}:${pluginFilter}:${refresh}`} hours={hours} site={siteFilter} plugin={pluginFilter} recordScope={recordScope} />
         </> : !loading && !runtimeUnavailable && (stats?.runs !== 0 || displayRows.length > 0) ? (
@@ -253,6 +245,7 @@ export default function UsageStatisticsPage() {
             <div className="space-y-2 text-sm text-slate-600 dark:text-slate-300">
               <p>{c('插件记录只统计所选时段内已留存的上报，分组和逐条记录均由服务端分页；翻页保持同一快照。', 'Plugin records cover retained reports in the selected window. Groups and individual records are server-paginated over one snapshot.')}</p>
               <p>{c('未关联运行不代表调用失败；已清理或未上报的数据不在范围内。', 'An unlinked run does not imply failure; purged or unreported data is outside the scope.')}</p>
+              {recordScope !== 'all' && <Link className="underline" href={filterHref('records', 'all')} onClick={() => setReferenceOpen(false)}>{c('查看全部上报', 'View all reports')}</Link>}
               {recordScope !== 'test' && <p>
                 <Link className="text-blue-700 underline dark:text-blue-400" href={filterHref('records', 'test')} onClick={() => setReferenceOpen(false)}>{c('查看技术验证记录', 'View technical validation records')}</Link>
                 {' · '}{c('默认与业务运行记录分开，此入口不会创建或执行测试。', 'Separate from operational activity by default; this link does not create or run tests.')}

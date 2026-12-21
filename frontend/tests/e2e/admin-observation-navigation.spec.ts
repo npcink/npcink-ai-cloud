@@ -18,7 +18,7 @@ test('retired quality bookmark and remaining observation views share time and si
   await expect(tabs.locator('[aria-current="page"]')).toHaveCount(1);
   await expect(period).toHaveCount(1);
   await expect(period.getByRole('button', { pressed: true })).toHaveText(/14/);
-  await expect(tabs.getByRole('link')).toHaveCount(4);
+  await expect(tabs.getByRole('link')).toHaveCount(3);
   await expect(page.locator('[data-ui="usage-summary"]')).toBeVisible();
   await expect.poll(() => requests.some(url => url.includes('runtime-telemetry?') && url.includes('recent_minutes=20160') && url.includes('site_id=site-a'))).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('runtime-1440.png'), fullPage: true, animations: 'disabled' });
@@ -34,7 +34,7 @@ test('retired quality bookmark and remaining observation views share time and si
   await period.getByRole('button', { name: /^30 天$|^30 days$/ }).click();
   await expect(page).toHaveURL(/window=720&site=site-a/);
   await expect.poll(() => requests.some(url => url.includes('runtime-telemetry?') && url.includes('recent_minutes=43200') && url.includes('site_id=site-a'))).toBe(true);
-  expect(requests.some(url => url.includes('plugin-observability?'))).toBe(false); // History loads only in its active view.
+  expect(requests.some(url => url.includes('plugin-observability/history?'))).toBe(false); // History loads only in its active view.
   await page.reload();
   await expect(period.getByRole('button', { pressed: true })).toHaveText(/30/);
   await page.goBack();

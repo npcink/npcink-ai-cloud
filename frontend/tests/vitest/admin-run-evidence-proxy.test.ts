@@ -46,6 +46,8 @@ it.each(['runs', 'runs/raw'])('does not expose run writes or raw subpaths: %s', 
 
 it('forwards authorized history pagination and rejects raw paths and writes', async () => {
   const backend = installBackend(true);
+  expect((await GET(new NextRequest('https://cloud.test/api/admin/plugin-observability'), { params: Promise.resolve({ path: ['plugin-observability'] }) })).status).toBe(404);
+  expect((await POST(new NextRequest('https://cloud.test/api/admin/plugin-observability/attention-state', { method: 'POST' }), { params: Promise.resolve({ path: ['plugin-observability', 'attention-state'] }) })).status).toBe(404);
   const query = '?window_hours=720&page=4&page_size=20&view=events&site_id=site-a';
   const context = { params: Promise.resolve({ path: ['plugin-observability', 'history'] }) };
   const response = await GET(new NextRequest(`https://cloud.test/api/admin/plugin-observability/history${query}`), context);

@@ -18,7 +18,7 @@ assert.deepEqual(
   [...allowedEvidenceTiers],
   'Admin acceptance evidence tiers must remain explicit and ordered'
 );
-assert.equal(matrix.routes.length, 27, 'Admin acceptance matrix must cover the 27-route inventory including CLI read-only tokens');
+assert.equal(matrix.routes.length, 26, 'Admin acceptance matrix must cover the 26-route inventory including CLI read-only tokens');
 
 const manifestRoutes = Object.entries(manifest.routes).sort(([left], [right]) => left.localeCompare(right));
 const matrixRoutes = matrix.routes

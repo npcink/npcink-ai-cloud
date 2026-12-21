@@ -3691,3 +3691,12 @@ PC 夹具：`admin-runtime-profiles-workspace` 默认组（1440、1056）、用�
 | 删除 | 旧质量页、趋势、候选排行、导出及两个查询一并移除；无对应新分析入口，旧书签显示运行观测。 |
 
 本地 PC 模拟：`admin-navigation`、`admin-observation-navigation`、`admin-usage-statistics` 定向 8 项通过。`runtime-1440.png`、`runtime-error-1440.png`、`table-1280.png`、`secondary-navigation-en-1056.png` 覆盖旧书签、范围切换、历史、503 未知和导航。未替换基线，非 119 或人工验收。
+
+## 2026-12-21 V18 · 插件独立看板退役
+
+取代此前插件看板布局与提醒操作条目。先归档[旧算法、边界、移除理由及恢复条件](paused-capabilities/plugin-observation-retirement.md)。
+
+- 常显：运行观测 → 插件记录，保留时段、站点、技术验证/全部范围、事件与失败数、读取失败及重试。没有上报不代表没有故障。
+- 按需：分组、逐条事件、运行链接、快照翻页，统计参考可看全部上报或技术验证。旧看板书签转至全部记录，保留插件、站点和短时段，不转发外部跳转参数。
+- 技术证据：只读 `diagnostics events --dataset plugins`。没有扩大权限。删除重复：独立页、排行和趋势、错误弹窗、人工处置、两个专属接口；插件记录不再并发请求运行统计。门户不再受旧人工状态遮挡。
+- 本地模拟 PC 验证：13 项定向 Playwright 通过，含 `admin-navigation.spec.ts` 的 `records-1440.png`、`records-1056.png`（复核站点、3 天窗口与过滤范围）、历史分页快照、来源失败与重试、三项导航及旧书签。未改截图基线，不代表 119 或人工验收。

@@ -12,7 +12,6 @@ const subscriptionDetailSource = readFileSync(fromFrontendRoot('src/app/admin/su
 const accountSource = readFileSync(fromFrontendRoot('src/app/admin/accounts/[accountId]/page.tsx'), 'utf8');
 const usageSource = readFileSync(fromFrontendRoot('src/app/admin/usage-statistics/page.tsx'), 'utf8');
 const mediaSource = readFileSync(fromFrontendRoot('src/app/admin/media-observability/page.tsx'), 'utf8');
-const pluginSource = readFileSync(fromFrontendRoot('src/app/admin/plugin-observability/page.tsx'), 'utf8');
 const auditSource = readFileSync(fromFrontendRoot('src/features/admin/audit/AdminAuditWorkspace.tsx'), 'utf8');
 const supplierSource = readFileSync(fromFrontendRoot('src/app/admin/ai-resources/page.tsx'), 'utf8');
 const economicsSource = readFileSync(fromFrontendRoot('src/app/admin/economics/page.tsx'), 'utf8');
@@ -123,21 +122,6 @@ assert.doesNotMatch(
   'format-filter delivery caveat must not remain a visible paragraph'
 );
 
-assert.match(
-  pluginSource,
-  /data-ui="plugin-obs-header-disclaimer"[\s\S]*data\.totals\.errorTotal === 0 \? <span>\{t\('admin\.plugin_obs_no_errors'\)/,
-  'plugin observed-zero caveat is part of the one conditional status line'
-);
-assert.match(
-  pluginSource,
-  /data-ui="plugin-recent-meta"[\s\S]{0,400}BackofficeInfoHint/,
-  'recent-reports meta lives in the table title hint'
-);
-assert.doesNotMatch(
-  pluginSource,
-  /<p data-ui="plugin-recent-meta"/,
-  'recent-reports meta must not remain a visible paragraph'
-);
 
 assert.doesNotMatch(
   auditSource,

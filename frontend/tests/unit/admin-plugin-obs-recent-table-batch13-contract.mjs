@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs';
 import { fromFrontendRoot } from './_paths.mjs';
 
 const repositoryRoot = fromFrontendRoot('..');
-const pluginSource = readFileSync(fromFrontendRoot('src/app/admin/plugin-observability/page.tsx'), 'utf8');
 const historySource = readFileSync(fromFrontendRoot('src/features/admin/observability/PluginHistory.tsx'), 'utf8');
 const labelsSource = readFileSync(fromFrontendRoot('src/features/admin/observability/pluginEventLabels.ts'), 'utf8');
 const loginSource = readFileSync(fromFrontendRoot('src/app/admin/login/page.tsx'), 'utf8');
@@ -83,11 +82,6 @@ assert.match(
   'shared helper exports pluginEventLabel'
 );
 assert.match(
-  pluginSource,
-  /from '@\/features\/admin\/observability\/pluginEventLabels'/,
-  'plugin observability page uses the shared helper'
-);
-assert.match(
   historySource,
   /from '@\/features\/admin\/observability\/pluginEventLabels'/,
   'PluginHistory uses the shared helper'
@@ -96,83 +90,6 @@ assert.doesNotMatch(
   historySource,
   /'abilities\.callback\.completed': c\('能力回调完成'/,
   'PluginHistory must not keep a drifting local names map for known kinds'
-);
-
-const recentFrame = pluginSource.match(
-  /dataUi="plugin-recent-activity"[\s\S]*?<\/AdminDataTableFrame>/
-)?.[0] ?? '';
-assert.match(pluginSource, /<details data-ui="plugin-recent-sample"[\s\S]*dataUi="plugin-recent-activity"/, 'the recent sample with unique linked-run metadata is opt-in');
-assert.match(recentFrame, /data-ui="plugin-recent-table"/, 'recent reports use a compact table');
-assert.match(recentFrame, /c\('结果', 'Result'\)/, 'table has 结果 column');
-assert.match(recentFrame, /c\('事件', 'Event'\)/, 'table has 事件 column');
-assert.match(recentFrame, /c\('插件', 'Plugin'\)/, 'table has 插件 column');
-assert.match(recentFrame, /c\('站点', 'Site'\)/, 'table has 站点 column');
-assert.match(recentFrame, /c\('收到上报', 'Report received'\)/, 'table has 收到上报 column');
-assert.match(
-  recentFrame,
-  /data-ui="plugin-recent-event-title"\>\{event\.title\}/,
-  'event primary text is the human-readable title'
-);
-assert.match(
-  recentFrame,
-  /data-ui="plugin-recent-event-kind"\>\{event\.kind\}/,
-  'raw event kind is secondary under the title'
-);
-assert.match(recentFrame, /font-mono text-xs/, 'raw event kind is secondary mono/meta');
-assert.doesNotMatch(
-  recentFrame,
-  /activityStatus\(item\.status\)\} · \{eventLabel|activityStatus\(item\.status\)\} · \{event\.title/,
-  'recent reports must not keep the mid-dot packed title line'
-);
-assert.doesNotMatch(
-  recentFrame,
-  /data-ui="plugin-recent-event-title"\>\{item\.eventKind\}/,
-  'raw event kind must not be the primary event title'
-);
-assert.match(
-  recentFrame,
-  /pluginEventDisplay\(item\.eventKind, locale\)/,
-  'recent rows resolve labels through the shared helper'
-);
-assert.match(
-  recentFrame,
-  /data-ui="linked-run"/,
-  'linked-run remains a row action when a run is linked'
-);
-assert.match(
-  recentFrame,
-  /c\('查看此运行', 'Inspect this run'\)/,
-  '查看此运行 stays a visible row action'
-);
-assert.doesNotMatch(
-  recentFrame,
-  /data-ui="plugin-recent-event-title"[\s\S]{0,80}查看此运行/,
-  '查看此运行 must not be jammed into the event title'
-);
-assert.match(
-  recentFrame,
-  /展开本次返回的全部记录/,
-  'expand/collapse control remains'
-);
-assert.match(
-  recentFrame,
-  /近期事件类别/,
-  'category filter remains in the recent frame'
-);
-assert.match(
-  recentFrame,
-  /data-ui="plugin-recent-meta"/,
-  'receipt-time meta remains'
-);
-assert.match(
-  recentFrame,
-  /上报时间说明/,
-  '上报时间说明 disclosure remains'
-);
-assert.doesNotMatch(
-  recentFrame,
-  /<\/div> : <p className="text-xs text-slate-500">\{c\('未关联运行', 'No linked run'\)\}<\/p>\}/,
-  'rows must not repeat the unlinked-run caveat'
 );
 
 assert.match(loginSource, /text-\[length:var\(--admin-font-title\)\]/, 'login page title uses the default admin title token (unparked in batch 18)');

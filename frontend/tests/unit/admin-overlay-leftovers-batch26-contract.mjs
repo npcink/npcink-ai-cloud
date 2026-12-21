@@ -68,12 +68,6 @@ assert.doesNotMatch(packageBody, /change_customer_package_desc/, 'drawer body mu
 assert.doesNotMatch(packageBody, /admin\.operator_managed/, 'drawer body must not repeat the operator-managed badge');
 
 
-const problemScope = pluginHistory.match(/data-ui="plugin-history-problem-scope"[\s\S]*?<\/div>/);
-assert(problemScope, 'plugin history must mark the retained-record scope summary');
-assert.doesNotMatch(problemScope[0], /break-all/, 'problem scope must not use break-all mid-wrap');
-assert.match(problemScope[0], /flex flex-wrap/, 'problem scope wraps at separators');
-assert.match(problemScope[0], /reveal="column"/, 'problem-scope technical tokens use the column identifier');
-
 const sourceCell = pluginHistory.match(/data-ui="plugin-history-source-cell"[\s\S]*?<\/td>/);
 assert(sourceCell, 'plugin history must mark the source / site cell');
 assert.doesNotMatch(sourceCell[0], /break-all/, 'source / site cell must not use break-all mid-wrap');

@@ -43,7 +43,7 @@ def test_observation_windows_include_older_evidence_without_silent_seven_day_cla
     else:
         plugin._seed_plugin_events(database_url)
         model, time_field, route, count = (
-            PluginObservabilityEvent, 'received_at', 'plugin-observability', 'events_total',
+            PluginObservabilityEvent, 'received_at', 'plugin-observability/history', 'events',
         )
     with get_session(database_url) as session:
         session.execute(update(model).values({time_field: older}))
@@ -55,7 +55,8 @@ def test_observation_windows_include_older_evidence_without_silent_seven_day_cla
         )
         assert response.status_code == 200
         data = response.json()['data']
-        assert data['window']['hours'] == hours
+        if kind != 'plugin':
+            assert data['window']['hours'] == hours
         assert (data['totals'][count] > 0) == (hours > age_days * 24)
     for hours in (0, 2161):
         assert client.get(
