@@ -783,9 +783,9 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
         native_settlement: NativeTextBudgetSettlement | None = None,
     ) -> None:
         """Record meters for a new call; native evidence comes from its live settlement."""
-        # Provider settlement can run in a separate transaction after admission.
+        # Native settlement already locked the account before its budget counters.
         repository = CommercialRepository(session)
-        if run.account_id:
+        if native_settlement is None and run.account_id:
             repository.lock_runtime_credit_account(run.account_id)
         native_estimate = None
         native_amount = None

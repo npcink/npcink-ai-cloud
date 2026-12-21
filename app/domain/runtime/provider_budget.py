@@ -41,6 +41,7 @@ from app.adapters.providers.registry import (
 from app.adapters.providers.route_identity import provider_connection_route
 from app.adapters.providers.siliconflow import MediaEmbeddingUsage, SiliconFlowProviderAdapter
 from app.adapters.repositories.catalog_repository import CatalogRepository
+from app.adapters.repositories.commercial_credit_repository import CommercialCreditRepository
 from app.core.config import Settings
 from app.core.db import begin_sqlite_write, build_postgres_advisory_lock_material
 from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED
@@ -197,6 +198,7 @@ class ProviderBudgetService:
         self, *, session: Session, run: RunRecord, provider_ids: tuple[str, ...],
     ) -> None:
         """Keep a repeat fan-out from selecting a different subset of funded sources."""
+        self._lock_credit_account(session, run)
         self._lock_dispatch(session, f"source-group:{run.run_id}")
         if session.scalar(select(ProviderBudgetClaim.claim_id).where(
             ProviderBudgetClaim.run_id == run.run_id,
@@ -748,6 +750,7 @@ class ProviderBudgetService:
         dispatch_request: ProviderExecutionRequest | None, dispatch_key: str, quote_tag: str,
         reserve_amount: Callable[[], float],
     ) -> NativeTextBudgetClaimReceipt:
+        self._lock_credit_account(session, run)
         policies, warning_ratio = self.native_limits(session, (provider_id,))
         policy = policies[provider_id]
         account_class = policy["account_class"]
@@ -1019,6 +1022,7 @@ class ProviderBudgetService:
             )
         if not dispatched and tokens is not None:
             raise ValueError("a CNY attempt with reported usage cannot be released")
+        self._lock_credit_account(session, run)
         self._lock_dispatch(session, dispatch_key)
         # Begin the write transaction before the savepoint on SQLite. As in
         # admission, an outer failure receipt must not commit partial changes.
@@ -1479,6 +1483,13 @@ class ProviderBudgetService:
                 "CNY Provider budget cannot use a non-CNY record",
                 retryable=False,
             )
+
+    @staticmethod
+    def _lock_credit_account(session: Session, run: RunRecord) -> None:
+        # Admission may already own this row. In a new transaction acquire it
+        # before dispatch and period locks, never first inside usage recording.
+        if run.account_id:
+            CommercialCreditRepository(session).lock_runtime_credit_account(run.account_id)
 
     def _lock_dispatch(self, session: Session, dispatch_key: str) -> None:
         if session.get_bind().dialect.name == "postgresql":

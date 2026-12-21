@@ -628,3 +628,78 @@ def test_native_budget_sources_agree_with_admission_on_postgres(
         else:
             assert not list(session.scalars(select(ProviderBudgetCounter)))
             assert not list(session.scalars(select(ProviderBudgetClaim)))
+
+
+def test_inline_admission_and_prior_settlement_lock_account_first(disposable_pg: str) -> None:
+    from queue import Queue
+    from time import monotonic
+
+    from app.core.models import ProviderCallRecord, RunRecord
+    from app.domain.commercial.service import CommercialService
+    from tests.domain.test_native_call_metering import (
+        RUN_ID,
+        assert_single_native_write,
+        finish_bound,
+        reserve_bound,
+        seed_metering_run,
+    )
+    from tests.domain.test_native_provider_budget import seed_native_budget
+
+    seed_metering_run(disposable_pg)
+    budget = ProviderBudgetService()
+    commercial = CommercialService(disposable_pg)
+    with get_session(disposable_pg) as session:
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        command, receipt = reserve_bound(session, budget)
+        session.commit()
+    pid: Queue[int] = Queue()
+
+    def settle() -> int:
+        with get_session(disposable_pg) as session:
+            session.execute(text("SET LOCAL lock_timeout = '8s'"))
+            pid.put(session.scalar(text("SELECT pg_backend_pid()")))
+            call = finish_bound(session, commercial, budget, command, receipt)
+            session.commit()
+            return call.id
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with get_session(disposable_pg) as session:
+            session.execute(text("SET LOCAL lock_timeout = '8s'"))
+            commercial.authorize_runtime_request(
+                session=session,
+                site_id="site_alpha",
+                ability_family="text",
+                channel="openapi",
+                execution_kind="text",
+                execution_tier="cloud",
+                data_classification="public",
+                request_kind="execute",
+                run_id="next-inline",
+                estimated_ai_credits=1,
+            )
+            pending = pool.submit(settle)
+            other = pid.get(timeout=5)
+            deadline = monotonic() + 5
+            # Force overlap: the previous settlement must block on our account
+            # BEFORE owning the shared day/month counters needed by this admission.
+            while not session.scalar(
+                text("SELECT pg_backend_pid() = ANY(pg_blocking_pids(:pid))"), {"pid": other}
+            ):
+                assert monotonic() < deadline and not pending.done()
+                sleep(0.01)
+            run, request = _cny_run("next-inline")
+            run.account_id = session.get_one(RunRecord, RUN_ID).account_id
+            run.site_id = "site_alpha"
+            budget.claim_native_text(
+                session=session,
+                run=run,
+                provider_id="openai",
+                request=replace(request, site_id=run.site_id),
+            )
+            session.commit()
+        call_id = pending.result(timeout=10)
+    with get_session(disposable_pg) as session:
+        assert_single_native_write(session, session.get_one(ProviderCallRecord, call_id))
+        statuses = sorted(session.scalars(select(ProviderBudgetClaim.status)))
+        assert statuses == ["claimed", "claimed", "reconciled", "reconciled"]
+        assert len(_counter_state(session)) == 2

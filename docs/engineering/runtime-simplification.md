@@ -400,3 +400,5 @@ FastAPI TestClient 有既有的 Starlette 弃用提示。没有付费调用、�
 依据[跨仓核查](../paused-capabilities/media-batch-audio-governance.md#smart-ask-media)和 Toolbox `5950f6d6` 的 `docs/smart-ask-media-dialog-proof-2026-12-14.md`，复用已在历史隔离测试中验证过的签名、逐项租约和回执机制，只面向已授权的双图同尺寸 WebP 预览。旧运行与新任务分隔，禁止通用入口绕行、历史重领、自动替换或逐张付费回退。限制开发环境、显式启用、PostgreSQL；不恢复业务规划、治理审计和大批量试点。验证签名、幂等、权限、队列与计量，未实测不开放；回退关闭开发入口并保留历史数据。
 
 复审约束：站点锁只保护站点队列，不保护跨站共享的账户余额。所有执行受理须先按账户串行读取额度并在同一事务记账；不锁只读解析，不把锁延伸到图片转换。产物发布失败须交由原事务清理，再用原领取凭据复查租约并仅失败该项，不重派、不暴露存储详情。用同账户双站争抢最后 2 点、发布故障后普通任务继续作回归。
+
+锁序复核：在 `a652664d` 用两个 PostgreSQL 连接交错同账户新文本受理与前次结算，复现 `DeadlockDetected`。原生分组、预占、结算统一先取账户行锁，再取派发及周期锁；不改外部调用前的提交边界，不按死锁重试派发。`tests/domain/test_provider_budget_postgres.py::test_inline_admission_and_prior_settlement_lock_account_first` 修复后通过，验证日月预占、已结算记录、调用及积分只写一次。此约束适用于普通请求，不依赖媒体开关。
