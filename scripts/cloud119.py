@@ -49,7 +49,8 @@ FIXED = [
 
 
 PROXY = "deploy/nginx.m4-preview.conf"
-PROXY_TEMPLATE_SHA = "8c8a536e3eabd1f2214c2da6728a09fbd8f8d6f6955bc8b1b3e5d1a2d03a086b"
+PROXY_TEMPLATE_SHA = "7c6aab61f36698d3ca53c887748bec218165504307582beb337ccfcea53851bf"
+PRIOR_TEMPLATE_SHA = "8c8a536e3eabd1f2214c2da6728a09fbd8f8d6f6955bc8b1b3e5d1a2d03a086b"
 
 
 def require_paired_templates(*revisions):
@@ -64,16 +65,17 @@ def require_paired_templates(*revisions):
 def proxy_delta(head, current):
     if current != ops.PRE_CUTOVER:
         raise ValueError("119 运行版本变化，请重新审查")
-    old, new = (git("show", rev + ":" + PROXY) for rev in (ops.BASE, head))
+    old, new = (git("show", rev + ":" + PROXY) for rev in (ops.DEPLOYED_REVISION, head))
     if [hashlib.sha256(data).hexdigest() for data in (old, new)] != [
-        "d61d27877ea7475d8c8e0d7bd4ceedfde21cf2929099f155f348aafd013d6f67",
+        PRIOR_TEMPLATE_SHA,
         PROXY_TEMPLATE_SHA,
     ]:
         raise ValueError("代理模板不是已审查的版本")
-    [(before, after)] = [
-        (a, b) for a, b in zip(old.splitlines(True), new.splitlines(True), strict=True) if a != b
-    ]
-    return before, after
+    token = b"|editor-adoption"
+    if old.count(token) != 1 or old.replace(token, b"") != new:
+        raise ValueError("专项仅允许移除 editor-adoption")
+    before = next(line for line in old.splitlines(True) if token in line)
+    return before, before.replace(token, b"")
 
 
 def check_source(head, current, *, preparing=False):
