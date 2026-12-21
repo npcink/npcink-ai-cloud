@@ -9,6 +9,18 @@
 - 119：按[共享机限制](119-rootless-development-pilot-v1.md)使用专用身份，`cd ~/npcink/dev119 && docker --context rootless compose -f model.yml -f cloud.json ps`。只查状态，勿打印 `cloud.json`、完整 config 或环境。正式项目 `npcink-cloud-119-dev` 共 9 个服务，无发布端口；`egress` 是普通出站网络，不是域名白名单。API 内[模型代理](119-m4-ollama-channel-v1.md)健康 200，不等于模型推理、向量或付费供应商验收。
 - 已有新写入；故障先修 119，必要时停写核对增量，不直接切回旧库。[切换步骤](#data-cutover)只作记录。
 
+## Cloud 与 WordPress 双入口验收（2026-12-21）
+
+Cloud 代理重建会更换 Unix 套接字。WordPress edge 只读挂载单个 `preview.sock`，可能仍指向旧文件。先比较宿主与 edge 中的套接字 inode；确实不同且获准后，只刷新 edge 挂载，不重启 WordPress 应用、数据库或 Milvus。普通应用同步不需要例行重启 edge。
+
+**不要改成目录挂载来绕过刷新。** 实测目录替换测试通过，Nginx 却需要额外穿越权限；这条 ACL 让目录显示为 `0710`，与 SSH relay 严格要求的 `0700` 冲突。此时远端健康和 WordPress 签名读取仍正常，M5 上 `18010` 却返回空响应。已恢复单文件挂载，撤销对应 ACL 并复核目录为 `0700`。删除 ACL 不保证模式位自动恢复。只有在隔离环境同时验证套接字替换、最小权限和新 SSH 连接后，才重新考虑目录方案。
+
+更换代理或挂载后，两条链路都要复测：
+
+1. 查远端健康，再从 M5 新连接检查 `18010/api/health` 的状态及双端版本，使用现有只读授权执行 `npcink --base-url http://127.0.0.1:18010 overview`。不记录返回的账户数据。不能只看隧道进程是否运行。
+2. 查 `wp119 option get home`（包括端口），验证 Addon 签名权益 GET 及临时编辑后台登录，确认账号已清理。无需站长密码或模型调用。
+3. 涉及 CLI 路由时按[专项记录](engineering/cloud-api-namespace-v1.md)复核鉴权和拒绝路径。交接前保留实际部署提交及回退历史；合并后的主线版本不能替代部署祖先。
+
 ## 日常同步（M5 执行）
 
 从干净的、包含当前两端提交和 119 工具的工作树开始。先做本次改动的本地检查和提交。确认从两个已部署版本到 HEAD 的对应源码差异都属于本次更新；不会只挑最后一次提交。
