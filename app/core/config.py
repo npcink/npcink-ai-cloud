@@ -6,18 +6,15 @@ import re
 from functools import lru_cache
 from urllib.parse import urlsplit
 
-from pydantic import Field, model_validator
+from pydantic import Field, PrivateAttr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core import database_defaults
 
-BGE_M3_MODEL_ID = "BAAI/bge-m3"
-BGE_M3_DIMENSIONS = 1024
-
-# The deterministic index label is not evidence that a remote model was probed.
+# Offline deterministic vectors are not evidence of a remote model or probe.
 DEFAULT_EMBEDDING_PROVIDER = "deterministic"
-DEFAULT_EMBEDDING_MODEL = BGE_M3_MODEL_ID
-DEFAULT_EMBEDDING_DIMENSIONS = BGE_M3_DIMENSIONS
+DEFAULT_EMBEDDING_MODEL = "deterministic-v1"
+DEFAULT_EMBEDDING_DIMENSIONS = 1024
 
 _ENCRYPTION_KEY_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _CANONICAL_32_BYTE_ROOT_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}=")
@@ -60,6 +57,8 @@ def _validate_encryption_root(field_name: str, raw_value: str | None) -> None:
 
 
 class Settings(BaseSettings):
+    _vector_settings_db_owned: bool = PrivateAttr(default=False)
+
     artifact_store_root: str = Field(default="/tmp/npcink-ai-cloud-artifacts")
     artifact_store_chunk_bytes: int = Field(default=64 * 1024, ge=4096, le=1024 * 1024)
     model_config = SettingsConfigDict(

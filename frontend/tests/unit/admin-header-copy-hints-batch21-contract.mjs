@@ -81,32 +81,7 @@ assert.match(economicsSource, /titleHint=\{t\('admin\.economics\.snapshot_note'\
 assert.doesNotMatch(economicsSource, /<p className="text-xs text-slate-500">\{t\('admin\.economics\.snapshot_note'\)\}<\/p>/, 'economics snapshot note must not remain a visible paragraph');
 assert.match(economicsSource, /local_scope/, 'local-bills 仅本地估算 tip remains');
 
-const nextStep = vectorSource.slice(
-  vectorSource.indexOf('data-ui="vector-configuration-next-step"'),
-  vectorSource.indexOf('data-testid="vector-runtime-profile"') === -1
-    ? vectorSource.indexOf('vector-runtime-profile')
-    : vectorSource.indexOf('data-testid="vector-runtime-profile"')
-);
-assert.match(
-  nextStep,
-  /production_validation_title[\s\S]*status\.description/,
-  'vector next-step keeps the visible first sentence'
-);
-assert.match(
-  nextStep,
-  /data-ui="vector-retrieval-pending-hint"[\s\S]*retrieval_pending/,
-  'retrieval_pending lives in the next-step title-adjacent hint'
-);
-assert.doesNotMatch(
-  nextStep,
-  /<p>\{copy\('admin\.vector_settings\.retrieval_pending'/,
-  'retrieval_pending must not remain a stacked visible paragraph in the next-step cluster'
-);
-assert.match(
-  vectorSource,
-  /admin\.vector_settings\.production_validation_desc[\s\S]{0,200}不代表上方本地运行环境/,
-  'lower vector section description stays visible'
-);
+assert.match(vectorSource, /尚未验证或启用/, 'draft status does not imply activation');
 assert.match(vectorSource, /查看向量诊断|view_vector_diagnostics|vector_obs/, 'vector diagnostics action remains in source');
 
 assert.match(

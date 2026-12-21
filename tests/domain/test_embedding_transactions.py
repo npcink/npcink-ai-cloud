@@ -34,7 +34,6 @@ from app.domain.site_knowledge.vector_profile_contract import (
     VL_PROBE_REVISION,
     VL_PROFILE_ID,
     VL_SPACE_ID,
-    matches_vector_profile,
     matches_vl_profile,
 )
 from tests.domain.test_native_call_metering import RUN_ID, seed_metering_run
@@ -79,7 +78,6 @@ def vector_db(request, tmp_path):
             },
         )
         assert matches_vl_profile(row)
-        assert not matches_vector_profile(row.config_json, row.provider_type, row.base_url)
         db.add(row)
         db.add(
             ServiceSetting(

@@ -74,6 +74,7 @@ from app.domain.provider_connections.model_allowlist import (
     provider_model_allowlist_from_connections,
 )
 from app.domain.provider_connections.model_identity import (
+    RETIRED_VECTOR_CONNECTION_IDS,
     catalog_model_namespace,
     connection_runtime_provider_id,
     resolve_catalog_model_id,
@@ -1375,6 +1376,10 @@ class ProviderConnectionAdminService:
         if not raw_connection_id and raw_provider_id:
             raw_connection_id = raw_provider_id
         normalized_connection_id = _normalize_identifier(raw_connection_id, field="connection_id")
+        if normalized_connection_id in RETIRED_VECTOR_CONNECTION_IDS:
+            raise ProviderConnectionAdminError(
+                "provider_connection.connection_id_invalid", "Retired connection identity"
+            )
         normalized_provider_id = _normalize_identifier(
             raw_provider_id or normalized_connection_id,
             field="provider_id",
@@ -1692,14 +1697,8 @@ class ProviderConnectionAdminService:
         search_rows = execution_connections_by_provider(
             row for row in rows if row.provider_type == "web_search_provider"
         )
-        singleton_slots_seen: set[str] = set()
         image_mode: str | None = None
         supported_image_ids = {"unsplash", "pixabay", "pexels"}
-        singleton_kinds = {
-            "embedding_provider",
-            "vector_store_provider",
-        }
-
         for row in sorted(rows, key=lambda item: item.connection_id):
             config = _dict(row.config_json)
             kind = _string(config.get("kind") or row.provider_type).lower()
@@ -1760,16 +1759,6 @@ class ProviderConnectionAdminService:
                     )
                 else:
                     item["reason"] = "unsupported"
-                continue
-
-            if kind in singleton_kinds:
-                singleton_slot = kind
-                item["slot"] = singleton_slot
-                if singleton_slot in singleton_slots_seen:
-                    item["reason"] = "secondary"
-                else:
-                    item.update(effective=True, reason="primary")
-                    singleton_slots_seen.add(singleton_slot)
                 continue
 
             item["reason"] = "unsupported"
@@ -2416,7 +2405,7 @@ def _runtime_selection_slot(*, kind: str, provider_id: str) -> str:
             if normalized_provider_id in SEARCH_ORIGINS
             else ""
         )
-    if normalized_kind in {"embedding_provider", "rerank_provider", "vector_store_provider"}:
+    if normalized_kind == "rerank_provider":
         return normalized_kind
     return ""
 

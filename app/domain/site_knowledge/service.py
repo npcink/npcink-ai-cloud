@@ -75,13 +75,6 @@ from app.domain.site_knowledge.embedding import (
 from app.domain.site_knowledge.internal_link_search_quality import (
     rank_internal_link_search_results,
 )
-from app.domain.site_knowledge.maintenance import (
-    merge_maintenance_manifest_sources,
-    project_site_maintenance,
-    prune_unmanifested_sources,
-    record_maintenance_batch,
-    validate_maintenance_batch,
-)
 from app.domain.site_knowledge.media_search_quality import (
     collapse_media_search_duplicates,
     rank_media_search_results,
@@ -310,12 +303,10 @@ class SiteKnowledgeService:
                         "site_knowledge.source_identity_conflict",
                         "post/page identity conflicts with another stored or selected root",
                     )
-        maintenance = validate_maintenance_batch(
-            session=self.repository.session,
-            site_id=site_id,
-            input_payload=input_payload,
-            sync_mode=sync_mode,
-        )
+        if input_payload.get("maintenance") is not None:
+            raise SiteKnowledgeContractViolation(
+                "site_knowledge.maintenance_not_active", "No full sync has been requested"
+            )
         post_ids = _coerce_post_ids(input_payload.get("post_ids"))
         documents = input_payload.get("documents")
         documents = documents if isinstance(documents, list) else []
@@ -484,7 +475,6 @@ class SiteKnowledgeService:
         skipped_due_to_quota = 0
         unchanged_documents = 0
         processed_documents = 0
-        delivered_sources: list[tuple[str, int]] = []
         site_document_count = self.repository.count_documents(site_id)
         account_document_count = (
             self.repository.count_documents_for_account(
@@ -539,13 +529,6 @@ class SiteKnowledgeService:
                 failed_documents += 1
                 processed_documents += 1
                 continue
-            if maintenance is not None:
-                delivered_sources.append(
-                    (
-                        str(normalized["source_type"]),
-                        _coerce_int(normalized.get("source_id"), default=0),
-                    )
-                )
             if (
                 normalized["source_type"] == "comment"
                 and not self.settings.site_knowledge_comments_enabled
@@ -827,20 +810,6 @@ class SiteKnowledgeService:
                 )
             self._publish_remote_refresh(site_id, pending)
 
-        if maintenance is not None:
-            merge_maintenance_manifest_sources(
-                self.repository.session,
-                site_id=site_id,
-                request_id=str(maintenance["request_id"]),
-                delivered_sources=delivered_sources,
-            )
-            if bool(maintenance["is_final"]):
-                prune_unmanifested_sources(
-                    self.repository.session,
-                    site_id=site_id,
-                    repository=self.repository,
-                )
-
         progress = self._sync_progress(
             status="completed",
             stage="limited" if quota_limited else "completed",
@@ -862,42 +831,6 @@ class SiteKnowledgeService:
             deleted_entries=deleted_entries,
             percent=100,
         )
-        if maintenance is not None:
-            maintenance_status = "delivering"
-            if bool(maintenance["is_final"]):
-                try:
-                    from app.domain.site_knowledge.vector_profile import (
-                        SiteKnowledgeVectorProfileAdminError,
-                        SiteKnowledgeVectorProfileAdminService,
-                    )
-
-                    SiteKnowledgeVectorProfileAdminService(
-                        self.settings.database_url,
-                        self.settings,
-                    ).publish_site_index(
-                        site_id,
-                        source_session=self.repository.session,
-                    )
-                    maintenance_status = "ready"
-                except SiteKnowledgeVectorProfileAdminError as error:
-                    record_maintenance_batch(
-                        self.repository.session,
-                        site_id=site_id,
-                        maintenance=maintenance,
-                        status="blocked",
-                        last_error_code=error.error_code,
-                    )
-                    raise SiteKnowledgeContractViolation(
-                        "site_knowledge.maintenance_publish_failed",
-                        "site knowledge maintenance could not publish the rebuilt index",
-                    ) from error
-            record_maintenance_batch(
-                self.repository.session,
-                site_id=site_id,
-                maintenance=maintenance,
-                status=maintenance_status,
-            )
-
         self._emit_sync_progress(**progress)
 
         return self._sync_response(
@@ -938,13 +871,6 @@ class SiteKnowledgeService:
         indexed_chunks = self.repository.count_chunks(site_id)
         last_sync_at = self.repository.last_sync_at(site_id)
         active_run = self.repository.latest_active_sync(site_id)
-        indexed_embedding_models = self.repository.list_embedding_models(site_id)
-        maintenance = project_site_maintenance(
-            self.repository.session,
-            site_id=site_id,
-            indexed_embedding_models=indexed_embedding_models,
-        )
-
         status = "ready" if indexed_chunks > 0 else "empty"
         if active_run is not None:
             status = "syncing"
@@ -1009,7 +935,12 @@ class SiteKnowledgeService:
             "status": status,
             "coverage": coverage,
             "progress": progress,
-            "maintenance": maintenance,
+            "maintenance": {
+                "contract_version": "site_knowledge_maintenance.v1",
+                "status": "not_required", "action": "none", "automatic": True,
+                "request_id": "", "target_embedding_space_id": self.embedding_space_id,
+                "completed_batches": 0, "total_batches": 0, "last_error_code": "",
+            },
             "media_evidence_items": [
                 _serialize_media_evidence_document(document)
                 for document in self.repository.media_evidence_documents(

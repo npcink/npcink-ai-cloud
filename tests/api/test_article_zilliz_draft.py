@@ -5,9 +5,6 @@ from sqlalchemy import select
 from app.core.db import get_session
 from app.core.models import ProviderConnection, ServiceAuditEvent, ServiceSetting
 from app.domain.site_knowledge.vector_profile import ARTICLE_DRAFT
-from app.domain.site_knowledge.vector_profile_contract import (
-    SITE_KNOWLEDGE_VECTOR_STORE_CONNECTION_ID,
-)
 from tests.api.service_routes_test_support import _build_client
 from tests.conftest import build_internal_headers
 
@@ -40,7 +37,7 @@ def test_inactive_article_connection(tmp_path: Path) -> None:
             data = response.json()["data"]
             assert data["article_draft"] == {"endpoint": endpoint, "token_configured": True}
             assert data["runtime"]["backend"] == "postgres_json"
-            assert not data["vector_store"]["verified"]
+            assert "vector_store" not in data and "provider" not in data
             assert data["receipt"]["event_kind"].endswith(".article_draft.save")
     read = client.get(path.removesuffix("/vector-store"), headers=build_internal_headers())
     assert read.status_code == 200 and token not in read.text
@@ -55,7 +52,7 @@ def test_inactive_article_connection(tmp_path: Path) -> None:
         )
         assert row.secret_ciphertext_json and token not in str(row.secret_ciphertext_json)
         assert not session.get(ProviderConnection, ARTICLE_DRAFT)
-        assert not session.get(ProviderConnection, SITE_KNOWLEDGE_VECTOR_STORE_CONNECTION_ID)
+        assert not session.get(ProviderConnection, "site_knowledge_vector_zilliz")
         audits = session.scalars(
             select(ServiceAuditEvent).where(
                 ServiceAuditEvent.event_kind == "site_knowledge_vector_profile.article_draft.save"
@@ -72,7 +69,7 @@ def test_article_draft_does_not_replace_legacy_store(tmp_path: Path) -> None:
     with get_session(db) as session:
         session.add(
             ProviderConnection(
-                connection_id=SITE_KNOWLEDGE_VECTOR_STORE_CONNECTION_ID,
+                connection_id="site_knowledge_vector_zilliz",
                 provider_type="vector_store_provider",
                 display_name="Legacy",
                 enabled=False,
@@ -88,9 +85,10 @@ def test_article_draft_does_not_replace_legacy_store(tmp_path: Path) -> None:
             "token": "test",
         },
     )
-    assert response.status_code == 409
+    assert response.status_code == 200
     with get_session(db) as session:
-        assert not session.get(ServiceSetting, ARTICLE_DRAFT)
+        assert session.get(ServiceSetting, ARTICLE_DRAFT)
+        assert not session.get(ProviderConnection, "site_knowledge_vector_zilliz").enabled
 
 
 def test_draft_identity_conflict_never_selects_legacy(tmp_path: Path) -> None:

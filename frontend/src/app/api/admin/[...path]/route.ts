@@ -344,7 +344,7 @@ const ADMIN_ROUTE_RULES: readonly AdminRouteRule[] = [
   },
   {
     methods: ['PUT'],
-    pattern: /^site-knowledge-vector-profile(?:\/vector-store)?$/,
+    pattern: /^site-knowledge-vector-profile\/vector-store$/,
     namespace: 'admin',
     requiredCapability: 'can_manage_catalog',
   },
@@ -357,12 +357,6 @@ const ADMIN_ROUTE_RULES: readonly AdminRouteRule[] = [
   {
     methods: ['POST'],
     pattern: /^runtime-profiles\/capability-probe$/,
-    namespace: 'admin',
-    requiredCapability: 'can_manage_catalog',
-  },
-  {
-    methods: ['POST'],
-    pattern: /^site-knowledge-vector-profile\/index-rebuilds$/,
     namespace: 'admin',
     requiredCapability: 'can_manage_catalog',
   },

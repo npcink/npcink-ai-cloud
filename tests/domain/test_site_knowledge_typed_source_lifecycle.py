@@ -83,7 +83,7 @@ def _seed(
             chunk_index=0,
             chunk_text="typed fixture evidence",
             embedding_json=embed_text_deterministic("typed fixture evidence", dimensions=8),
-            embedding_model="deterministic:BAAI/bge-m3",
+            embedding_model="deterministic:deterministic-v1",
         )
     )
     session.flush()

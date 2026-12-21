@@ -118,17 +118,11 @@ cannot be delivered or scaled within this smaller architecture.
 
 ## 4. Current Npcink Baseline
 
-The canonical Site Knowledge profile is currently:
-
-```text
-profile_id: site-knowledge.zh.v1
-embedding provider: SiliconFlow
-embedding model: BAAI/bge-m3
-dimensions: 1024
-metric: COSINE
-production vector backend: Zilliz Cloud
-local/test backend: PostgreSQL JSON
-```
+The signed native article space is SiliconFlow `Qwen/Qwen3-VL-Embedding-8B`,
+4096 dimensions, COSINE. Its dispatch requires independent account and price
+evidence. Local deterministic fixtures and Ollama use different spaces. Compare
+against PostgreSQL JSON before enabling Milvus on 119; Zilliz Cloud is a separate
+production target. A saved draft is not an active backend.
 
 The current retrieval pipeline already provides:
 
@@ -136,7 +130,7 @@ The current retrieval pipeline already provides:
 - post, page, comment, status, and source filtering;
 - bounded lexical bonuses and exact-match handling;
 - evidence-policy filtering for weak candidates;
-- optional Jina reranking;
+- optional authorized reranking;
 - chunk or document result granularity;
 - document and media duplicate collapse;
 - embedding-space compatibility checks;

@@ -175,7 +175,7 @@ def test_media_space_change_reembeds_pixels_and_failure_preserves_index(tmp_path
             profile = SiteKnowledgeVectorProfileAdminService(database, settings).get_profile()
             assert profile["runtime"]["model_id"] == SITE_KNOWLEDGE_LOCAL_PREVIEW_MODEL_ID
             assert profile["runtime"]["dimensions"] == 4096
-            assert profile["runtime"]["index_status"] == "ready"
-            assert profile["model_id"] == "BAAI/bge-m3"  # production contract retained
+            assert profile["runtime"]["backend"] == "postgres_json"
+            assert "provider" not in profile and "vector_store" not in profile
     finally:
         dispose_engine(database)

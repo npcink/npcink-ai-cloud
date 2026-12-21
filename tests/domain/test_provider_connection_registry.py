@@ -70,13 +70,6 @@ from app.domain.provider_connections.service import (
     ProviderConnectionAdminService,
 )
 from app.domain.runtime.provider_budget import ProviderBudgetService
-from app.domain.site_knowledge.vector_profile_contract import (
-    SITE_KNOWLEDGE_VECTOR_DIMENSIONS,
-    SITE_KNOWLEDGE_VECTOR_METRIC,
-    SITE_KNOWLEDGE_VECTOR_PROFILE_ID,
-    SITE_KNOWLEDGE_VECTOR_STORE_COLLECTION,
-    SITE_KNOWLEDGE_VECTOR_STORE_PROBE_REVISION,
-)
 from scripts.configure_m4_ollama_preview import _embedding_connection_payload
 from tests.conftest import (
     TEST_ADMIN_SESSION_SECRET,
@@ -1271,22 +1264,6 @@ def test_runtime_settings_project_capability_provider_connections(
             "credential": "fixture-rank",
         }
     )
-    service.save_connection(
-        {
-            "connection_id": "vector_zilliz",
-            "provider_id": "zilliz",
-            "provider_type": "vector_store_provider",
-            "kind": "vector_store_provider",
-            "display_name": "Zilliz",
-            "enabled": True,
-            "base_url": "https://zilliz.example",
-            "capability_ids": ["vector_store"],
-            "runtime_profile_ids": ["site-knowledge.vector-store"],
-            "config": {"database": "npcink", "collection": "site_chunks"},
-            "credential": "zilliz-token",
-        }
-    )
-
     projection = apply_provider_connection_runtime_settings(settings)
 
     assert projection.applied_count == 2
@@ -1357,7 +1334,7 @@ def test_runtime_settings_reject_generic_embedding_connection_without_profile_pr
 
     assert projection.embedding_count == 0
     assert settings.site_knowledge_embedding_provider == "deterministic"
-    assert settings.site_knowledge_embedding_model == "BAAI/bge-m3"
+    assert settings.site_knowledge_embedding_model == "deterministic-v1"
     assert settings.site_knowledge_embedding_dimensions == 1024
 
     dispose_engine(database_url)
@@ -1395,7 +1372,7 @@ def test_runtime_settings_accept_m4_ollama_embedding_only_in_development(
 
     assert production_projection.embedding_count == 0
     assert settings.site_knowledge_embedding_provider == "deterministic"
-    assert settings.site_knowledge_embedding_model == "BAAI/bge-m3"
+    assert settings.site_knowledge_embedding_model == "deterministic-v1"
 
     dispose_engine(database_url)
 
@@ -1409,31 +1386,13 @@ def test_runtime_settings_keep_m4_ollama_embedding_on_postgres_json(
     settings.environment = "development"
     service = ProviderConnectionAdminService(database_url, settings)
     service.save_connection(_embedding_connection_payload())
-    service.save_connection(
-        {
-            "connection_id": "site_knowledge_vector_zilliz",
-            "provider_id": "zilliz",
-            "provider_type": "vector_store_provider",
-            "kind": "vector_store_provider",
-            "display_name": "Zilliz Cloud",
-            "enabled": True,
-            "base_url": "https://zilliz.example",
-            "capability_ids": ["vector_store"],
-            "runtime_profile_ids": ["site-knowledge.vector-store"],
-            "config": {
-                "site_knowledge_vector_store_profile_id": (SITE_KNOWLEDGE_VECTOR_PROFILE_ID),
-                "site_knowledge_vector_store_probe_revision": (
-                    SITE_KNOWLEDGE_VECTOR_STORE_PROBE_REVISION
-                ),
-                "site_knowledge_vector_store_dimensions": (SITE_KNOWLEDGE_VECTOR_DIMENSIONS),
-                "site_knowledge_vector_store_metric": SITE_KNOWLEDGE_VECTOR_METRIC,
-                "collection": SITE_KNOWLEDGE_VECTOR_STORE_COLLECTION,
-                "uri": "https://zilliz.example",
-            },
-            "credential": "zilliz-token",
-        }
-    )
     with get_session(database_url) as session:
+        session.add(ProviderConnection(
+            connection_id="site_knowledge_vector_zilliz", provider_type="vector_store_provider",
+            display_name="retired store", enabled=True, status="ready",
+            config_json={"kind": "vector_store_provider", "provider_id": "zilliz"},
+        ))
+        session.flush()
         for connection_id in (
             "ollama_m4_embedding",
             "site_knowledge_vector_zilliz",
@@ -1670,7 +1629,7 @@ def test_clearing_external_service_credential_persists_disabled_runtime_state(
     dispose_engine(database_url)
 
 
-def test_generic_vector_connection_cannot_override_fixed_profile(
+def test_generic_vector_store_rejected_without_changing_rerank(
     tmp_path: Path,
 ) -> None:
     database_url = _sqlite_url(tmp_path)
@@ -1704,7 +1663,8 @@ def test_generic_vector_connection_cannot_override_fixed_profile(
         "config": {"model_id": "Qwen/Qwen3-Reranker-0.6B"},
         "credential": "fixture-rank",
     }
-    service.save_connection(vector_payload)
+    with pytest.raises(ProviderConnectionAdminError):
+        service.save_connection(vector_payload)
     for invalid in (
         {"provider_id": "jina", "base_url": "https://api.jina.ai"},
         {"base_url": "https://invalid.test/v1"},
@@ -1732,7 +1692,11 @@ def test_generic_vector_connection_cannot_override_fixed_profile(
     assert settings.site_knowledge_vector_backend == "postgres_json"
     assert settings.site_knowledge_rerank_provider == "siliconflow"
 
-    service.save_connection({**vector_payload, "enabled": False}, connection_id="vector_zilliz")
+    offline = settings.model_copy(update={"database_url": "sqlite+pysqlite:///:memory:"})
+    assert apply_provider_connection_runtime_settings(offline).rerank_count == 0
+    assert offline.site_knowledge_rerank_provider == "disabled"
+    assert settings.site_knowledge_rerank_provider == "siliconflow"
+
     service.save_connection({**rerank_payload, "enabled": False}, connection_id="rerank_sf")
     apply_provider_connection_runtime_settings(settings)
 
@@ -1751,14 +1715,14 @@ def test_empty_provider_connection_registry_preserves_explicit_runtime_settings(
     settings.image_source_unsplash_access_key = "unmanaged-key"
     settings.image_source_provider = "unsplash"
     settings.site_knowledge_embedding_provider = "siliconflow"
-    settings.site_knowledge_embedding_model = "BAAI/bge-m3"
+    settings.site_knowledge_embedding_model = "explicit-model"
 
     projection = apply_provider_connection_runtime_settings(settings)
 
     assert projection.applied_count == 0
     assert settings.image_source_provider == "unsplash"
     assert settings.site_knowledge_embedding_provider == "siliconflow"
-    assert settings.site_knowledge_embedding_model == "BAAI/bge-m3"
+    assert settings.site_knowledge_embedding_model == "explicit-model"
 
     with get_session(database_url) as session:
         session.add(ProviderConnection(
@@ -1851,7 +1815,6 @@ def test_save_connection_rejects_unsupported_kind(
         "web_search_provider",
         "image_source_provider",
         "rerank_provider",
-        "vector_store_provider",
         "openai-compatible",
         "openai_compatible",
     ],

@@ -202,7 +202,7 @@ class _FakeEmbeddingProvider:
             output={
                 "embedding": [0.25] * 1024,
                 "dimensions": 1024,
-                "model_id": "BAAI/bge-m3",
+                "model_id": "deterministic-v1",
             },
             latency_ms=1,
             tokens_in=1,
@@ -811,7 +811,7 @@ def test_media_projection_sync_and_natural_language_search(
         session.execute(
             update(SiteKnowledgeChunk)
             .where(SiteKnowledgeChunk.source_type == "post")
-            .values(embedding_model="deterministic:BAAI/bge-m3")
+            .values(embedding_model="deterministic:deterministic-v1")
         )
         session.commit()
 
@@ -1379,7 +1379,7 @@ def test_search_fails_closed_when_index_and_query_embedding_spaces_differ(
     ).process_next_queued_run(timeout_seconds=0)
     if indexed_provider != "deterministic":
         with get_session(database_url) as session:
-            session.execute(update(SiteKnowledgeChunk).values(embedding_model=f"{indexed_provider}:BAAI/bge-m3"))
+            session.execute(update(SiteKnowledgeChunk).values(embedding_model=f"{indexed_provider}:deterministic-v1"))
             session.commit()
     settings.site_knowledge_embedding_provider = "siliconflow"
 
@@ -1403,8 +1403,8 @@ def test_search_fails_closed_when_index_and_query_embedding_spaces_differ(
     }
     assert result["retrieval_readiness"] == {
         "status": "embedding_space_mismatch",
-        "query_embedding_model": "siliconflow:BAAI/bge-m3",
-        "indexed_embedding_models": [f"{indexed_provider}:BAAI/bge-m3"],
+        "query_embedding_model": "siliconflow:deterministic-v1",
+        "indexed_embedding_models": [f"{indexed_provider}:deterministic-v1"],
         "action": "rebuild_index_with_current_embedding_model",
     }
     assert result["result_grouping"]["returned_count"] == 0
@@ -1463,8 +1463,8 @@ def test_media_search_rejects_deterministic_placeholder_embeddings(
     }
     assert result["retrieval_readiness"] == {
         "status": "semantic_embedding_required",
-        "query_embedding_model": "deterministic:BAAI/bge-m3",
-        "indexed_embedding_models": ["deterministic:BAAI/bge-m3"],
+        "query_embedding_model": "deterministic:deterministic-v1",
+        "indexed_embedding_models": ["deterministic:deterministic-v1"],
         "action": "configure_semantic_embedding_and_rebuild_index",
     }
     assert result["result_grouping"]["returned_count"] == 0
@@ -2673,7 +2673,7 @@ def test_zilliz_backend_requires_cloud_managed_credentials(tmp_path: Path) -> No
     )
 
     assert settings.site_knowledge_vector_backend == "zilliz_cloud"
-    assert settings.site_knowledge_embedding_model == "BAAI/bge-m3"
+    assert settings.site_knowledge_embedding_model == "deterministic-v1"
     assert settings.site_knowledge_embedding_dimensions == 1024
     assert settings.site_knowledge_vector_metric_type == "COSINE"
 
@@ -2808,7 +2808,7 @@ def test_sync_records_injected_embedding_usage(tmp_path: Path, offline_embedding
     run_id = sync_result["json"]["data"]["run_id"]
     assert provider.requests
     assert provider.requests[0].execution_kind == "embedding"
-    assert provider.requests[0].model_id == "BAAI/bge-m3"
+    assert provider.requests[0].model_id == "deterministic-v1"
     assert provider.requests[0].input_payload["text"]
     with get_session(database_url) as session:
         chunk = session.query(SiteKnowledgeChunk).one()
@@ -2825,11 +2825,11 @@ def test_sync_records_injected_embedding_usage(tmp_path: Path, offline_embedding
         credit_entries = list(
             session.scalars(select(CreditLedgerEntry).where(CreditLedgerEntry.run_id == run_id))
         )
-    assert chunk.embedding_model == "fixture:BAAI/bge-m3"
+    assert chunk.embedding_model == "fixture:deterministic-v1"
     assert chunk.embedding_json == [0.25] * 1024
     assert provider_calls
     assert provider_calls[0].provider_id == "fixture"
-    assert provider_calls[0].model_id == "BAAI/bge-m3"
+    assert provider_calls[0].model_id == "deterministic-v1"
     assert provider_calls[0].tokens_in == 1
     assert [event.meter_key for event in meter_events] == [
         "runs",
@@ -2922,3 +2922,24 @@ def test_recommendations_abstain_healthy_without_task_evidence(tmp_path: Path, i
     assert result["result_grouping"]["ranking_version"] == intent + ".v2"
     assert result["result_grouping"]["recommendation_quality"]["abstained"] is True
     assert result["direct_wordpress_write"] is False
+
+
+def test_retired_full_sync_refused_before_deleting_current_chunks(tmp_path):
+    db, settings, queue, client = _build_client(tmp_path)
+    runtime = RuntimeService(db, settings=settings, runtime_queue=queue)
+    _execute(client, _sync_payload(), idempotency_key='initial-sync')
+    runtime.process_next_queued_run(timeout_seconds=0)
+    with get_session(db) as session:
+        ids = list(session.scalars(select(SiteKnowledgeChunk.id)))
+        assert ids
+    payload = _sync_payload()
+    sync_input = payload["input"]
+    assert isinstance(sync_input, dict)
+    sync_input.update(sync_mode="rebuild", maintenance={"action": "full_sync"})
+    _execute(client, payload, idempotency_key='retired-full-sync')
+    runtime.process_next_queued_run(timeout_seconds=0)
+    with get_session(db) as session:
+        assert list(session.scalars(select(SiteKnowledgeChunk.id))) == ids
+        assert session.scalar(select(RunRecord.error_code).where(
+            RunRecord.idempotency_key == "retired-full-sync"
+        )) == "site_knowledge.maintenance_not_active"
