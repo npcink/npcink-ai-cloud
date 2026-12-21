@@ -1,5 +1,12 @@
 # Runtime 简化决策与维护入口
 
+### 2026-12-21 原生文章不再二次解析 HTML
+
+`native_article_change.v1` 只有在绑定独立文章索引并通过 `valid_article_change` 后才按已投影文本处理。Addon 已从匿名响应排除不可见内容并转义代码示例。原来 `_normalize_public_document` 再次解码实体、剥离 HTML/CSS，使 `a < b > c` 变成 `a c`，连同教程中的样式规则一起丢失。现在仅折叠空白并保留上限；字面转义仍是文本，不能当 HTML 渲染。通用同步继续去噪，清洗一次后同时计算长度和截断，不再单独清洗第二次。原始标签和受限短码仍由原合同拒绝，不扩大外发许可，不复制 WordPress 解析器。参见 Addon `docs/native-article-incremental-delivery.md`（#424）。
+
+同一批 1,965 篇公开无密码文章，在站内按 Addon `0ab784b` 投影，比较 Cloud `ef42b676` 与候选的归一化和无模型分块。507 篇分块变化，标题无变化，正文字符串总长 1,995,310 → 2,374,509（含转义和省略标记，不等于恢复的语义信息），分块 3,454 → 3,905，2,397 块与旧算法同篇同位置文本相同，无截断。该对照不是实际索引、账单或排名验证。上线前按新文本复核复用、限额及费用，不自动回放；旧索引不会随代码更新。回退本改动仅还原后续清洗行为。再修改须有新样例或上游合同变化。回归：`test_automatic_article_lifecycle`、`test_sync_strips_style_script_noise_before_indexing`、`test_sync_caps_long_documents_and_reports_truncation`。
+
+
 **2026-12-21｜退役固定向量配置。** 固定槽是旧全量同步及清单裁剪的唯一发起方，连同旧集合发布一起退役。状态保留无任务投影，历史维护请求在写入前拒绝。普通同步、撤回、签名文章增量及媒体路径独立；不得用未验证的草稿重建。回归 `test_site_knowledge_runtime`、`test_native_article_embedding` 与 `test_native_media_runtime`。
 
 ### 2026-12-21 原生文章分页

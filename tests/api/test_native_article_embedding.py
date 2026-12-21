@@ -692,7 +692,7 @@ def test_automatic_article_lifecycle(pilot, monkeypatch, projection):
                     post_id=123,
                     post_type="post",
                     post_status="publish",
-                    title="Public",
+                    title="Public &amp; examples",
                     content_excerpt=text,
                 )
             ]
@@ -757,6 +757,7 @@ def test_automatic_article_lifecycle(pilot, monkeypatch, projection):
     enqueue("overlap", "test", status=400, withdrawn_post_ids=[123])
     enqueue("rebuild", "test", status=400, sync_mode="rebuild")
     enqueue("hidden", "[hide]example[/hide]", status=400)
+    enqueue("raw-html", "<div>not plain text</div>", status=400)
     enqueue("extra", "test", status=400, comments=[])
     enqueue("revoked", "must not dispatch")
     with get_session(url) as session:
@@ -798,9 +799,13 @@ def test_automatic_article_lifecycle(pilot, monkeypatch, projection):
             session.commit()
             assert not session.get(Site, "site_beta").metadata_json[az.PENDING]
         assert not sent
-    enqueue("publish", "first")
+    tutorial = "a < b > c .box { color: red; } &lt;div&gt;示例&lt;/div&gt; &amp; 正常后文"
+    enqueue("publish", tutorial)
     process(True, 1)
-    enqueue("unchanged", "first")
+    assert sent[-1] == "Public &amp; examples " + tutorial
+    with get_session(url) as session:
+        assert session.query(SiteKnowledgeChunk).one().chunk_text == sent[-1]
+    enqueue("unchanged", tutorial)
     process(True, 1)
     enqueue("edit", "second")
     process(True, 2)
