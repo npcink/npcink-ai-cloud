@@ -548,8 +548,7 @@ class RuntimeArtifactCoordinationService:
                     artifact_id=watermark.artifact_id,
                     role="watermark",
                 )
-            queue_counts = repository.summarize_media_derivative_queue_pressure(site_id)
-            queued = int(queue_counts.get("queued") or 0)
+            queued = repository.count_media_derivative_runs(site_id, status="queued")
             if queued >= int(self.config.media_derivative_site_queued_limit):
                 raise MediaJobQueueFullError()
 
@@ -688,11 +687,6 @@ class RuntimeArtifactCoordinationService:
     @staticmethod
     def _dict_or_empty(value: object) -> dict[str, Any]:
         return value if isinstance(value, dict) else {}
-
-    @staticmethod
-    def _normalize_sha256(value: object | None) -> str:
-        normalized = str(value or "").strip().lower()
-        return normalized if normalized.startswith("sha256:") else f"sha256:{normalized}"
 
     def execute_media_derivative_run(
         self,

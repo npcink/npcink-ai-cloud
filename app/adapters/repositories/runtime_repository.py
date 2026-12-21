@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.engine import CursorResult
@@ -237,33 +237,19 @@ class RuntimeRepository:
         claimed_run_id = str(claimed_row[0])
         return self.session.get(RunRecord, claimed_run_id, populate_existing=True)
 
-    def count_running_media_derivative_runs(self, site_id: str) -> int:
+    def count_media_derivative_runs(
+        self, site_id: str, *, status: Literal["queued", "running"]
+    ) -> int:
         return int(
             self.session.scalar(
                 select(func.count(RunRecord.run_id)).where(
                     RunRecord.site_id == site_id,
                     RunRecord.execution_kind == "media_derivative",
-                    RunRecord.status == "running",
+                    RunRecord.status == status,
                 )
             )
             or 0
         )
-
-    def summarize_media_derivative_queue_pressure(self, site_id: str) -> dict[str, int]:
-        rows = self.session.execute(
-            select(RunRecord.status, func.count(RunRecord.run_id))
-            .where(
-                RunRecord.site_id == site_id,
-                RunRecord.execution_kind == "media_derivative",
-                RunRecord.status.in_(("queued", "running")),
-            )
-            .group_by(RunRecord.status)
-        ).all()
-        counts = {str(status): int(count or 0) for status, count in rows}
-        return {
-            "queued": counts.get("queued", 0),
-            "running": counts.get("running", 0),
-        }
 
     def mark_run_failed(
         self,
@@ -1059,25 +1045,6 @@ class RuntimeRepository:
                 }
             )
         return grouped
-
-    def list_runtime_guard_events_since(
-        self,
-        *,
-        since: datetime,
-        site_id: str | None = None,
-        event_code: str | None = None,
-        limit: int = 10,
-    ) -> list[RuntimeGuardEvent]:
-        statement = select(RuntimeGuardEvent).where(RuntimeGuardEvent.created_at >= since)
-        if site_id:
-            statement = statement.where(RuntimeGuardEvent.site_id == site_id)
-        if event_code:
-            statement = statement.where(RuntimeGuardEvent.event_code == event_code)
-        statement = statement.order_by(
-            RuntimeGuardEvent.created_at.desc(),
-            RuntimeGuardEvent.id.desc(),
-        )
-        return list(self.session.scalars(statement.limit(max(1, limit))))
 
     def summarize_runtime_guard_events(
         self,

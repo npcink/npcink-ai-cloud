@@ -1529,19 +1529,6 @@ class ProviderBudgetService:
         ), output_tokens
 
     @staticmethod
-    def _output_bound(request: ProviderExecutionRequest) -> int:
-        output_tokens = max(
-            1, int(request.policy.get("max_output_tokens") or DEFAULT_OUTPUT_TOKEN_BUDGET)
-        )
-        params = request.input_payload.get("params")
-        for options in (request.input_payload, params if isinstance(params, dict) else {}):
-            for key in OUTPUT_TOKEN_LIMIT_KEYS:
-                value = options.get(key)
-                if isinstance(value, int) and not isinstance(value, bool):
-                    output_tokens = max(output_tokens, value)
-        return output_tokens
-
-    @staticmethod
     def _native_budget_error(message: str) -> ProviderExecutionError:
         return ProviderExecutionError(
             "provider.budget_configuration_missing", message, retryable=False,

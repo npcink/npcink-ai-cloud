@@ -609,6 +609,24 @@ def test_expired_result_cleanup_purges_payload_but_preserves_run(database_url: s
         assert run.result_purged_at is not None
 
 
+def test_media_counts_isolate_site_state_and_execution_kind(database_url: str) -> None:
+    with get_session(database_url) as session:
+        repository = RuntimeRepository(session)
+        for site, status in [("alpha", "queued"), ("beta", "queued"), ("beta", "running")]:
+            _create_run(
+                repository,
+                site_id=f"site_{site}",
+                run_id=f"run_{site}_{status}",
+                status=status,
+                execution_kind="media_derivative",
+            )
+        _create_run(repository, run_id="run_text_queued")
+        session.flush()
+        assert repository.count_media_derivative_runs("site_alpha", status="queued") == 1
+        assert repository.count_media_derivative_runs("site_alpha", status="running") == 0
+        assert repository.count_media_derivative_runs("site_beta", status="running") == 1
+
+
 @pytest.mark.parametrize("saturated_prefix", [1, 50, 101])
 def test_media_derivative_site_running_limit_skips_only_saturated_site_work(
     database_url: str,
