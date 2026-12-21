@@ -49,6 +49,16 @@ FIXED = [
 
 
 PROXY = "deploy/nginx.m4-preview.conf"
+PROXY_TEMPLATE_SHA = "8c8a536e3eabd1f2214c2da6728a09fbd8f8d6f6955bc8b1b3e5d1a2d03a086b"
+
+
+def require_paired_templates(*revisions):
+    for rev in set(revisions):
+        if (
+            not ops.valid(rev)
+            or hashlib.sha256(git("show", rev + ":" + PROXY)).hexdigest() != PROXY_TEMPLATE_SHA
+        ):
+            raise ValueError("代理版本不匹配，需单独处理，不能只切换应用")
 
 
 def proxy_delta(head, current):
@@ -57,7 +67,7 @@ def proxy_delta(head, current):
     old, new = (git("show", rev + ":" + PROXY) for rev in (ops.BASE, head))
     if [hashlib.sha256(data).hexdigest() for data in (old, new)] != [
         "d61d27877ea7475d8c8e0d7bd4ceedfde21cf2929099f155f348aafd013d6f67",
-        "8c8a536e3eabd1f2214c2da6728a09fbd8f8d6f6955bc8b1b3e5d1a2d03a086b",
+        PROXY_TEMPLATE_SHA,
     ]:
         raise ValueError("代理模板不是已审查的版本")
     [(before, after)] = [
@@ -80,7 +90,9 @@ def check_source(head, current, *, preparing=False):
         if git("diff", "--name-only", current["api"], head, "--", "deploy/Dockerfile.119-sync-*"):
             raise ValueError("专项准备不允许更改构建配方")
         proxy_delta(head, current)
-    elif fixed:
+    elif fixed == (PROXY + "\n").encode():
+        require_paired_templates(head, *current.values())
+    else:
         raise ValueError("依赖、迁移或运行配置变化，需单独处理，不执行局部同步")
 
     def package(rev):
@@ -137,6 +149,7 @@ def main(argv=None):
     if args.action == "rollback":
         if not status["previous"]:
             raise ValueError("没有上一个已验证版本")
+        require_paired_templates(*current.values(), *status["previous"].values())
         print("rollback →", status["previous"])
     else:
         preparing = args.action == "prepare-proxy"

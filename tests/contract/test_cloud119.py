@@ -40,6 +40,8 @@ def test_plan_targets_only_changed_group(monkeypatch, kind):
     calls = []
 
     def git(*args):
+        if args[0] == "diff" and cli.PROXY in args:
+            return (cli.PROXY + "\n").encode()
         if args[0] == "show":
             return b"{}"
         if args[0] == "rev-parse":
@@ -55,6 +57,7 @@ def test_plan_targets_only_changed_group(monkeypatch, kind):
     monkeypatch.setattr(cli, "git", git)
     monkeypatch.setattr(cli, "remote", remote)
     monkeypatch.setattr(cli, "archive", lambda *_: "test")
+    monkeypatch.setattr(cli, "require_paired_templates", lambda *_: None)
     assert cli.check_source(HEAD, CURRENT) == ([kind] if kind else [])
     cli.main(["sync"] if kind else ["sync", "--", "--apply"])
     assert calls == ["status"]
@@ -160,6 +163,9 @@ def test_proxy_route_change_requires_separate_cutover(monkeypatch):
         with pytest.raises(ValueError, match="需单独处理"):
             cli.main(["sync", *args])
     assert calls == ["status"] * 3
+    monkeypatch.setattr(cli, "git", lambda *_: b"")
+    with pytest.raises(ValueError, match="需单独处理"):
+        cli.check_source(HEAD, CURRENT)
 
 
 def test_prepare_has_no_apply_and_rejects_other_fixed_changes(monkeypatch):
@@ -229,3 +235,27 @@ def test_prepare_never_switches_and_requires_complete_receipt(tmp_path, monkeypa
     assert (saved / "candidate.conf").read_bytes() == new
     assert (saved / "original.conf").read_bytes() == old
     assert json.loads((saved / "before.json").read_bytes())["state"] == before
+
+
+def test_after_cutover_all_revisions_and_mount_must_match(monkeypatch):
+    import hashlib
+
+    template = b"approved"
+    monkeypatch.setattr(cli, "PROXY_TEMPLATE_SHA", hashlib.sha256(template).hexdigest())
+
+    def git(*args):
+        if args[0] == "show":
+            if args[1].endswith(":package.json"):
+                return b"{}"
+            return template if args[1].startswith(HEAD + ":") else b"other"
+        if args[0] == "diff" and cli.PROXY in args:
+            return (cli.PROXY + "\n").encode()
+        return b""
+
+    monkeypatch.setattr(cli, "git", git)
+    assert cli.check_source(HEAD, dict.fromkeys(op.GROUPS, HEAD)) == []
+    with pytest.raises(ValueError, match="代理版本"):
+        cli.check_source(HEAD, {"api": HEAD, "frontend": op.BASE})
+    monkeypatch.setattr(op, "mounted_proxy", lambda _: b"unreviewed")
+    with pytest.raises(op.Stop, match="代理配置变化"):
+        op.check_live_proxy({"ids": {"proxy": "p"}})

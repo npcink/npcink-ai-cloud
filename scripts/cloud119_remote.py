@@ -486,6 +486,11 @@ def prepare_proxy(req, config, raw, before):
     print("prepared; running services unchanged", rev)
 
 
+def check_live_proxy(before):
+    data = mounted_proxy(before["ids"]["proxy"])
+    check(hashlib.sha256(data).hexdigest() == NEW_PROXY, "代理配置变化，禁止单独更新应用")
+
+
 def run(req):
     check(
         os.getuid() == 1001
@@ -507,6 +512,7 @@ def run(req):
     check(before == req["expected"], "现场已变化，请重新规划")
     if req["action"] == "prepare-proxy":
         return prepare_proxy(req, config, raw, before)
+    check_live_proxy(before)
     if req["action"] == "rollback":
         target = before["previous"]
         check(target and set(target) == set(GROUPS), "无可回退版本")
@@ -518,6 +524,7 @@ def run(req):
             build(k, target[k], base64.b64decode(b64, validate=True), req["recipes"][k])
     check(raw == CONF.read_bytes() and before == state(config), "构建期间现场变化，未切换")
     if req["action"] != "build":
+        check_live_proxy(before)
         apply(config, target, before["ids"])
 
 
