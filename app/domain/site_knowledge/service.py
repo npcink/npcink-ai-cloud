@@ -526,7 +526,7 @@ class SiteKnowledgeService:
             elif _looks_like_comment_document(document):
                 normalized = _normalize_public_comment(document)
             else:
-                normalized = _normalize_public_document(document)
+                normalized = _normalize_public_document(document, native_article=article_change)
             if normalized is None:
                 failed_documents += 1
                 processed_documents += 1
@@ -2174,7 +2174,9 @@ def _site_knowledge_truth_boundaries() -> dict[str, bool]:
     }
 
 
-def _normalize_public_document(document: dict[str, Any]) -> dict[str, object] | None:
+def _normalize_public_document(
+    document: dict[str, Any], *, native_article: bool = False
+) -> dict[str, object] | None:
     post_id = _coerce_int(document.get("post_id"), default=0)
     post_type = str(document.get("post_type") or "").strip().lower()
     post_status = str(document.get("post_status") or "").strip().lower()
@@ -2185,22 +2187,24 @@ def _normalize_public_document(document: dict[str, Any]) -> dict[str, object] | 
     ):
         return None
 
-    title = _normalize_site_knowledge_text(document.get("title"), max_chars=500)
+    # Only the bound, validated article contract supplies already projected text.
+    # Decoding entities or stripping HTML/CSS here destroys literal tutorial examples.
+    if native_article:
+        title = " ".join(document["title"].split())[:500]
+        content = " ".join(document["content_excerpt"].split())
+    else:
+        title = _normalize_site_knowledge_text(document.get("title"), max_chars=500)
+        content = _normalize_site_knowledge_text(
+            document.get("content_excerpt"), max_chars=None, remove_markup_noise=True
+        )
     url = str(document.get("url") or "").strip()
     excerpt = _normalize_site_knowledge_text(
         document.get("excerpt"),
         max_chars=2000,
         remove_markup_noise=True,
     )
-    content_excerpt = _normalize_site_knowledge_text(
-        document.get("content_excerpt"),
-        max_chars=MAX_DOCUMENT_CONTENT_CHARS,
-        remove_markup_noise=True,
-    )
-    source_content_chars = _normalized_site_knowledge_text_length(
-        document.get("content_excerpt"),
-        remove_markup_noise=True,
-    )
+    content_excerpt = content[:MAX_DOCUMENT_CONTENT_CHARS]
+    source_content_chars = len(content)
     indexed_content_chars = len(content_excerpt)
     delivery_evidence = normalize_delivery_evidence(
         document.get("delivery_evidence"), document.get("content_excerpt", "")
@@ -2515,24 +2519,13 @@ def _normalize_public_comment(document: dict[str, Any]) -> dict[str, object] | N
 def _normalize_site_knowledge_text(
     value: Any,
     *,
-    max_chars: int,
+    max_chars: int | None,
     remove_markup_noise: bool = False,
 ) -> str:
     text = html.unescape(str(value or ""))
     if remove_markup_noise:
         text = _remove_markup_noise(text)
     return " ".join(text.split())[:max_chars]
-
-
-def _normalized_site_knowledge_text_length(
-    value: Any,
-    *,
-    remove_markup_noise: bool = False,
-) -> int:
-    text = html.unescape(str(value or ""))
-    if remove_markup_noise:
-        text = _remove_markup_noise(text)
-    return len(" ".join(text.split()))
 
 
 def _remove_markup_noise(text: str) -> str:
