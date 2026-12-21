@@ -5,12 +5,14 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from sqlalchemy import event
 from sqlalchemy.dialects import postgresql
 
 from app.adapters.repositories.commercial_credit_repository import CommercialCreditRepository
 from app.adapters.repositories.commercial_repository import CommercialRepository
 from app.core.db import dispose_engine, get_session, init_schema
-from app.core.models import CREDIT_LEDGER_EVENT_GRANT, Account
+from app.core.models import CREDIT_LEDGER_EVENT_ADJUSTMENT, CREDIT_LEDGER_EVENT_GRANT, Account
+from app.domain.commercial.service import CommercialService
 
 
 class _StatementCaptureSession:
@@ -213,3 +215,100 @@ def test_credit_repository_preserves_optional_postgres_row_locks(
     ]
     assert len(compiled) == 2
     assert all("FOR UPDATE" in statement for statement in compiled)
+
+
+def test_balance_batches_purchase_recovery_and_never_replays_consumption(tmp_path: Path) -> None:
+    url = f"sqlite+pysqlite:///{tmp_path / 'recovery.sqlite3'}"
+    init_schema(url)
+    service = CommercialService(url)
+    now = datetime(2026, 12, 21, tzinfo=UTC)
+    expiry = now + timedelta(days=1)
+    with get_session(url) as session:
+        repo = CommercialRepository(session)
+        session.add(Account(account_id="a", name="A", status="active"))
+        session.add(Account(account_id="b", name="B", status="active"))
+        for i in range(12):
+            key = f"order-{i}"
+            owner = "a" if i < 10 else "b"
+            _create_payment_order(repo, order_id=key, account_id=owner)
+            if i == 10:
+                repo.upsert_paid_credit_grant(
+                    account_id="b", payment_order_id=key,
+                    original_ai_credits=100, expires_at=expiry,
+                )
+            # Include references to another account's orders, with and without a grant.
+            for index, delta in enumerate((100, -15, -5)):
+                repo.record_credit_ledger_entry(
+                    account_id="a", site_id=None, subscription_id=None, plan_version_id=None,
+                    run_id=None, provider_call_id=None,
+                    event_type=(
+                        CREDIT_LEDGER_EVENT_ADJUSTMENT if index else CREDIT_LEDGER_EVENT_GRANT
+                    ),
+                    source_type="credit_refund" if index else "credit_purchase",
+                    source_id=f"{key}-{index}", ai_credit_delta=delta, quantity=abs(delta),
+                    unit="ai_credits", rate=1, rate_unit="credit", rate_version="test",
+                    idempotency_key=f"{key}-{index}", created_at=now,
+                    metadata_json={"payment_order_id": key, "grant_expires_at": expiry.isoformat()},
+                )
+        session.commit()
+
+    with get_session(url) as session:
+        repo = CommercialRepository(session)
+        reads = []
+
+        @event.listens_for(session.connection(), "before_cursor_execute")
+        def record(conn, cursor, statement, *args):
+            if statement.startswith("SELECT"):
+                reads.append(statement)
+
+        def balance(at: datetime) -> object:
+            return service._paid_credit_balance_in_session(
+                repo, account_id="a", now=at,
+            )["remaining"]
+
+        assert balance(now) == 800
+        assert len(reads) <= 7
+        assert repo.paid_grant_refund_totals("b") == {"order-10": 0}
+        assert repo.consume_paid_credit_grants(account_id="a", ai_credits=35, now=now) == 35
+        reads.clear()
+        assert balance(now) == 765
+        assert len(reads) <= 6
+        assert balance(expiry) == 0
+        session.rollback()
+        assert repo.paid_grant_refund_totals("a") == {}
+    dispose_engine(url)
+
+
+def test_grant_repair_rechecks_after_another_writer_settles(tmp_path: Path) -> None:
+    url = f"sqlite+pysqlite:///{tmp_path / 'stale.sqlite3'}"
+    init_schema(url)
+    now = datetime(2026, 12, 21, tzinfo=UTC)
+    expiry = now + timedelta(days=1)
+    with get_session(url) as session:
+        repo = CommercialRepository(session)
+        session.add(Account(account_id="a", name="A", status="active"))
+        _create_payment_order(repo, order_id="order", account_id="a")
+        grant = repo.upsert_paid_credit_grant(
+            account_id="a", payment_order_id="order", original_ai_credits=100, expires_at=expiry,
+        )
+        session.commit()
+        with get_session(url) as writer:
+            other = CommercialRepository(writer)
+            other.refund_paid_credit_grant(payment_order_id="order", ai_credits=15)
+            other.consume_paid_credit_grants(account_id="a", ai_credits=30, now=now)
+            writer.commit()
+        statements = []
+
+        @event.listens_for(session, "do_orm_execute")
+        def capture(state):
+            statements.append(str(state.statement.compile(dialect=postgresql.dialect())))
+
+        for _ in range(2):
+            repo.repair_paid_credit_grants(
+                account_id="a", missing={"order": (100, expiry, 1)}, refunds={"order": 20},
+            )
+            assert (grant.refunded_ai_credits, grant.remaining_ai_credits) == (20, 50)
+        assert len(statements) == 4
+        assert "FROM payment_orders" in statements[0] and "FROM paid_credit_grants" in statements[1]
+        assert all("FOR UPDATE" in sql and ".account_id =" in sql for sql in statements)
+    dispose_engine(url)

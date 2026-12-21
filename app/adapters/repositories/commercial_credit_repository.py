@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from itertools import batched
 from uuid import uuid4
 
 from sqlalchemy import func, select, text
@@ -9,6 +10,7 @@ from app.adapters.repositories.commercial_credit_ledger_queries import (
     TEXT_FAULT_REFUND_PREFIX,
     CommercialCreditLedgerQueries,
 )
+from app.core.db import begin_sqlite_write
 from app.core.models import (
     CREDIT_LEDGER_EVENT_CONSUME,
     CREDIT_LEDGER_EVENT_REFUND,
@@ -17,6 +19,7 @@ from app.core.models import (
     CreditLedgerEntry,
     FirstConnectionBonus,
     PaidCreditGrant,
+    PaymentOrder,
     PaymentRefund,
     RunRecord,
     ServiceAuditEvent,
@@ -121,8 +124,22 @@ class CommercialCreditRepository(CommercialCreditLedgerQueries):
         existing = self.get_paid_credit_grant_by_order(payment_order_id)
         if existing is not None:
             return existing
+        grant = self._new_paid_credit_grant(
+            account_id=account_id, payment_order_id=payment_order_id,
+            original_ai_credits=original_ai_credits, expires_at=expires_at,
+            metadata_json=metadata_json,
+        )
+        self.session.add(grant)
+        self.session.flush()
+        return grant
+
+    @staticmethod
+    def _new_paid_credit_grant(
+        *, account_id: str, payment_order_id: str, original_ai_credits: float,
+        expires_at: datetime, metadata_json: dict[str, object] | None,
+    ) -> PaidCreditGrant:
         normalized_credits = round(max(0.0, float(original_ai_credits or 0.0)), 6)
-        grant = PaidCreditGrant(
+        return PaidCreditGrant(
             grant_id=f"pcg_{uuid4().hex}",
             account_id=account_id,
             payment_order_id=payment_order_id,
@@ -133,9 +150,56 @@ class CommercialCreditRepository(CommercialCreditLedgerQueries):
             metadata_json=metadata_json or {},
             created_at=datetime.now(UTC),
         )
-        self.session.add(grant)
+
+    def paid_grant_refund_totals(self, account_id: str) -> dict[str, float]:
+        # Include expired and exhausted grants: neither is a missing purchase.
+        statement = select(
+            PaidCreditGrant.payment_order_id, PaidCreditGrant.refunded_ai_credits,
+        ).where(PaidCreditGrant.account_id == account_id)
+        return {key: amount for key, amount in self.session.execute(statement)}
+
+    def repair_paid_credit_grants(
+        self, *, account_id: str,
+        missing: dict[str, tuple[float, datetime, int]], refunds: dict[str, float],
+    ) -> None:
+        # Use the payment writer's lock order. Re-read after locking the orders:
+        # another transaction may have created or refunded a grant since comparison.
+        begin_sqlite_write(self.session)
+        keys = sorted(missing.keys() | refunds.keys())
+        owned: set[str] = set()
+        for batch in batched(keys, 400):
+            owned.update(self.session.scalars(
+                select(PaymentOrder.order_id).where(
+                    PaymentOrder.account_id == account_id,
+                    PaymentOrder.order_id.in_(batch),
+                ).order_by(PaymentOrder.order_id).with_for_update()
+            ))
+        grants: dict[str, PaidCreditGrant] = {}
+        for batch in batched(sorted(owned), 400):
+            rows = self.session.scalars(
+                select(PaidCreditGrant).where(
+                    PaidCreditGrant.account_id == account_id,
+                    PaidCreditGrant.payment_order_id.in_(batch),
+                ).order_by(PaidCreditGrant.expires_at, PaidCreditGrant.created_at)
+                .with_for_update().execution_options(populate_existing=True)
+            )
+            grants.update((row.payment_order_id, row) for row in rows)
+
+        # Preserve ledger insertion order for grants with the same expiry.
+        for key, (amount, expiry, days) in missing.items():
+            if key not in owned or key in grants:
+                continue
+            grants[key] = self._new_paid_credit_grant(
+                account_id=account_id, payment_order_id=key,
+                original_ai_credits=amount, expires_at=expiry,
+                metadata_json={"validity_days": days, "source": "credit_purchase_ledger_backfill"},
+            )
+            self.session.add(grants[key])
+        for key, total in refunds.items():
+            grant = grants.get(key)
+            if grant is not None and total > grant.refunded_ai_credits:
+                self._apply_paid_credit_refund(grant, total - grant.refunded_ai_credits)
         self.session.flush()
-        return grant
 
     def list_available_paid_credit_grants(
         self,
@@ -310,6 +374,12 @@ class CommercialCreditRepository(CommercialCreditLedgerQueries):
         )
         if grant is None:
             return None
+        self._apply_paid_credit_refund(grant, ai_credits)
+        self.session.flush()
+        return grant
+
+    @staticmethod
+    def _apply_paid_credit_refund(grant: PaidCreditGrant, ai_credits: float) -> None:
         normalized = round(max(0.0, float(ai_credits or 0.0)), 6)
         already_refunded = max(0.0, float(grant.refunded_ai_credits or 0.0))
         target_refunded = min(float(grant.original_ai_credits), already_refunded + normalized)
@@ -319,5 +389,3 @@ class CommercialCreditRepository(CommercialCreditLedgerQueries):
             max(0.0, float(grant.remaining_ai_credits or 0.0) - increment),
             6,
         )
-        self.session.flush()
-        return grant

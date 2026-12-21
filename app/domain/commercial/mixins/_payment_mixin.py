@@ -1809,33 +1809,33 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
             source_types=["credit_purchase"],
             limit=None,
         )
-        for entry in grants:
-            metadata = entry.metadata_json if isinstance(entry.metadata_json, dict) else {}
-            payment_order_id = str(metadata.get("payment_order_id") or entry.source_id or "")
-            expires_at_text = str(metadata.get("grant_expires_at") or "").strip()
-            if not payment_order_id or not expires_at_text:
-                continue
-            try:
-                expires_at = datetime.fromisoformat(expires_at_text.replace("Z", "+00:00"))
-            except ValueError:
-                continue
-            repository.upsert_paid_credit_grant(
-                account_id=account_id,
-                payment_order_id=payment_order_id,
-                original_ai_credits=max(0.0, float(entry.ai_credit_delta or 0.0)),
-                expires_at=service._normalize_datetime(expires_at),
-                metadata_json={
-                    "validity_days": int(metadata.get("validity_days") or 0),
-                    "source": "credit_purchase_ledger_backfill",
-                },
-            )
-
         refunds = repository.list_credit_ledger_entries(
             account_ids=[account_id],
             event_types=[CREDIT_LEDGER_EVENT_ADJUSTMENT],
             source_types=["credit_refund"],
             limit=None,
         )
+        if not grants and not refunds:
+            return
+        existing = repository.paid_grant_refund_totals(account_id)
+        missing: dict[str, tuple[float, datetime, int]] = {}
+        for entry in grants:
+            metadata = entry.metadata_json if isinstance(entry.metadata_json, dict) else {}
+            payment_order_id = str(metadata.get("payment_order_id") or entry.source_id or "")
+            expires_at_text = str(metadata.get("grant_expires_at") or "").strip()
+            if not payment_order_id or payment_order_id in existing or payment_order_id in missing:
+                continue
+            if not expires_at_text:
+                continue
+            try:
+                expires_at = datetime.fromisoformat(expires_at_text.replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            missing[payment_order_id] = (
+                float(entry.ai_credit_delta or 0.0), service._normalize_datetime(expires_at),
+                int(metadata.get("validity_days") or 0),
+            )
+
         refund_totals: dict[str, float] = {}
         for entry in refunds:
             metadata = entry.metadata_json if isinstance(entry.metadata_json, dict) else {}
@@ -1847,17 +1847,13 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
                 + max(0.0, -float(entry.ai_credit_delta or 0.0)),
                 6,
             )
-        for payment_order_id, refunded_ai_credits in refund_totals.items():
-            grant = repository.get_paid_credit_grant_by_order(payment_order_id)
-            if grant is None:
-                continue
-            already_refunded = max(0.0, float(grant.refunded_ai_credits or 0.0))
-            increment = max(0.0, refunded_ai_credits - already_refunded)
-            if increment <= 0:
-                continue
-            repository.refund_paid_credit_grant(
-                payment_order_id=payment_order_id,
-                ai_credits=increment,
+        pending = {
+            key: total for key, total in refund_totals.items()
+            if total > existing.get(key, 0.0)
+        }
+        if missing or pending:
+            repository.repair_paid_credit_grants(
+                account_id=account_id, missing=missing, refunds=pending,
             )
 
     def _paid_credit_balance_in_session(
