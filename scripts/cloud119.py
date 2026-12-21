@@ -135,21 +135,28 @@ def main(argv=None):
         group = a.add_mutually_exclusive_group()
         group.add_argument("--apply", action="store_true")
         if name == "sync":
-            group.add_argument("--build-only", action="store_true", help="验证两端镜像，不切换")
+            group.add_argument(
+                "--build-only", action="store_true", help="仅验证有变化的镜像，不切换"
+            )
     argv = sys.argv[1:] if argv is None else argv
     args = p.parse_args(argv[:1] + argv[2:] if argv[1:2] == ["--"] else argv)
-    status = json.loads(remote({"action": "status"}, True))
+    query = {"action": "status"}
+    if args.action != "status":
+        head = git("rev-parse", "HEAD").decode().strip()
+        if args.action != "rollback":
+            query["target"] = head
+    status = json.loads(remote(query, True))
     current = status["current"]
     print("119", current, flush=True)
     blocked = status.pop("blocked", None)
     if blocked:
         print("构建受阻：", blocked, flush=True)
     else:
-        print(status.pop("budget"), flush=True)
+        capacity = status.pop("budget")
+        print(capacity["summary"], flush=True)
     if args.action == "status":
         print("previous", status["previous"])
         return
-    head = git("rev-parse", "HEAD").decode().strip()
     req = {"action": args.action, "expected": status}
     if args.action == "rollback":
         if not status["previous"]:
@@ -164,8 +171,8 @@ def main(argv=None):
             if not args.build_only:
                 print("仅计划：保存代理恢复点并构建两端，不切换；获准后加 --build-only")
                 return
-        if args.build_only:
             change = list(PATHS)
+        if args.build_only:
             req["action"] = "prepare-proxy" if preparing else "build"
         if not change:
             print("运行源码一致，未构建、未重启")
@@ -173,6 +180,10 @@ def main(argv=None):
         print("→", head, ", ".join(change), flush=True)
         if blocked:
             raise ValueError("请先处理构建限制，未打包或切换")
+        reuse = capacity["reuse"]
+        ops.require_capacity(capacity, change, reuse)
+        for kind in change:
+            print(kind, "复用镜像" if kind in reuse else "需要构建", flush=True)
         req.update(
             target=head,
             archives={k: archive(head, k) for k in change},
