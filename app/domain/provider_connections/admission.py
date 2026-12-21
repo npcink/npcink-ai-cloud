@@ -39,7 +39,7 @@ def model_presets(environment: str) -> list[dict[str, str]]:
 
 
 def connection_allowed(environment: str, provider_id: str, kind: str, base_url: str) -> bool:
-    if kind in {"web_search_provider", "image_source_provider", "vector_store_provider"}:
+    if kind in {"web_search_provider", "image_source_provider"}:
         return True  # Independent service contracts, not model adapters.
     url = (base_url or "").removesuffix("/")
     if kind == "rerank_provider":

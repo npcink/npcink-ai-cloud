@@ -3637,7 +3637,7 @@ CNY-05c3a 后端补漏不新增元素或入口：合法运行别名的数据仍�
 
 ## 2026-12-21 · `/admin/vector-settings` 开发环境文章测试连接（隔离候选）
 
-配置编辑表常显 Zilliz Endpoint、Token、保存及未验证状态；按需替换 Token，模型账户跳转 AI 资源。去掉该分支重复的 SiliconFlow 输入、旧 BGE 集合和重建动作，不把通用索引状态当作文章验证证据。旧档案仍在原配置视图；文章测试连接不代表生产配置。证据入口 `admin-vector-settings.spec.ts` 的 `article draft` 用例（1440 / 1024 PC 模拟）；不代表真实集群、共享开发环境或人工验收。
+配置编辑表常显 Zilliz Endpoint、Token、保存及未验证状态；按需替换 Token，模型账户跳转 AI 资源。去掉该分支重复的 SiliconFlow 输入、旧 BGE 集合和重建动作，不把通用索引状态当作文章验证证据。旧档案与固定槽已退役，通用运行配置只读；文章测试连接不代表生产配置。证据入口 `admin-vector-settings.spec.ts` 的 `article draft` 用例（1440 / 1024 PC 模拟）；不代表真实集群、共享开发环境或人工验收。
 
 ## 2026-12-20 自选积分数量（内部开发，本地 PC）
 

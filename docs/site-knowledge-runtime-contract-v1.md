@@ -525,26 +525,11 @@ additive public-text delivery-length evidence are specified in
 clipping is separate from Cloud normalization clipping; neither a missing
 legacy counter nor `content_truncated=false` proves full WordPress-body coverage.
 
-Site Knowledge now uses one Cloud-owned vector profile as its configuration
-truth:
-
-```text
-profile_id: site-knowledge.zh.v1
-provider: SiliconFlow
-model: BAAI/bge-m3
-dimensions: 1024
-metric: COSINE
-production_backend: Zilliz Cloud
-local_test_backend: PostgreSQL JSON
-```
-
-The profile facts are server-defined and read-only in Admin. The Admin input is
-limited to the SiliconFlow API key plus the Zilliz cluster HTTPS endpoint and
-token. Saving the embedding key performs a live embedding probe before
-activation. The probe must return a non-empty array containing exactly 1024
-finite numeric values. A missing, empty, non-numeric, non-finite,
-768-dimensional, or 1536-dimensional result fails closed and does not replace
-the currently verified connection.
+The general deterministic fixture is `deterministic:deterministic-v1` (1024 by
+default), not a remote provider. The signed article path uses its own authorized
+`siliconflow:Qwen/Qwen3-VL-Embedding-8B` space (4096, COSINE). A profile,
+matching dimensions or stored credentials alone do not authorize dispatch.
+Do not relabel any old vectors: rebuild from approved sources if spaces differ.
 
 The local/test backend stores one Cloud-owned read model in PostgreSQL:
 
@@ -555,11 +540,10 @@ Rows are isolated by `site_id`. Embeddings are stored as JSON for the MVP and
 scored in Python with cosine similarity. This keeps the first version within
 the existing FastAPI, PostgreSQL, Redis, SQLAlchemy, Alembic, and worker stack.
 
-Production is fixed to Zilliz Cloud. Cloud Admin accepts only the cluster HTTPS
-endpoint and token. The collection is fixed to `site_knowledge_zh_v1`, its
-dimension is fixed to `1024`, its metric is fixed to `COSINE`, and no database
-selector is exposed. The WordPress side only sends bounded `publish` public
-content and executes the managed Cloud abilities.
+119 development targets isolated Milvus; production targets Zilliz Cloud.
+Neither is activated by saving a draft. Before a reader switch, verify the
+collection schema, metric, site isolation, published manifest, withdrawal
+and replay behavior against the SQL source of truth.
 
 The accepted public endpoint families cover Zilliz Cloud international
 real-time endpoints under `*.zillizcloud.com`, mainland China Dedicated
@@ -568,75 +552,14 @@ Free/Serverless endpoints matching `*.serverless.*.cloud.zilliz.com.cn`.
 Console, control-plane, arbitrary HTTPS, path-bearing, and query-bearing URLs
 are rejected before connection.
 
-Saving the Zilliz endpoint and token constructs the production backend before
-persisting the new secret. A missing fixed collection is created with the
-canonical schema and index. An existing collection is validated for required
-fields, 1024 dimensions, and COSINE metric. An incompatible collection fails
-closed and is not modified. A failed connection or schema probe does not
-replace the currently verified vector-store connection.
-
-`GET /internal/admin/v1/site-knowledge-vector-profile` returns the fixed
-profile, masked provider readiness, active backend, and Admin-owned vector-store
-readiness. `PUT /internal/admin/v1/site-knowledge-vector-profile`
-accepts only an optional `credential` field and performs save-and-verify. It
-does not accept caller-supplied provider, model, dimensions, metric, backend,
-collection, reranker, or embedding-space fields.
-
-`PUT /internal/admin/v1/site-knowledge-vector-profile/vector-store`
-accepts only optional `endpoint` and `token` fields so an already saved token
-can be reverified. It does not accept collection, database, dimensions, metric,
-backend, or migration fields. Both secrets remain encrypted and are represented
-only as configured/readiness state in responses and audit evidence.
-
-The profile response also exposes an Admin-only validation projection with
-three distinct evidence levels:
-
-- `connection`: live embedding and Zilliz probes passed;
-- `index`: Cloud-owned chunks were copied to the fixed Zilliz collection and a
-  same-vector round trip returned an indexed chunk;
-- `retrieval`: a normal metered Site Knowledge search completed against
-  `zilliz_cloud` after the most recent rebuild.
-
-Connection success must not be presented as proof that content is searchable.
-When a verified vector store is first attached while PostgreSQL contains
-Cloud-owned chunks, or a supplied embedding credential changes, the index state
-becomes `reindex_required`. Other states are `awaiting_site_sync`, `empty`,
-`rebuilding`, `ready`, and `failed`. Search evidence remains `pending`, `passed`, `no_hit`, or
-`failed`.
-
-`POST /internal/admin/v1/site-knowledge-vector-profile/index-rebuilds`
-accepts only the fixed confirmation literal
-`rebuild_site_knowledge_index`. Provider, model, dimensions, metric,
-collection, backend, site identifiers, and metering class are server-owned and
-cannot be supplied by the caller. Compatible stored chunks are copied directly
-in bounded batches. If Cloud detects an older embedding space, the operation
-instead enters `awaiting_site_sync`; `site_knowledge_status.v1` projects a
-server-generated `maintenance` request for that authenticated site. The
-request contains only `full_sync`, an opaque request id, the fixed target
-embedding space, and bounded progress fields.
-
-The Cloud Addon consumes that projection only while local Site Knowledge
-delivery consent remains enabled. It enumerates public posts/pages, persists a
-bounded delivery cursor, submits one `site_knowledge_sync.v1` batch, waits for
-the existing Cloud run to succeed, and only then submits the next batch. The
-first batch uses `rebuild`; later batches use `refresh`. Each batch carries the
-server-generated request id and position. Cloud rejects forged request ids,
-out-of-order modes, and inconsistent final markers. The last successful batch
-publishes that site's fixed-space chunks to Zilliz and closes the lifecycle
-when no old spaces remain.
-
-This automation does not add a Cloud-to-WordPress write path, a second queue,
-or a second scheduler. WordPress remains the public content source; WP-Cron is
-only local delivery durability; Cloud remains index lifecycle truth. Index
-maintenance continues to call the embedding provider and record provider cost
-without consuming ordinary AI credits. The admin action remains an explicit
-retry/expedite surface, not a required site-admin task.
-
-The verified profile connection is stored as a DB-managed Provider Connection
-so the existing provider adapter, encrypted secret storage, runtime projection,
-and audit evidence continue to be reused. Generic Provider Connection writes
-cannot create or preserve the profile probe marker. Ability-model binding is
-read-only for Site Knowledge and cannot override this profile.
+`GET /internal/admin/v1/site-knowledge-vector-profile` returns the general
+`runtime` configuration (not search evidence) and optional `article_draft`.
+Only the explicit draft PUT described below remains. The fixed provider PUT,
+store verification and index rebuild POST were removed on 2026-12-21.
+The previous slot was the only issuer of maintenance full-sync requests.
+Status now reports `not_required` / `none`; stale maintenance submissions are
+rejected before modifying documents. This does not replace or disable the
+signed native article incremental lifecycle, normal refresh or explicit deletion.
 
 The following remain environment-controlled runtime guardrails, because they
 bound workload shape rather than identify a provider secret:
@@ -659,20 +582,8 @@ bound workload shape rather than identify a provider secret:
   preserves vector order. No environment key, fallback provider, or index rebuild is needed.
 - `NPCINK_CLOUD_SITE_KNOWLEDGE_ZILLIZ_TIMEOUT_SECONDS`: default `10`
 
-The runtime may project the verified DB profile connection onto legacy
-in-process settings fields while the Site Knowledge adapters are being
-simplified. That bridge is an implementation detail, not a second model choice
-or supported env credential surface.
-
-The Zilliz adapter is intentionally behind a small backend interface. A later
-DashVector migration should add a new backend implementation and preserve the
-same runtime contracts, response shape, and WordPress write boundary.
-
-The deterministic embedding provider exists for local tests only. Production
-Site Knowledge uses the verified fixed profile and must not silently select an
-unverified Provider Connection. Embedding endpoint credentials remain
-Cloud-managed encrypted secrets and are not accepted from or returned to
-WordPress.
+Generic provider writes cannot assert verification or activate vector storage.
+Credentials remain encrypted in Cloud; WordPress never receives them.
 
 Managed embedding provider calls are runtime-governed provider calls. When
 Site Knowledge uses SiliconFlow or another Cloud-managed
@@ -1052,8 +963,8 @@ systems remain deferred.
 
 ## Real-Chain Smoke
 
-Use the local real-chain smoke after the fixed embedding profile has passed its
-Admin probe and the deployment-managed Zilliz connection is ready:
+This legacy stack smoke is not an activation path or a 119 deployment command.
+Only use it with separate authorization, pricing and an isolated compatible stack:
 
 ```bash
 pnpm run smoke:site-knowledge
@@ -1063,7 +974,7 @@ The smoke validates the running dev `api` and `worker` containers with the
 current Cloud env:
 
 - `zilliz_cloud` vector backend
-- `BAAI/bge-m3` embeddings through the configured Cloud embedding provider
+- `Qwen/Qwen3-VL-Embedding-8B` embeddings through the configured Cloud embedding provider
 - queued `site-knowledge-sync` processed by the runtime worker
 - inline `site-knowledge-search` with `evidence_gate.status=passed`
 - inline `site-knowledge-status` reporting indexed chunks
@@ -1099,11 +1010,7 @@ unavailable/invalid image or vector leaves the previous source index intact.
 Incremental media refresh skips unchanged content only when that source already
 has a pixel embedding in the current local space. A metadata-only legacy vector
 must be upgraded through normal image loading even when its content hash matches.
-The additive Admin vector-profile `runtime` object reports actual environment,
-provider/model, dimensions, backend and index-space status without changing
-the production profile or existing credential/rebuild contracts. See the
-[local operations procedure](m4-preview-development-v1.md#unified-local-multimodal-embedding-2026-10-29).
-
+The general runtime readout is not an article probe, index or retrieval receipt.
 
 ## Dispatch receipt recovery (2026-11-16 candidate)
 
@@ -1215,8 +1122,6 @@ capacity, model route, spend and receipt checks. Disable the host step and remov
 
 ## 2026-12-21：开发环境连接保存与验证分离
 
-旧 `/admin/vector-settings` 的“保存配置”先写独立 SiliconFlow 槽，验证 BGE-M3，再验证并可能初始化 1024 维集合。`execute_probe` 不允许没有人民币结算路径的旧嵌入探测，返回 `provider.budget_configuration_missing`，**不是账户余额结论**。不要复制 AI 资源的密钥、绕开预算、为此开通 BGE 或清理既有集合。文章搜索的 SiliconFlow 密钥、预算、能力报价和验证仍归 `/admin/ai-resources` 及既有运行时。
-
-开发/测试使用 `postgres_json` 且两个旧固定槽均不存在时，GET 返回可选 `article_draft`（仅 Endpoint 和 Token 存在性）。沿用目录管理权限、幂等请求、加密存储和审计，PUT `site-knowledge-vector-profile/vector-store` 显式指定 `mode=article_draft`。只在已有加密服务设置 `ServiceSetting` 保存停用草稿 `native_articles_zilliz_draft`，不创建供应商连接，也不改变运行时选择，变更 Endpoint 必须提供新 Token。没有此模式的旧客户端仍走原验证接口，不得把旧版页面用于文章试点。生产和已有固定配置不迁移。
+原 BGE 验证没有人民币结算链，现已移除，不是余额不足。模型密钥、日月预算、能力报价与验证仍归 AI 资源及既有运行时。开发/测试且后端为 `postgres_json` 时，管理员可通过 `PUT /internal/admin/v1/site-knowledge-vector-profile/vector-store` 保存 `mode=article_draft`、Endpoint、Token。目录管理权限、幂等请求、加密的停用 `ServiceSetting` 和审计保留。换 Endpoint 必须提供新 Token；不允许省略模式或提交 `verify`。历史连接不参与选择，也不阻塞草稿。
 
 **保存不是启用**：不会触发供应商、建集合、迁移向量或改变检索。草稿不是 reader 的凭据来源。下一步需确认隔离集群和集合授权，再以明确选中的连接只读核验 4096 维 COSINE，与 `existing_only` 约束一致；未核验前不导入，不把保存回执当作可用证据。测试：`tests/api/test_article_zilliz_draft.py`、`frontend/tests/e2e/admin-vector-settings.spec.ts`。

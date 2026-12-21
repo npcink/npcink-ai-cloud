@@ -24,16 +24,6 @@ from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_LOCAL_PREVIEW_PROBE_REVISION,
     SITE_KNOWLEDGE_LOCAL_PREVIEW_PROFILE_ID,
     SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID,
-    SITE_KNOWLEDGE_VECTOR_CONNECTION_ID,
-    SITE_KNOWLEDGE_VECTOR_DIMENSIONS,
-    SITE_KNOWLEDGE_VECTOR_METRIC,
-    SITE_KNOWLEDGE_VECTOR_MODEL_ID,
-    SITE_KNOWLEDGE_VECTOR_PROFILE_ID,
-    SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
-    SITE_KNOWLEDGE_VECTOR_STORE_COLLECTION,
-    SITE_KNOWLEDGE_VECTOR_STORE_PROBE_REVISION,
-    SITE_KNOWLEDGE_VECTOR_STORE_PROVIDER_ID,
-    matches_vector_profile,
 )
 
 
@@ -58,8 +48,11 @@ def apply_provider_connection_runtime_settings(
     """
 
     projection = RuntimeProviderSettingsProjection()
+    settings.site_knowledge_rerank_provider = "disabled"
     database_url = str(getattr(settings, "database_url", "") or "").strip()
     if not database_url:
+        if settings._vector_settings_db_owned:
+            _reset_vector_settings(settings)
         return projection
 
     try:
@@ -71,14 +64,18 @@ def apply_provider_connection_runtime_settings(
                 )
             )
     except SQLAlchemyError:
-        return projection
+        all_rows = []
 
-    settings.site_knowledge_rerank_provider = "disabled"
+    # An initially empty registry preserves explicit settings. Losing a managed
+    # row must never restore environment credentials or retain an old projection.
+    if all_rows or settings._vector_settings_db_owned:
+        settings._vector_settings_db_owned = True
+        _reset_vector_settings(settings)
     if not all_rows:
         return projection
 
     rows = [row for row in all_rows if row.enabled]
-    _reset_managed_runtime_selections(settings)
+    settings.image_source_provider = "disabled"
     # Include disabled rows: a previously selected key must not survive a reload.
     if any(
         _string(_dict(row.config_json).get("kind") or row.provider_type).lower()
@@ -90,7 +87,6 @@ def apply_provider_connection_runtime_settings(
     image_source_seen = False
     embedding_seen = False
     rerank_count = sum(row.provider_type == "rerank_provider" for row in rows)
-    vector_store_seen = False
     applied_provider_channels: set[tuple[str, str]] = set()
     for row in rows:
         config = _dict(row.config_json)
@@ -103,6 +99,11 @@ def apply_provider_connection_runtime_settings(
         runtime_profile_ids = _string_list(config.get("runtime_profile_ids"))
         # Runtime resolves priced search connections directly. Never copy their secrets to Settings.
         if kind == "web_search_provider" or not saved_connection_allowed(settings.environment, row):
+            continue
+        if kind not in {"rerank_provider", "image_source_provider"} and (
+            provider_id != SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID
+            or "embedding" not in capability_ids or "embed.default" not in runtime_profile_ids
+        ):
             continue
         credential = _decrypt_connection_credential(settings, row)
         if not _string(credential) and not config.get("secretless"):
@@ -128,44 +129,21 @@ def apply_provider_connection_runtime_settings(
                 applied_provider_channels.add(provider_channel_key)
                 image_source_seen = True
             continue
-        if kind == "embedding_provider" or (
-            "embedding" in capability_ids and "embed.default" in runtime_profile_ids
-        ):
-            if embedding_seen:
-                continue
-            if _apply_embedding_connection(
-                settings,
-                row=row,
-                provider_id=provider_id,
-                credential=credential,
-                config=config,
-            ):
-                projection.embedding_count += 1
-                projection.applied_count += 1
-                applied_provider_channels.add(provider_channel_key)
-                embedding_seen = True
-            continue
-        if kind == "vector_store_provider":
-            if vector_store_seen:
-                continue
-            if _apply_vector_store_connection(
-                settings,
-                row=row,
-                provider_id=provider_id,
-                credential=credential,
-                config=config,
-            ):
-                projection.vector_store_count += 1
-                projection.applied_count += 1
-                applied_provider_channels.add(provider_channel_key)
-                vector_store_seen = True
+        if not embedding_seen and is_local_preview_embedding_connection(settings, row):
+            settings.site_knowledge_embedding_provider = provider_id
+            settings.site_knowledge_embedding_model = SITE_KNOWLEDGE_LOCAL_PREVIEW_MODEL_ID
+            settings.site_knowledge_embedding_dimensions = SITE_KNOWLEDGE_LOCAL_PREVIEW_DIMENSIONS
+            projection.embedding_count += 1
+            projection.applied_count += 1
+            embedding_seen = True
     return projection
 
 
-def _reset_managed_runtime_selections(settings: Settings) -> None:
-    """Reset DB-owned selections so disabling a connection takes effect immediately."""
-
-    settings.image_source_provider = "disabled"
+def _reset_vector_settings(settings: Settings) -> None:
+    settings.siliconflow_provider_enabled = False
+    settings.siliconflow_api_key = None
+    settings.site_knowledge_zilliz_uri = None
+    settings.site_knowledge_zilliz_token = None
     settings.site_knowledge_embedding_provider = DEFAULT_EMBEDDING_PROVIDER
     settings.site_knowledge_embedding_model = DEFAULT_EMBEDDING_MODEL
     settings.site_knowledge_embedding_dimensions = DEFAULT_EMBEDDING_DIMENSIONS
@@ -206,39 +184,6 @@ def _apply_image_source_connection(
     )
     if not provider_seen:
         settings.image_source_provider = _string(config.get("provider_mode") or "auto").lower()
-    return True
-
-
-def _apply_embedding_connection(
-    settings: Settings,
-    *,
-    row: ProviderConnection,
-    provider_id: str,
-    credential: str,
-    config: dict[str, Any],
-) -> bool:
-    if provider_id == SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID:
-        if not is_local_preview_embedding_connection(settings, row):
-            return False
-        settings.site_knowledge_embedding_provider = SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID
-        settings.site_knowledge_embedding_model = SITE_KNOWLEDGE_LOCAL_PREVIEW_MODEL_ID
-        settings.site_knowledge_embedding_dimensions = SITE_KNOWLEDGE_LOCAL_PREVIEW_DIMENSIONS
-        return True
-    if (
-        provider_id != SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
-        or row.connection_id != SITE_KNOWLEDGE_VECTOR_CONNECTION_ID
-        or row.status != "ready"
-        or not credential
-        or not matches_vector_profile(config, row.provider_type, row.base_url)
-    ):
-        return False
-    settings.site_knowledge_embedding_provider = provider_id
-    settings.site_knowledge_embedding_model = SITE_KNOWLEDGE_VECTOR_MODEL_ID
-    settings.site_knowledge_embedding_dimensions = SITE_KNOWLEDGE_VECTOR_DIMENSIONS
-    settings.siliconflow_provider_enabled = True
-    settings.siliconflow_base_url = row.base_url or settings.siliconflow_base_url
-    if credential:
-        settings.siliconflow_api_key = credential
     return True
 
 
@@ -285,58 +230,6 @@ def _site_knowledge_embedding_model(config: dict[str, Any], *, fallback: object)
             return ""
         return requested
     return _string(config.get("model_id") or config.get("model") or fallback)
-
-
-def _apply_vector_store_connection(
-    settings: Settings,
-    *,
-    row: ProviderConnection,
-    provider_id: str,
-    credential: str,
-    config: dict[str, Any],
-) -> bool:
-    if (
-        settings.site_knowledge_embedding_provider
-        == SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID
-    ):
-        return False
-    if provider_id != SITE_KNOWLEDGE_VECTOR_STORE_PROVIDER_ID:
-        return False
-    if row.status != "ready":
-        return False
-    if str(config.get("site_knowledge_vector_store_profile_id") or "") != (
-        SITE_KNOWLEDGE_VECTOR_PROFILE_ID
-    ):
-        return False
-    if str(config.get("site_knowledge_vector_store_probe_revision") or "") != (
-        SITE_KNOWLEDGE_VECTOR_STORE_PROBE_REVISION
-    ):
-        return False
-    if _int(config.get("site_knowledge_vector_store_dimensions"), 0) != (
-        SITE_KNOWLEDGE_VECTOR_DIMENSIONS
-    ):
-        return False
-    if _string(config.get("site_knowledge_vector_store_metric")).upper() != (
-        SITE_KNOWLEDGE_VECTOR_METRIC
-    ):
-        return False
-    if _string(config.get("collection")) != SITE_KNOWLEDGE_VECTOR_STORE_COLLECTION:
-        return False
-    lifecycle_value = config.get("site_knowledge_index_lifecycle")
-    if isinstance(lifecycle_value, dict):
-        lifecycle_status = _string(lifecycle_value.get("status"))
-        if lifecycle_status not in {"ready", "empty"}:
-            return False
-    settings.site_knowledge_vector_backend = "zilliz_cloud"
-    settings.site_knowledge_zilliz_uri = _string(config.get("uri") or row.base_url)
-    if credential:
-        settings.site_knowledge_zilliz_token = credential
-    settings.site_knowledge_zilliz_database = None
-    settings.site_knowledge_zilliz_collection = SITE_KNOWLEDGE_VECTOR_STORE_COLLECTION
-    settings.site_knowledge_zilliz_timeout_seconds = _positive_float(
-        config.get("timeout_seconds"), settings.site_knowledge_zilliz_timeout_seconds
-    )
-    return True
 
 
 def _decrypt_connection_credential(settings: Settings, row: ProviderConnection) -> str:

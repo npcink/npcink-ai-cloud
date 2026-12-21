@@ -140,7 +140,7 @@ from app.domain.site_knowledge.vector_profile import (
     SiteKnowledgeVectorProfileAdminService,
 )
 from app.domain.site_knowledge.vector_profile_contract import (
-    SITE_KNOWLEDGE_VECTOR_PROFILE_ID,
+    VL_PROFILE_ID,
 )
 from app.domain.usage.rollup import UsageRollupService
 from app.domain.wordpress_ai_connector.routing_profiles import (
@@ -762,25 +762,13 @@ class ProviderImageHostApprovalPayload(BaseModel):
     evidence_probe_id: str = Field(default="", max_length=191)
 
 
-class SiteKnowledgeVectorProfilePayload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    credential: str | None = Field(default=None, max_length=500)
-
-
 class SiteKnowledgeVectorStorePayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    mode: Literal["verify", "article_draft"] = "verify"
+    mode: Literal["article_draft"]
 
     endpoint: str | None = Field(default=None, max_length=500)
     token: str | None = Field(default=None, max_length=1000)
-
-
-class SiteKnowledgeIndexRebuildPayload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    confirmation: Literal["rebuild_site_knowledge_index"]
 
 
 class PortalPublicServiceSettingsPayload(BaseModel):
@@ -1025,33 +1013,28 @@ def _record_provider_connection_audit(
 def _record_site_knowledge_vector_profile_audit(
     request: Request,
     *,
-    event_kind: str = "site_knowledge_vector_profile.save_and_verify",
+    event_kind: str,
     outcome: str,
     credential_present: bool,
     result: dict[str, Any] | None = None,
     error_code: str = "",
     message: str = "",
 ) -> dict[str, Any] | None:
-    draft = event_kind.endswith(".article_draft.save")
     try:
         return _get_commercial_service(request).record_service_audit_event(
             audit_context=_build_audit_context(request),
             event_kind=event_kind,
             outcome=outcome,
             scope_kind="runtime_profile",
-            scope_id=SITE_KNOWLEDGE_VECTOR_PROFILE_ID,
+            scope_id=VL_PROFILE_ID,
             payload_json={
                 "surface": "admin_site_knowledge_vector_profile",
                 "credential_present": credential_present,
                 "credential_value_exposure": "none",
-                "status": str((result or {}).get("status") or ""),
-                "provider_id": str(
-                    (result or {}).get("vector_store", {}).get("provider_id")
-                    or (result or {}).get("provider", {}).get("provider_id")
-                    or ""
-                ),
-                "model_id": "" if draft else str((result or {}).get("model_id") or ""),
-                "dimensions": 0 if draft else int((result or {}).get("dimensions") or 0),
+                "status": "draft" if result else "",
+                "provider_id": "zilliz",
+                "model_id": "",
+                "dimensions": 0,
                 "error_code": error_code,
                 "message": message,
                 "content_exposed": False,
@@ -4915,65 +4898,6 @@ async def get_admin_site_knowledge_vector_profile(request: Request) -> Any:
     )
 
 
-@admin_router.put("/site-knowledge-vector-profile")
-async def update_admin_site_knowledge_vector_profile(
-    request: Request,
-    payload: SiteKnowledgeVectorProfilePayload,
-) -> Any:
-    auth = await authorize_internal_request(request, require_idempotency=True)
-    if auth is not None:
-        return auth
-    services = get_cloud_services(request)
-    credential_present = bool(str(payload.credential or "").strip())
-    try:
-        result = await run_in_threadpool(SiteKnowledgeVectorProfileAdminService(
-            services.settings.database_url,
-            services.settings,
-        ).save_and_verify, payload.credential)
-    except SiteKnowledgeVectorProfileAdminError as error:
-        _record_site_knowledge_vector_profile_audit(
-            request,
-            outcome="error",
-            credential_present=credential_present,
-            error_code=error.error_code,
-            message=error.message,
-        )
-        return JSONResponse(
-            status_code=error.status_code,
-            content=build_envelope(
-                status="error",
-                error_code=error.error_code,
-                message=error.message,
-                revision="m6",
-            ),
-        )
-    audit_event = _record_site_knowledge_vector_profile_audit(
-        request,
-        outcome="succeeded",
-        credential_present=credential_present,
-        result=result,
-    )
-    return build_envelope(
-        status="ok",
-        message="Site Knowledge vector profile saved and verified",
-        data=_merge_receipt(
-            result,
-            _build_operator_receipt(
-                event_kind="site_knowledge_vector_profile.save_and_verify",
-                scope_kind="runtime_profile",
-                scope_id=SITE_KNOWLEDGE_VECTOR_PROFILE_ID,
-                outcome="succeeded",
-                effective_summary=(
-                    "Site Knowledge vector profile was saved and verified with 1024 dimensions."
-                ),
-                audit_event=audit_event,
-                audit_state="persisted" if audit_event else "unavailable",
-            ),
-        ),
-        revision="m6",
-    )
-
-
 @admin_router.put("/site-knowledge-vector-profile/vector-store")
 async def update_admin_site_knowledge_vector_store(
     request: Request,
@@ -4984,17 +4908,13 @@ async def update_admin_site_knowledge_vector_store(
         return auth
     services = get_cloud_services(request)
     token_present = bool(str(payload.token or "").strip())
-    draft = payload.mode == "article_draft"
-    event_kind = (
-        "site_knowledge_vector_profile.article_draft.save" if draft
-        else "site_knowledge_vector_profile.vector_store.save_and_verify"
-    )
+    event_kind = "site_knowledge_vector_profile.article_draft.save"
     service = SiteKnowledgeVectorProfileAdminService(
         services.settings.database_url, services.settings
     )
     try:
         result = await run_in_threadpool(
-            service.save_article_draft if draft else service.save_and_verify_vector_store,
+            service.save_article_draft,
             payload.endpoint, payload.token,
         )
     except SiteKnowledgeVectorProfileAdminError as error:
@@ -5024,92 +4944,15 @@ async def update_admin_site_knowledge_vector_store(
     )
     return build_envelope(
         status="ok",
-        message="Article connection saved, not verified" if draft else (
-            "Site Knowledge vector store saved and verified"
-        ),
+        message="Article connection saved, not verified",
         data=_merge_receipt(
             result,
             _build_operator_receipt(
                 event_kind=event_kind,
                 scope_kind="runtime_profile",
-                scope_id=SITE_KNOWLEDGE_VECTOR_PROFILE_ID,
+                scope_id=VL_PROFILE_ID,
                 outcome="succeeded",
-                effective_summary=(
-                    "Inactive article connection saved; not verified." if draft else
-                    "Zilliz Cloud was verified for the fixed 1024-dimension COSINE profile."
-                ),
-                audit_event=audit_event,
-                audit_state="persisted" if audit_event else "unavailable",
-            ),
-        ),
-        revision="m6",
-    )
-
-
-@admin_router.post("/site-knowledge-vector-profile/index-rebuilds")
-async def rebuild_admin_site_knowledge_vector_index(
-    request: Request,
-    payload: SiteKnowledgeIndexRebuildPayload,
-) -> Any:
-    auth = await authorize_internal_request(request, require_idempotency=True)
-    if auth is not None:
-        return auth
-    del payload
-    services = get_cloud_services(request)
-    event_kind = "site_knowledge_vector_profile.index.rebuild"
-    try:
-        result = await run_in_threadpool(SiteKnowledgeVectorProfileAdminService(
-            services.settings.database_url,
-            services.settings,
-        ).rebuild_index)
-    except SiteKnowledgeVectorProfileAdminError as error:
-        _record_site_knowledge_vector_profile_audit(
-            request,
-            event_kind=event_kind,
-            outcome="error",
-            credential_present=False,
-            error_code=error.error_code,
-            message=error.message,
-        )
-        return JSONResponse(
-            status_code=error.status_code,
-            content=build_envelope(
-                status="error",
-                error_code=error.error_code,
-                message=error.message,
-                revision="m6",
-            ),
-        )
-    audit_event = _record_site_knowledge_vector_profile_audit(
-        request,
-        event_kind=event_kind,
-        outcome="succeeded",
-        credential_present=False,
-        result=result,
-    )
-    awaiting_site_sync = (
-        str(((result.get("validation") or {}).get("index") or {}).get("status") or "")
-        == "awaiting_site_sync"
-    )
-    return build_envelope(
-        status="ok",
-        message=(
-            "Site Knowledge automatic site refresh requested"
-            if awaiting_site_sync
-            else "Site Knowledge vector index rebuilt"
-        ),
-        data=_merge_receipt(
-            result,
-            _build_operator_receipt(
-                event_kind=event_kind,
-                scope_kind="runtime_profile",
-                scope_id=SITE_KNOWLEDGE_VECTOR_PROFILE_ID,
-                outcome="succeeded",
-                effective_summary=(
-                    "Sites will automatically resend public content for the fixed vector space."
-                    if awaiting_site_sync
-                    else "Compatible Cloud index chunks were rebuilt in Zilliz Cloud."
-                ),
+                effective_summary="Inactive article connection saved; not verified.",
                 audit_event=audit_event,
                 audit_state="persisted" if audit_event else "unavailable",
             ),

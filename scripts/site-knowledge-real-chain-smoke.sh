@@ -309,8 +309,9 @@ if embedding_provider != "siliconflow":
     errors.append("site knowledge embedding provider must be siliconflow")
 if embedding_provider not in providers:
     errors.append(f"embedding provider {embedding_provider} is not registered")
-if int(settings.site_knowledge_embedding_dimensions) != 1024:
-    errors.append("site knowledge embedding dimensions must be 1024 for BAAI/bge-m3")
+from app.domain.site_knowledge.vector_profile_contract import VL_DIMENSIONS, VL_MODEL
+if settings.site_knowledge_embedding_model != VL_MODEL or settings.site_knowledge_embedding_dimensions != VL_DIMENSIONS:
+    errors.append("site knowledge requires the VL-8B model and matching dimensions")
 
 print(json.dumps(
     {
@@ -404,7 +405,7 @@ payload = {
                 "modified_gmt": "2026-06-04 00:00:00",
                 "excerpt": "A smoke article for Cloud-managed Site Knowledge.",
                 "content_excerpt": (
-                    "Npcink AI Cloud indexes public WordPress content with BGE-M3 "
+                    "Npcink AI Cloud indexes public WordPress content with VL-8B "
                     "embeddings and Zilliz Cloud to support source-grounded site "
                     "search, internal links, FAQ candidates, and anti-hallucination "
                     "evidence gates."
@@ -486,7 +487,7 @@ payload = {
     "storage_mode": "result_only",
     "input": {
         "contract_version": "site_knowledge_search.v1",
-        "query": "BGE-M3 Zilliz evidence gate anti hallucination",
+        "query": "VL-8B Zilliz evidence gate anti hallucination",
         "intent": "site_search",
         "max_results": 5,
         "filters": {

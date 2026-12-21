@@ -1692,14 +1692,8 @@ class ProviderConnectionAdminService:
         search_rows = execution_connections_by_provider(
             row for row in rows if row.provider_type == "web_search_provider"
         )
-        singleton_slots_seen: set[str] = set()
         image_mode: str | None = None
         supported_image_ids = {"unsplash", "pixabay", "pexels"}
-        singleton_kinds = {
-            "embedding_provider",
-            "vector_store_provider",
-        }
-
         for row in sorted(rows, key=lambda item: item.connection_id):
             config = _dict(row.config_json)
             kind = _string(config.get("kind") or row.provider_type).lower()
@@ -1760,16 +1754,6 @@ class ProviderConnectionAdminService:
                     )
                 else:
                     item["reason"] = "unsupported"
-                continue
-
-            if kind in singleton_kinds:
-                singleton_slot = kind
-                item["slot"] = singleton_slot
-                if singleton_slot in singleton_slots_seen:
-                    item["reason"] = "secondary"
-                else:
-                    item.update(effective=True, reason="primary")
-                    singleton_slots_seen.add(singleton_slot)
                 continue
 
             item["reason"] = "unsupported"
@@ -2416,7 +2400,7 @@ def _runtime_selection_slot(*, kind: str, provider_id: str) -> str:
             if normalized_provider_id in SEARCH_ORIGINS
             else ""
         )
-    if normalized_kind in {"embedding_provider", "rerank_provider", "vector_store_provider"}:
+    if normalized_kind == "rerank_provider":
         return normalized_kind
     return ""
 
