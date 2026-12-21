@@ -36,6 +36,7 @@ from app.domain.agent_workflow_metadata import (
     get_agent_handoff_metadata,
 )
 from app.domain.provider_connections.runtime_settings import is_local_preview_embedding_connection
+from app.domain.site_knowledge import article_projection
 from app.domain.site_knowledge.anchor_context import source_prose_for_anchor
 from app.domain.site_knowledge.article_embedding import ARTICLE_SPACE, account_revision
 from app.domain.site_knowledge.article_vectors import ArticleVectors
@@ -270,6 +271,7 @@ class SiteKnowledgeService:
             and not (article_change and input_payload.get("withdrawn_post_ids"))
             and self.embedding_provider_id == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
         ):
+            self._require_sql_authority()
             self._require_embedding_pricing()
             if (
                 sync_mode != "refresh" or input_payload.get("maintenance") is not None
@@ -809,6 +811,11 @@ class SiteKnowledgeService:
                     "site_knowledge.refresh_incomplete", "incomplete remote refresh"
                 )
             self._publish_remote_refresh(site_id, pending)
+        if article_change and self.budget_run is not None:
+            article_projection.on_change(
+                self.repository.session, self.settings, self.budget_run,
+                input_payload["post_ids"][0],
+            )
 
         progress = self._sync_progress(
             status="completed",
@@ -1086,14 +1093,22 @@ class SiteKnowledgeService:
                 raise SiteKnowledgeBackendError(
                     "site_knowledge.unsupported_search", "remote text search only"
                 )
+            self._require_sql_authority()
             self._require_embedding_pricing()
+        projection = None
+        if native_articles and self.budget_run is not None:
+            binding = (self.budget_run.policy_json or {}).get(ARTICLE_SPACE, {})
+            if binding.get("retrieval") == "milvus":
+                projection = article_projection.ready(
+                    self.repository.session, self.settings, site_id, binding
+                )
         query_embedding = self._embed_text(
             query,
             site_id=site_id,
             run_id=run_id,
             ability_name=SITE_KNOWLEDGE_SEARCH_ABILITY,
         )
-        results = self._search_vector_backend(
+        results = None if projection is not None else self._search_vector_backend(
             site_id=site_id,
             query_embedding=query_embedding,
             post_types=post_types,
@@ -1108,17 +1123,26 @@ class SiteKnowledgeService:
         if results is None:
             scored = []
             vectors = self.article_vectors if native_articles else None
-            chunks = self.repository.list_search_chunks(
-                site_id=index_site,
-                post_types=post_types,
-                statuses=statuses or ["publish"],
-                source_types=source_types,
-                current_post_id=current_post_id,
-                limit=MAX_FALLBACK_SEARCH_CHUNKS,
-                omit_vectors=vectors is not None,
-            )
-            scores = (vectors.scores(self.repository.session, index_site, chunks, query_embedding)
-                      if vectors is not None else None)
+            scores: dict[int, float] | None
+            if projection is not None:
+                chunks, scores = article_projection.candidates(
+                    self.repository.session, projection, index_site, query_embedding,
+                    query, _article_terms(query), current_post_id,
+                )
+            else:
+                chunks = self.repository.list_search_chunks(
+                    site_id=index_site,
+                    post_types=post_types,
+                    statuses=statuses or ["publish"],
+                    source_types=source_types,
+                    current_post_id=current_post_id,
+                    limit=MAX_FALLBACK_SEARCH_CHUNKS,
+                    omit_vectors=vectors is not None,
+                )
+                scores = (
+                    vectors.scores(self.repository.session, index_site, chunks, query_embedding)
+                    if vectors is not None else None
+                )
             for chunk in chunks:
                 if scores is not None:
                     score = scores[chunk.id]
@@ -1395,6 +1419,7 @@ class SiteKnowledgeService:
         self.repository.lock_account_and_count_documents(
             self.account_id, exclude_source_type="media"
         )
+        self._require_sql_authority()
         self._require_embedding_pricing()
         for document in pending:
             self.repository.upsert_document_with_chunks(**document)
@@ -1416,13 +1441,20 @@ class SiteKnowledgeService:
                 "site_knowledge.refresh_incomplete", "index quota changed"
             )
 
+    def _require_sql_authority(self) -> None:
+        # The generic backend may publish before SQL commit. A scoped article projection
+        # instead runs after commit and is independent of model pricing.
+        if (self.settings.site_knowledge_vector_backend != "postgres_json"
+                or self.vector_backend is not None):
+            raise SiteKnowledgeBackendError(
+                "provider.budget_configuration_missing", "Unverified publication backend"
+            )
+
     def _require_embedding_pricing(self) -> None:
         run = self.budget_run
         if (
             self.remote_execution is None
             or run is None
-            or self.settings.site_knowledge_vector_backend != "postgres_json"
-            or self.vector_backend is not None
             or self.embedding_space_id != VL_SPACE_ID
             or self.embedding_dimensions != VL_DIMENSIONS
             or self.settings.site_knowledge_vector_metric_type != VL_METRIC

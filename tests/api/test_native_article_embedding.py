@@ -339,7 +339,20 @@ def test_warm_vector_window_rechecks_rows_and_never_reuses_results(pilot):
 
 @pytest.mark.parametrize(
     "fault",
-    ["none", "foreign", "inactive", "manifest", "owner", "managed", "off", "unpriced", "revoked"],
+    [
+        "none",
+        "foreign",
+        "inactive",
+        "manifest",
+        "owner",
+        "managed",
+        "off",
+        "unpriced",
+        "revoked",
+        "pending",
+        "unverified",
+        "invalid_store",
+    ],
 )
 def test_read_only_native_index(pilot, fault, monkeypatch):
     from app.adapters.providers.registry import resolve_execution_provider_adapters
@@ -363,6 +376,8 @@ def test_read_only_native_index(pilot, fault, monkeypatch):
         dst.metadata_json = {
             "article_source_site": "other" if fault == "owner" else src.site_id,
             "digest": "stale" if fault == "manifest" else "current",
+            "article_projection_pending": [123] if fault == "pending" else [],
+            "milvus_manifest": "old" if fault == "unverified" else "current",
         }
         for model in (SiteKnowledgeDocument, SiteKnowledgeChunk):
             session.query(model).update({"site_id": dst.site_id})
@@ -370,7 +385,7 @@ def test_read_only_native_index(pilot, fault, monkeypatch):
     sent.clear()
     reader = replace(grant, read_index="site_beta", manifest="current", refresh_ids=frozenset())
     client.app.state.services.article_embedding_grant = reader
-    if fault in ("managed", "off", "unpriced", "revoked"):
+    if fault in ("managed", "off", "unpriced", "revoked", "pending", "unverified", "invalid_store"):
         from app.domain.site_knowledge.article_embedding import reader_key
 
         client.app.state.services.article_embedding_grant = None
@@ -388,6 +403,11 @@ def test_read_only_native_index(pilot, fault, monkeypatch):
                         "account_revision": grant.account_revision,
                         "price_revision": "fixture",
                         "price_input": 0 if fault == "unpriced" else 0.7,
+                        "retrieval": {
+                            "pending": "milvus",
+                            "unverified": "milvus",
+                            "invalid_store": "invalid",
+                        }.get(fault, "postgres_json"),
                         "probe_revision": VL_PROBE_REVISION,
                     },
                 )
@@ -411,7 +431,7 @@ def test_read_only_native_index(pilot, fault, monkeypatch):
         monkeypatch.setattr(article_embedding, "_configured_reader", revoke_after_admission)
     assert not reader.permits_refresh(_sync_payload()["input"])
     response = _execute(client, safe(_native_articles()))
-    if fault == "revoked":
+    if fault in ("revoked", "pending", "unverified"):
         assert response["json"]["data"]["status"] == "failed" and not sent
     elif fault not in ("none", "managed"):
         assert response["status_code"] == 503 and not sent
@@ -453,7 +473,8 @@ def test_read_only_native_index(pilot, fault, monkeypatch):
         "title_body",
     ],
 )
-def test_managed_article_top_three(pilot, mode):
+@pytest.mark.parametrize("projection", [False, True])
+def test_managed_article_top_three(pilot, mode, projection, monkeypatch):
     from app.adapters.providers.registry import resolve_execution_provider_adapters
     from app.core.models import Site, SiteKnowledgeChunk, SiteKnowledgeDocument
     from app.domain.site_knowledge.article_embedding import reader_key
@@ -509,6 +530,42 @@ def test_managed_article_top_three(pilot, mode):
             price_input=0.7,
             probe_revision=VL_PROBE_REVISION,
         )
+        searches = []
+        if projection:
+            from app.domain.site_knowledge import article_projection as az
+
+            dst.metadata_json = dict(
+                dst.metadata_json, article_projection_pending=[], milvus_manifest="current"
+            )
+            config["retrieval"] = "milvus"
+            # Omit the last title/passage from ANN, forcing the bounded lexical union.
+            hits = [
+                {
+                    "distance": 1.0,
+                    "entity": dict(
+                        site_id=dst.site_id,
+                        post_id=c.post_id,
+                        source_id=c.source_id,
+                        chunk_index=c.chunk_index,
+                        content_hash=az._stamp(c),
+                    ),
+                }
+                for c in session.query(SiteKnowledgeChunk).all()
+                if c.post_id != 128
+            ]
+
+            class Store:
+                collection = az.COLLECTION
+
+                def search(self, **kw):
+                    searches.append(kw["collection_name"])
+                    assert 'site_id == "site_beta"' in kw["filter"]
+                    assert len(kw["data"][0]) == 4096 and kw["limit"] == 80
+                    return [hits]
+
+            store = Store()
+            store.client = store
+            monkeypatch.setattr(az, "_backend", lambda _: store)
         if mode != "off":
             config["rerank"] = dict(
                 model=RERANK_MODEL,
@@ -564,6 +621,7 @@ def test_managed_article_top_three(pilot, mode):
             "timeout" if mode.endswith("timeout") else "invalid_response"
         )
     assert _execute(client, payload, nonce="repeat")["json"]["data"]["idempotent_replay"]
+    assert searches == ([az.COLLECTION] if projection else [])
     assert sent == ([q] if mode == "off" else [q, 2 if mode == "exact" else 3])
     with get_session(url) as session:
         calls = list(
@@ -578,7 +636,24 @@ def test_managed_article_top_three(pilot, mode):
             assert len(claims) == 4 and all(c.status == "reconciled" for c in claims)
 
 
-def test_automatic_article_lifecycle(pilot, monkeypatch):
+@pytest.mark.parametrize("projection", [False, True])
+def test_automatic_article_lifecycle(pilot, monkeypatch, projection):
+    from app.domain.site_knowledge import article_projection as az
+
+    projected = {}
+
+    class Store:
+        def upsert_chunks(self, *, site_id, chunks):
+            assert site_id == "site_beta" and len(chunks) == 1
+            row = chunks[0]
+            assert len(row["embedding"]) == 4096 and not row["chunk_text"] and not row["title"]
+            projected[row["post_id"]] = row["content_hash"]
+
+        def delete_source_index(self, site, kind, post):
+            assert (site, kind) == ("site_beta", "post")
+            projected.pop(post, None)
+
+    monkeypatch.setattr(az, "_backend", lambda _: Store())
     from app.adapters.providers.registry import resolve_execution_provider_adapters
     from app.core.models import (
         AccountEntitlementSnapshot,
@@ -642,6 +717,9 @@ def test_automatic_article_lifecycle(pilot, monkeypatch):
                 assert [(r.site_id, r.post_id) for r in rows] == (
                     [("site_beta", 123)] if visible else []
                 )
+            if projection:
+                assert projected == ({123: az._stamp(rows[0])} if visible else {})
+                assert not session.get(Site, "site_beta").metadata_json.get(az.PENDING)
             if status == "succeeded":
                 assert session.get(Site, "site_beta").metadata_json["article_revisions"] == {
                     "123": revision
@@ -664,6 +742,7 @@ def test_automatic_article_lifecycle(pilot, monkeypatch):
                     index=dst.site_id,
                     manifest="current",
                     incremental=True,
+                    retrieval="milvus" if projection else "postgres_json",
                     account_revision=grant.account_revision,
                     price_revision="fixture",
                     price_input=0.7,
@@ -697,6 +776,28 @@ def test_automatic_article_lifecycle(pilot, monkeypatch):
         target = session.get(Site, "site_beta")
         target.metadata_json = dict(target.metadata_json, article_source_site="site_alpha")
         session.commit()
+    if projection:
+        from app.domain.site_knowledge.article_embedding import _configured_reader
+        from app.domain.site_knowledge.backends import SiteKnowledgeBackendError
+
+        # A failed projection cannot roll back a committed SQL withdrawal, nor trigger billing.
+        enqueue("repair-test")
+        with monkeypatch.context() as patch:
+
+            def broken_store(_):
+                raise TimeoutError()
+
+            patch.setattr(az, "_backend", broken_store)
+            assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+        with get_session(url) as session:
+            binding = _configured_reader(session, "site_alpha").binding
+            assert session.get(Site, "site_beta").metadata_json[az.PENDING] == [123]
+            with pytest.raises(SiteKnowledgeBackendError):
+                az.ready(session, settings, "site_alpha", binding)
+            az.reconcile(session, settings, "site_alpha", binding, 123)
+            session.commit()
+            assert not session.get(Site, "site_beta").metadata_json[az.PENDING]
+        assert not sent
     enqueue("publish", "first")
     process(True, 1)
     enqueue("unchanged", "first")
@@ -737,8 +838,31 @@ def test_automatic_article_lifecycle(pilot, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(worker.settings, "site_knowledge_vector_backend", "zilliz")
         process(True, 4, "failed")
-    enqueue("password")
-    process(False, 4)
+    if projection:
+        with get_session(url) as session:
+            reader = session.get(ServiceSetting, reader_key("site_alpha"))
+            reader.config_json = dict(reader.config_json, incremental=False)
+            session.commit()
+            with pytest.raises(SiteKnowledgeBackendError):
+                az.reconcile(session, settings, "site_alpha", binding, 123)
+            reader.config_json = dict(
+                reader.config_json, incremental=True, retrieval="postgres_json"
+            )
+            session.commit()
+        enqueue("password")
+        assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+        with get_session(url) as session:
+            assert not session.query(SiteKnowledgeChunk).count() and 123 in projected
+            assert session.get(Site, "site_beta").metadata_json[az.PENDING] == [123]
+            reader = session.get(ServiceSetting, reader_key("site_alpha"))
+            reader.config_json = dict(reader.config_json, retrieval="milvus")
+            session.commit()
+            az.reconcile(session, settings, "site_alpha", binding, 123)
+            session.commit()
+            assert not projected and not session.get(Site, "site_beta").metadata_json[az.PENDING]
+    else:
+        enqueue("password")
+        process(False, 4)
     with get_session(url) as session:
         calls = session.query(ProviderCallRecord).filter_by(model_id=VL_MODEL).all()
         runs = (
@@ -778,3 +902,156 @@ def test_article_passage_uses_nearby_terms_in_another_chunk_without_exposing_con
         assert "生成封面" in context and "@" not in context and "12345678" not in context
         assert "match_context" not in rows[5]
     assert _article_candidates("ai生成封面", rows, rows, 3) == rows
+
+
+@pytest.mark.parametrize("fault", ["stale", "cross_site", "nan", "unavailable", "missing", "ok"])
+def test_projection_rechecks_sql_before_rerank(pilot, fault):
+    from types import SimpleNamespace
+
+    from app.core.models import SiteKnowledgeChunk as Chunk
+    from app.domain.site_knowledge import article_projection as az
+    from app.domain.site_knowledge.backends import SiteKnowledgeBackendError
+    from app.domain.site_knowledge.vector_profile_contract import VL_SPACE_ID
+
+    url, _, _, _, _, sent = pilot
+    with get_session(url) as session:
+        chunk = Chunk(
+            site_id="site_beta",
+            post_id=123,
+            source_type="post",
+            source_id=123,
+            chunk_index=0,
+            post_status="publish",
+            post_type="post",
+            title="Current",
+            url="",
+            chunk_text="current excerpt",
+            embedding_model=VL_SPACE_ID,
+            content_hash="v2",
+            embedding_json=[1] * 4096,
+        )
+        session.add(chunk)
+        session.flush()
+        entity = dict(
+            site_id="site_beta",
+            post_id=123,
+            source_id=123,
+            chunk_index=0,
+            title="NEVER USE",
+            content_hash=az._stamp(chunk),
+        )
+        if fault == "stale":
+            entity["content_hash"] = "prior"
+        if fault == "cross_site":
+            entity["site_id"] = "site_alpha"
+
+        def search(**kwargs):
+            if fault == "unavailable":
+                raise TimeoutError()
+            assert "title" not in kwargs["output_fields"]
+            if fault == "missing":
+                return [[]]
+            # PyMilvus 2.6 returns Hit objects with get(), not plain dictionaries.
+            data = dict(entity=entity, distance=float("nan") if fault == "nan" else -0.5)
+            return [[SimpleNamespace(get=data.get)]]
+
+        db = SimpleNamespace(client=SimpleNamespace(search=search), collection=az.COLLECTION)
+        args = session, db, "site_beta", [1] * 4096, "needle", []
+        if fault == "ok":
+            rows, scores = az.candidates(*args)
+            assert [c.title for c in rows] == ["Current"] and scores == {chunk.id: 0.25}
+            assert az.candidates(*args, current_post_id=123) == ([], {})
+            session.delete(chunk)
+            session.flush()
+            assert az.candidates(*args) == ([], {})
+        else:
+            with pytest.raises(SiteKnowledgeBackendError):
+                az.candidates(*args)
+        assert not sent
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "absent",
+        "dimension",
+        "metric",
+        "index",
+        "production",
+        "missing_secret",
+        "invalid_secret",
+        "valid",
+    ],
+)
+def test_projection_requires_prepared_collection(pilot, monkeypatch, tmp_path, fault):
+    import sys
+    from types import SimpleNamespace
+
+    from app.domain.site_knowledge import article_projection as az
+    from app.domain.site_knowledge.backends import SiteKnowledgeBackendError
+
+    _, settings, _, _, _, sent = pilot
+    seen = []
+
+    class Client:
+        def __init__(self, **kwargs):
+            assert kwargs["uri"] == "http://milvus:19530"
+            assert kwargs["token"] == "article_runtime:" + "f" * 32
+            assert kwargs["db_name"] == "default"
+            seen.append(kwargs["uri"])
+
+        def has_collection(self, collection):
+            assert collection == az.COLLECTION
+            return fault != "absent"
+
+        def describe_collection(self, collection):
+            fields = (
+                "site_id post_id source_type source_id parent_post_id chunk_index "
+                "post_type post_status title url chunk_text content_hash indexed_at"
+            )
+            return dict(
+                fields=[
+                    dict(name="id", type="str"),
+                    dict(
+                        name="vector",
+                        type="float",
+                        params=dict(dim=1024 if fault == "dimension" else 4096),
+                    ),
+                    *[dict(name=key) for key in fields.split()],
+                ]
+            )
+
+        def list_indexes(self, **kw):
+            return ["vector"]
+
+        def describe_index(self, **kw):
+            return dict(
+                metric_type="L2" if fault == "metric" else "COSINE",
+                index_type="AUTOINDEX" if fault == "index" else "FLAT",
+            )
+
+    sdk = SimpleNamespace(
+        DataType=SimpleNamespace(VARCHAR="str", FLOAT_VECTOR="float"), MilvusClient=Client
+    )
+    monkeypatch.setitem(sys.modules, "pymilvus", sdk)
+    monkeypatch.setattr(az, "SECRET", tmp_path / "secret")
+    settings.site_knowledge_zilliz_uri = "https://fixture.zillizcloud.com"
+    settings.site_knowledge_zilliz_token = "never-forward"
+    if fault == "production":
+        settings.environment = "production"
+    if fault != "missing_secret":
+        az.SECRET.write_text("bad" if fault == "invalid_secret" else "f" * 32)
+    if fault == "valid":
+        backend = az._backend(settings)
+        assert backend.dimension == 4096 and backend.collection == az.COLLECTION
+    else:
+        with pytest.raises(SiteKnowledgeBackendError) as error:
+            az._backend(settings)
+        assert error.value.error_code in (
+            "site_knowledge.index_not_ready",
+            "site_knowledge.zilliz_schema_incompatible",
+        )
+    assert (
+        len(seen) == (0 if fault in ("production", "missing_secret", "invalid_secret") else 1)
+        and not sent
+    )

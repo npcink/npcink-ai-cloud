@@ -58,6 +58,7 @@ class ArticleEmbeddingGrant:
     incremental: bool = False
     rank_price: float | None = None
     rank_revision: str = ""
+    retrieval: str = "postgres_json"
 
     vectors: ArticleVectors = field(
         default_factory=ArticleVectors, init=False, repr=False, compare=False
@@ -68,6 +69,8 @@ class ArticleEmbeddingGrant:
         binding = {"space": VL_SPACE_ID, "account": self.account_revision}
         if self.read_index:
             binding.update(index=self.read_index, manifest=self.manifest)
+        if self.retrieval == "milvus":
+            binding["retrieval"] = self.retrieval
         return binding
 
     def quote(
@@ -209,6 +212,7 @@ def _reader(
     rank_price: float | None,
     rank_revision: str,
     incremental: bool,
+    retrieval: str,
 ) -> ArticleEmbeddingGrant:
     return ArticleEmbeddingGrant(
         site,
@@ -218,6 +222,7 @@ def _reader(
         price,
         1024,
         incremental=incremental,
+        retrieval=retrieval,
         read_index=index,
         manifest=digest,
         managed=True,
@@ -237,6 +242,7 @@ def _configured_reader(session: Session, site_id: str) -> ArticleEmbeddingGrant 
         or row.status != "ready"
         or not isinstance(cfg, dict)
         or cfg.get("site_id") != site_id
+        or cfg.get("retrieval", "postgres_json") not in ("postgres_json", "milvus")
         or not all(
             isinstance(cfg.get(k), str) and cfg[k].strip()
             for k in ("index", "manifest", "account_revision", "price_revision", "probe_revision")
@@ -269,6 +275,7 @@ def _configured_reader(session: Session, site_id: str) -> ArticleEmbeddingGrant 
         rank["price_input"] if rank else None,
         rank["revision"] if rank else "",
         cfg.get("incremental") is True,
+        cfg.get("retrieval", "postgres_json"),
     )
 
 
