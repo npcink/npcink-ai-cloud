@@ -1176,8 +1176,31 @@ def test_connector_runtime_requires_and_binds_explicit_site_id(tmp_path: Path) -
     assert provider.requests == []
 
 
+@pytest.mark.parametrize("outer", [True, False])
+def test_standard_text_rejects_search_policy_before_dispatch(tmp_path: Path, outer: bool) -> None:
+    _, client, provider = _build_client(tmp_path, price_text=True)
+    payload = _payload()
+    target = payload["input"] if outer else payload["input"]["operation_contract"]["request"]
+    target["search_policy"] = {"mode": "required"}
+    response = _execute(client, payload)
+    assert response.status_code == 400
+    assert response.json()["error_code"] == (
+        "connector_runtime.fields_forbidden"
+        if outer else "wordpress_operation.text_fields_forbidden"
+    )
+    assert not provider.requests
+
+
 @pytest.mark.parametrize("site_id", ["site_alpha", "site_other"])
-def test_standard_text_uses_signed_runtime_and_fixed_profile(tmp_path: Path, site_id: str) -> None:
+def test_standard_text_uses_signed_runtime_and_fixed_profile(
+    tmp_path: Path, site_id: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unexpected_search(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("Standard text must not plan a search during estimation or dispatch")
+
+    monkeypatch.setattr(
+        "app.domain.runtime.service.build_automatic_web_search_plan", unexpected_search,
+    )
     database_url, client, provider = _build_client(tmp_path, price_text=True)
     payload = _payload({"task": "text_generation", "request": {
         "source_text": "A WordPress-owned prompt with no mapped task.",

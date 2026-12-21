@@ -2619,6 +2619,12 @@ class RuntimeService:
         if run.ability_name == article_review.ABILITY:
             setattr(run, article_review.TRANSIENT_SNAPSHOT_ATTR, input_payload)
             return article_review.build_provider_input(input_payload)
+        # Only the connector adapter builds this metadata after contract validation.
+        if (
+            run.ability_name in CONNECTOR_RUNTIME_ABILITIES
+            and self._dict_or_empty(input_payload.get("metadata")).get("task") == "text_generation"
+        ):
+            return input_payload
         input_payload = self._translate_reviewed_image_prompt(
             run,
             repository=repository,
@@ -3531,7 +3537,16 @@ class RuntimeService:
             execution_kind=request.execution_kind,
             payload_json=payload_json if payload_json is not None else request.input_payload,
         )
-        if payload_json is None and request.ability_name not in _SKIP_AUTO_SEARCH_ESTIMATE:
+        standard_text = (
+            request.ability_name in CONNECTOR_RUNTIME_ABILITIES
+            and self._dict_or_empty(request.input_payload.get("operation_contract")).get("task")
+            == "text_generation"
+        )
+        if (
+            payload_json is None
+            and request.ability_name not in _SKIP_AUTO_SEARCH_ESTIMATE
+            and not standard_text
+        ):
             plan = build_automatic_web_search_plan(
                 request.input_payload,
                 ability_name=request.ability_name,

@@ -341,3 +341,11 @@ FastAPI TestClient 有既有的 Starlette 弃用提示。没有付费调用、�
 | 诊断 | 删除没有调用者的 `list_runtime_guard_events_since`，不删除事件。`RuntimeDiagnosticsQueryService` 仍用 `list_runtime_guard_events` 读事件、`summarize_runtime_guard_events` 读限流汇总。CLI 事件并非结算凭据，不能按调用条数推断费用。 |
 
 回归入口：`test_runtime_run_lifecycle` 的跨站点、状态及任务类型计数和饱和站点跳过用例、`test_media_runtime_resources` 的满队列 429、`test_native_provider_budget` 的冲突上限拒绝、`test_runtime_abuse_guard` 的事件分组。仅在出现有明确调用者的新需求或可复现回归时重开；用 `git show acbcbca9:<路径>` 对照，回退本次提交时同步还原仓储与两个调用点，不引入兼容开关。
+
+### 2026-12-21｜普通文本只派发文本，按存储模式包装结果
+
+基线 Cloud `0410e88e`，Addon `992c9cc`。普通文本由 WordPress 提供指令，Addon 可不传默认 `text.ai` 提示；服务端按 `operation_contract.task` 决定配置。不是删除模型配置，也不恢复按标题、摘要或改写分类的路由。
+
+- 连接器外层与 `text_generation` 请求均禁止 `search_policy`（分别返回 400）。旧实现仍在估价和预处理各构造一次空搜索计划；现在估价读已验证的操作，派发读适配器生成的元数据，均限定连接器身份。跳过的是不适用的附加搜索估算和图片翻译、搜索预处理，不是基础积分估计、舍入、媒体拒绝、权益、价格、派发预占或核销。独立搜索和其他调用者声明的显式联网不变。不要将此判断扩大成凭客户端元数据放行。
+- 旧 `RuntimeResultNormalizationService.normalize` 总是构造即时和持久两份连接器结果。现在普通存储只构造持久结果；`no_store` 仍单独包装即时输出，持久结果只有省略标记、合同和用量等元数据。非连接器的搜索证据仍只附在持久结果上。
+- 对照：`tests/api/test_wordpress_ai_connector_runtime.py` 的签名普通文本、内外两层搜索拒绝、重放和 `no_store`；`tests/domain/test_runtime_result_normalization.py` 的两类封装和用量；`test_runtime_execute` 的显式搜索与失败计量。模拟请求只能证明控制流。若合同允许新能力，先同步估算与派发条件并复核外发授权；若发现回归，以 `git show 0410e88e:app/domain/runtime/<文件>` 对照，成组还原条件及对应测试，不加第二条执行路径。
