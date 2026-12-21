@@ -22,7 +22,7 @@ type Runtime = { site_display?: unknown; generated_at: string; window: { since: 
 
 
 export default function UsageStatisticsPage() {
-  const { locale } = useLocale();
+  const { locale, t } = useLocale();
   const c = (zh: string, en: string) => locale === 'zh-CN' ? zh : en;
   const params = useSearchParams();
   const router = useRouter();
@@ -80,9 +80,9 @@ export default function UsageStatisticsPage() {
     'vision.ai': c('图片内容识别', 'Image understanding'),
     'wp-ai.image-generation': c('AI 图片生成', 'AI image generation'),
     'wp-ai.audio-generation': c('AI 音频生成', 'AI audio generation'),
-    'wp-ai.classification': c('内容分类', 'Classification'),
-    'wp-ai.short-text': c('短文本生成', 'Short text'),
-    'wp-ai.editorial': c('编辑辅助', 'Editorial assistance'),
+    'wp-ai.classification': t('admin.runtime_profiles.profile_classification'),
+    'wp-ai.short-text': t('admin.runtime_profiles.profile_default_text'),
+    'wp-ai.editorial': t('admin.runtime_profiles.profile_editorial'),
     'site-knowledge.managed': c('站点知识库', 'Site knowledge'),
   };
   const diagnosticHref = (id: string) => {

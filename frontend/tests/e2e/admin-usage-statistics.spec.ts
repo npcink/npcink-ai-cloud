@@ -107,7 +107,7 @@ test('usage counts, period filters and source failure stay honest', async ({ pag
   })).toBe(true);
   await runtimeTab.click();
   await expect(runtimeTab).toHaveAttribute('aria-current', 'page');
-  await expect(table).toContainText(/Classification|内容分类/);
+  await expect(table).toContainText(/Editorial notes|编辑建议/);
   await referenceToggle.click();
   await expect(references).toContainText(/处理中任务|processing tasks/);
   await expect(page.getByRole('main').getByRole('table')).toHaveCount(1);
@@ -120,7 +120,7 @@ test('usage counts, period filters and source failure stay honest', async ({ pag
   await expect(page.getByRole('heading', { name: /Runtime diagnostics|运行诊断/, exact: true })).toBeVisible();
   await page.goBack();
   await expect(runtimeTab).toHaveAttribute('aria-current', 'page');
-  await expect(table).toContainText(/Classification|内容分类/);
+  await expect(table).toContainText(/Editorial notes|编辑建议/);
 
   await pluginTab.click();
   const events = page.locator('[data-ui="usage-recent-activity"]');

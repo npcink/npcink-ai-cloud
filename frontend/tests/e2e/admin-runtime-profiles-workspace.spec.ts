@@ -298,6 +298,8 @@ test('default model groups show only text and image generation on PC', async ({ 
   await compatibility.focus();
   await page.keyboard.press('Enter');
   await expect(profileRow(page, 'wp-ai.classification')).toBeVisible();
+  await expect(profileRow(page, 'wp-ai.classification')).toContainText(/Editorial notes|编辑建议/);
+  await expect(profileRow(page, 'wp-ai.classification')).toContainText(/readability, grammar and accessibility|可读性、语法和无障碍/);
   const configure = profileRow(page, 'wp-ai.classification').getByRole('button', { name: /View usage|查看用途/ });
   await configure.click();
   await expect(page.getByRole('dialog')).toBeVisible();
