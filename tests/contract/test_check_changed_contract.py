@@ -186,14 +186,6 @@ def test_agent_feedback_plan_selects_boundary_context_and_quality_gate() -> None
     ) == 1
 
 
-def test_editor_assist_plan_selects_no_auto_mutation_gate() -> None:
-    plan = _plan("app/domain/observability/editor_assist_quality.py")
-
-    assert "editor_assist_quality" in plan["domains"]
-    assert ["pnpm", "run", "check:editor-assist-quality"] in plan["specialized_commands"]
-    assert any("automatic prompt" in item for item in plan["followups"])
-
-
 def test_boundary_document_is_not_misclassified_as_low_risk_docs_only() -> None:
     plan = _plan("docs/cloud-content-generation-boundary-v1.md")
 
@@ -207,7 +199,6 @@ def test_all_specialized_commands_reference_existing_source_gates() -> None:
     package_scripts = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["scripts"]
     plans = [
         _plan("app/domain/agent_feedback/service.py"),
-        _plan("app/domain/observability/editor_assist_quality.py"),
         _plan("app/domain/agent_workflow_metadata.py"),
         _plan("docs/runtime-stability-performance-evidence-v1.md"),
         _plan("docs/cloud-content-generation-boundary-v1.md"),

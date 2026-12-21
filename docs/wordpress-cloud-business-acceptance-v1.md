@@ -46,7 +46,6 @@ PHP 必须执行到包装器的结束标记；提前 `exit(0)` 也不能算通�
 | `scripts/verify_critical.py`、`scripts/critical_offline.py` | 隔离 Fake API/SQLite、环境白名单、真实 DNS/TCP/UDP 拒绝；另有 Mock Portal 浏览器回归 | 复用环境和网络审计插件，选择精确 API/domain 函数；不重复整套前端构建 |
 | Addon `tests/behavior-wordpress-ai-connector-runtime.php` | 请求签名、契约、异步运行与错误处理桩测试 | 执行固定提交的测试副本 |
 | Addon `tests/behavior-wordpress-ai-failure-projection.php` | 上游失败、权益拒绝与安全错误提示 | 同上 |
-| Addon `tests/behavior-editor-assist-quality.php` | 生成与本地保存事件关联、隐私及监测关闭行为 | 验证元数据逻辑；不是实际编辑器保存证明 |
 | Addon `tests/behavior-entitlement-summary.php` | 权益缓存、过期/未知状态、用量投影 | 验证站点权益投影逻辑 |
 | Addon `tests/behavior-wordpress-ai-connector-registration.php` | 连接器注册、凭据可用性及能力开关 | 验证插件边界；不冒充 WordPress 真实用户角色鉴权 |
 | Addon `scripts/smoke-wordpress-ai-text-browser.mjs` | 官方 AI 编辑器标题/摘要/改写、采用与保存证据 | 当前限定本地域名和 local/development，且完整执行三项；本轮不运行、不放宽限制 |

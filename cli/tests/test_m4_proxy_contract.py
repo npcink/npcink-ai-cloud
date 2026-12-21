@@ -29,6 +29,7 @@ def test_m4_proxy_only_forwards_cli_bearer_gets_for_the_registered_routes() -> N
         f"{PREFIX}/agent-feedback-extra",
         f"{PREFIX}/agent-workflow-metadata",
         f"{PREFIX}/editor-assist-quality",
+        f"{PREFIX}/editor-adoption",
         f"{PREFIX}/cli-tokens",
         f"{PREFIX}/accounts",
         f"{PREFIX}/provider-connections",

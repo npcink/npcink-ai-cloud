@@ -1,9 +1,8 @@
 # Editor Assist Quality Flywheel v1
 
-> V15: legacy Addon save matching and journey transport are retired. Earlier producer descriptions below are historical, not instructions to recreate those signals.
-
-Status: active quality-evidence contract; metadata-only and non-authoritative
-for WordPress final writes.
+Status: **archived in V16**. The design, endpoint names, commands, thresholds
+and procedures below describe historical behavior, not available capabilities.
+See [retirement and recovery](paused-capabilities/feedback-slimming.md).
 
 ## Purpose
 

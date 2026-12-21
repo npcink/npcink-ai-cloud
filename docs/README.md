@@ -406,7 +406,7 @@ priority. Neither document is reclassified or moved by this cleanup batch.
 - [Cloud Image Context Evidence Runtime Contract](cloud-image-context-evidence-runtime-contract-v1.md)
 - [Image Source AI Generation Handoff](image-source-ai-generation-handoff-v1.md)
 - [Media Derivative Operations Runbook](media-derivative-operations-runbook-v1.md)
-- [Editor Assist Quality Flywheel](editor-assist-quality-flywheel-v1.md)
+- [Editor Assist Quality Flywheel](editor-assist-quality-flywheel-v1.md) — archived design and sample semantics only; [retirement](paused-capabilities/feedback-slimming.md)
 - [WordPress AI Runtime Validation Rollout Plan](wordpress-ai-runtime-validation-rollout-plan-v1.md)
 - [WordPress AI Runtime Continuous Observation — 2026-09-21](wordpress-ai-runtime-observation-2026-09-21.md) — active observation record for the post-implementation natural-traffic, semantic-review, gateway, compatibility-gate, and production-pause boundaries
 - [Default Branch Dependency High-Alert Closeout — 2026-09-21](history/dependency-high-alerts-closeout-2026-09-21.md) — merged `js-yaml` and `sharp` security fix, local/native verification, M4 acceptance, alert refresh, and reusable dependency-update rules

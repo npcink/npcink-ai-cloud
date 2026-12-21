@@ -189,7 +189,7 @@ assert.doesNotMatch(
 
 assert.match(
   usageSource,
-  /scope=\{qualityView \? undefined :[\s\S]*freshness=\{qualityView \? undefined :/,
+  /scope=\{<div data-ui="usage-summary"[\s\S]*freshness=\{!pluginMode/,
   'usage-statistics still passes both scope and freshness into the compact header'
 );
 assert.match(

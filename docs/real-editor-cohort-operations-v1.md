@@ -1,5 +1,7 @@
 # Real Editor Cohort Operations v1
 
+> V16 supersedes the historical editor-assist analysis instructions below. Do not run retired commands, require the removed APIs, or infer adoption from a successful call. See [retirement notes](paused-capabilities/feedback-slimming.md).
+
 > V15 supersedes the journey and implicit-save steps below. Do not run legacy collection or require its summary. Use reviewed WordPress outcomes and authorized runtime receipts; missing evidence is unknown.
 
 Status: active preparation and observation runbook.

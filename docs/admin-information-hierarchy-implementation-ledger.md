@@ -3678,3 +3678,16 @@ PC 夹具：`admin-runtime-profiles-workspace` 默认组（1440、1056）、用�
 本地 PC 夹具 `admin-media-observability-v2`、`admin-vector-observability-v2` 和 `admin-observation-correctness` 共 17 项通过，覆盖 1440、1056、空值、失败、截断和历史明细。`check:admin-ui` 通过。回退参考 `9fe6cb6e`。
 
 补充模型用途 PC 证据：`admin-provider-directory-v2` 的供应商模型影响（1056）及最后候选中断确认（1440）两项通过；模拟数据，无供应商写入。
+
+## 2026-12-21 · V16 运行观测退役编辑质量子视图
+
+取代 #1314 和后续仅就旧质量页保留样本、趋势、导出的决定。该页没有在用的专用上报端，不以 CLI 等效为理由。其余业务页面不变。
+
+| 分类 | 处理与入口 |
+| --- | --- |
+| 常显 | 运行观测保留时间、站点、失败与不可用原因；无数据不代表没有失败。 |
+| 按需 | 维度筛选、统计口径、原运行诊断跳转；观测导航剩运行、插件、媒体、向量。 |
+| 技术证据 | 独立 Agent 反馈与诊断 CLI 不变；[历史分析与恢复](paused-capabilities/feedback-slimming.md)只供参考。 |
+| 删除 | 旧质量页、趋势、候选排行、导出及两个查询一并移除；无对应新分析入口，旧书签显示运行观测。 |
+
+本地 PC 模拟：`admin-navigation`、`admin-observation-navigation`、`admin-usage-statistics` 定向 8 项通过。`runtime-1440.png`、`runtime-error-1440.png`、`table-1280.png`、`secondary-navigation-en-1056.png` 覆盖旧书签、范围切换、历史、503 未知和导航。未替换基线，非 119 或人工验收。

@@ -17,8 +17,7 @@ boundary.
 The operator needs two distinct jobs:
 
 - **Runtime observation** discovers trends, distribution, and impact. Usage
-  Statistics, Media Observability, Vector Observability, and Editorial Quality
-  Evidence are read-only views in one TAB workbench.
+  Statistics, Plugin, Media and Vector Observability are the four read-only views.
 - **Runtime diagnostics** handles abnormal runs, evidence inspection, and
   single-run drill-down. It remains a separate route and navigation entry.
 
@@ -54,16 +53,14 @@ options cannot silently query a seven-day projection.
 ## Navigation and context ownership
 
 The active navigation item and top context label must be derived from the exact
-pathname plus its view parameter. Exactly one of the four observation TABs
-is current, including `?view=quality`. Media and vector observability must not be classified as Runtime
+pathname. Legacy `?view=quality` opens runtime observation without an editorial request. Media and vector observability must not be classified as Runtime
 Diagnostics. When several routes share a workbench, give them an explicit
 shared parent entry or a stable active group, while preserving the page title
 and TAB state for the selected route.
 
 The URL owns the selected window and site. Transfer those two shared filters
 between observation views, while dropping route-specific format, focus and
-pagination state. The quality view must pass the site to its API and must not
-fetch hidden runtime/plugin data. A time-only change uses the App Router's
+pagination state. A time-only change uses the App Router's
 native History API integration, preserving browser back/forward without a
 server-route reload. Shareable filters must be tested after direct entry,
 TAB switches, reload and browser history navigation.
@@ -85,8 +82,7 @@ Hints explain the existing calculation; changing explanatory copy must not
 silently change the denominator, sample limit, or missing-data semantics.
 
 Cloud surfaces expose bounded operational evidence only. They must not expose
-prompts, result payloads, credentials, or raw Provider requests. Low-frequency
-quality evidence belongs behind its own TAB and must remain read-only. Long
+prompts, result payloads, credentials, or raw Provider requests. Long
 identifiers and raw technical details belong in an inspector or disclosure,
 not in the primary scanning table.
 
@@ -156,8 +152,7 @@ plugin and site scope. No table or disclosure changes were needed.
 Retained data may remain visible after a refresh fails in the same scope, with
 an explicit stale notice. A new site/time scope clears old data while loading;
 a failure must not label the old scope as the newly selected scope. Missing
-runtime evidence means unknown, not healthy. A failed quality request must not
-show zero rates, an insufficient sample, or a no-candidate conclusion. Render
+runtime evidence means unknown, not healthy. A failed request must not show zero rates. Render
 unavailable metrics as a dash and show one localized failure notice; keep raw
 transport/contract errors out of the normal working surface. Time or status filters reset history pagination and its snapshot.
 A failed page request clears the previous page and preserves the requested

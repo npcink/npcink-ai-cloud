@@ -268,7 +268,7 @@ OpenAI 适配器只按原配置发一次首包，400 不改参数、不重发。
 | --- | --- |
 | 低频自定义：音频预览指定实例 | 优先请操作者决定是否放弃。暂停的 [音频工作台](../../app/domain/audio_generation/workbench.py) 校验 `preview_instance_id` 并写入偏好，但 [RuntimeRequest](../../app/domain/runtime/models.py) 仅放行 `allow_fallback`。这不证明数据库默认策略没有偏好。先查已存 profile 和外部调用方；不为旧预览扩大公开策略白名单。 |
 | 长期暂停的音频、夜间巡检和批量媒体 | 继续[可逆暂停](../reversible-feature-pauses-v1.md)，不据此删除实现、历史查询、计费证据或单图另存例外。永久退役须另行确认调用方、历史记录读取和恢复方案；不新建开关。 |
-| Admin 运行观测与 CLI | [CLI](../../cli/README.md) 已有运行趋势、错误和 Agent 反馈聚合，不在 Web 重建。`/admin/editor-assist-quality` 不在 [CLI 只读白名单](../../app/api/admin_cli_auth.py)，有独立的待定会话和采纳分母；保留 Web。只有同范围、样本、精确 ID 的证据等价才另议删除，遵循[原台账](../admin-information-hierarchy-implementation-ledger.md)。 |
+| Admin 运行观测与 CLI | [CLI](../../cli/README.md) 保留运行、错误和独立 Agent 反馈。V16 核实编辑质量与采纳统计均无在用生产者，分别退役，并非 CLI 替代 Web。见[台账](../admin-information-hierarchy-implementation-ledger.md)。 |
 | 历史幂等兼容 | 保留 [run_lifecycle.py](../../app/domain/runtime/run_lifecycle.py) 的旧指纹匹配。它可在当前候选失效后识别旧请求并升级记录，删掉会破坏重放。先证明保留窗口内无旧记录，核对[兼容约定](../compatibility-matrix.md)并重跑 `test_legacy_identity_can_replay_and_upgrade_without_current_candidates`。 |
 
 ## 第 1–9 节本地复验入口

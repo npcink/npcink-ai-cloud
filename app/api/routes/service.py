@@ -94,7 +94,6 @@ from app.domain.model_capabilities.probes import (
 )
 from app.domain.model_references import ModelReferenceError, ModelReferenceService
 from app.domain.observability.cli_events import EventDataset, event_page
-from app.domain.observability.editor_assist_quality import EditorAssistQualityService
 from app.domain.observability.plugin_event_history import get_plugin_event_history
 from app.domain.observability.plugin_events import PluginObservabilityService
 from app.domain.observability.service import ObservabilityService
@@ -4127,51 +4126,6 @@ async def get_admin_plugin_observability(
     return build_envelope(
         status="ok",
         message="plugin observability admin summary loaded",
-        data=result,
-        revision="m6",
-    )
-
-
-@admin_router.get("/editor-adoption")
-async def get_editor_adoption(
-    request: Request,
-    window_hours: int = Query(default=24, ge=1, le=720),
-    site_id: str | None = Query(default=None, min_length=1, max_length=191),
-) -> Any:
-    auth = await authorize_internal_request(request, require_idempotency=False)
-    if auth is not None:
-        return auth
-    query = request.query_params
-    if (set(query) - {"window_hours", "site_id"} or len(query.multi_items()) != len(query)
-            or (site_id is not None and not site_id.strip())):
-        return JSONResponse(status_code=422, content={"detail": "Invalid adoption filters"})
-    service = EditorAssistQualityService(get_cloud_services(request).settings.database_url)
-    result = await run_in_threadpool(
-        service.adoption_counts, window_hours=window_hours, site_id=(site_id or "").strip(),
-    )
-    return build_envelope(status="ok", message="Editor adoption counts", data=result, revision="m1")
-
-
-@admin_router.get("/editor-assist-quality")
-async def get_admin_editor_assist_quality(
-    request: Request,
-    window_hours: int = Query(default=24, ge=1, le=2160),
-    site_id: str = Query(default="", max_length=191),
-    task_key: str = Query(default="", max_length=64),
-) -> Any:
-    auth = await authorize_internal_request(request, require_idempotency=False)
-    if auth is not None:
-        return auth
-    services = get_cloud_services(request)
-    result = await run_in_threadpool(
-        EditorAssistQualityService(services.settings.database_url).get_summary,
-        window_hours=window_hours,
-        site_id=site_id.strip(),
-        task_key=task_key.strip(),
-    )
-    return build_envelope(
-        status="ok",
-        message="editor assist quality summary loaded",
         data=result,
         revision="m6",
     )

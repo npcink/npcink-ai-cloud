@@ -36,10 +36,6 @@ class RecordingTransport:
     [
         (["overview"], "/internal/admin/v1/overview"),
         (["diagnostics", "runtime"], "/internal/admin/v1/runtime-telemetry"),
-        (
-            ["diagnostics", "adoption", "--window-hours", "720", "--site-id", "s"],
-            "/internal/admin/v1/editor-adoption?site_id=s&window_hours=720",
-        ),
         (["diagnostics", "feedback"], "/internal/admin/v1/agent-feedback"),
         (
             ["diagnostics", "feedback", "--window-hours", "168", "--site-id", "site-a+b"],
@@ -117,7 +113,7 @@ def test_diagnostics_use_only_the_expected_routes(argv: list[str], path: str) ->
             "--evidence-scope",
             "unknown",
         ],
-        ["diagnostics", "adoption", "--window-hours", "721"],
+        ["diagnostics", "adoption"],
         ["diagnostics", "feedback", "--include-payload"],
         ["diagnostics", "feedback", "--window-hours", "1.5"],
     ],
@@ -183,7 +179,7 @@ def test_contract_format_emits_command_and_query_scope(capsys: pytest.CaptureFix
 
 def test_version_is_available_without_credentials(capsys: pytest.CaptureFixture[str]) -> None:
     assert run(["--version"], environ={}) == 0
-    assert capsys.readouterr().out.strip() == "npcink 0.1.6"
+    assert capsys.readouterr().out.strip() == "npcink 0.1.7"
 
 
 START = "2024-01-01T08:00:00+08:00"

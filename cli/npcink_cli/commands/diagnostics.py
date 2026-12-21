@@ -107,17 +107,6 @@ SPECS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
-        "adoption",
-        "/internal/admin/v1/editor-adoption",
-        "Reported editor session outcomes by task; missing reports are unknown",
-        (
-            ArgSpec(
-                "window_hours", "int", minimum=1, maximum=720, help="hours (1-720; default 24)"
-            ),
-            SITE_ID,
-        ),
-    ),
-    CommandSpec(
         "feedback",
         "/internal/admin/v1/agent-feedback",
         "Aggregated Agent feedback quality evidence",

@@ -13,7 +13,6 @@ EXPECTED_PATHS = {
     "diagnostics runtime": "/internal/admin/v1/runtime-telemetry",
     "diagnostics runs": "/internal/admin/v1/runtime-telemetry/runs",
     "diagnostics events": "/internal/admin/v1/diagnostic-events",
-    "diagnostics adoption": "/internal/admin/v1/editor-adoption",
     "diagnostics feedback": "/internal/admin/v1/agent-feedback",
     "audit events": "/internal/service/audit-events",
     "audit summary": "/internal/service/audit-events/summary",

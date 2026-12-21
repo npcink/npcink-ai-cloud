@@ -392,12 +392,10 @@
         "docs/cloud-agent-feedback-quality-gate-v1.md",
         "docs/editor-assist-quality-flywheel-v1.md",
         "scripts/report_ai_quality_regression_samples.py",
-        "app/ops/editor_assist_quality_status.py",
         "tests/contract/test_ai_quality_regression_samples.py"
       ],
       "commands": {
-        "report:ai-quality-regression": "Report the bounded metadata-only Agent Feedback and Editor Assist regression samples.",
-        "report:editor-assist-quality-status": "Report the read-only Editor Assist natural-traffic observation gate."
+        "report:ai-quality-regression": "Report the bounded metadata-only Agent Feedback and archived Editor Assist regression samples."
       }
     },
     {
@@ -595,7 +593,6 @@
         "check:frontend-handoff": "Verify the Cloud frontend handoff contract.",
         "check:frontend-scope": "Verify the bounded Cloud frontend scope.",
         "check:agent-feedback-quality": "Verify the Agent feedback quality evidence gate.",
-        "check:editor-assist-quality": "Verify Editor Assist quality evidence.",
         "check:runtime-stability-plan": "Verify the runtime stability evidence plan."
       }
     },

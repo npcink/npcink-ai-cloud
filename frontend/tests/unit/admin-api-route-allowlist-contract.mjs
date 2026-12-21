@@ -25,11 +25,7 @@ assert.doesNotMatch(
   'dangerous runtime retention cleanup must not be exposed through the browser Admin proxy'
 );
 
-assert.match(
-  routeSource,
-  /editor-assist-quality[\s\S]*?requiredCapability: 'can_review_diagnostics'/,
-  'editor-assist quality must remain an explicit diagnostics-only GET route'
-);
+assert.doesNotMatch(routeSource, /editor-assist-quality|editor-adoption/, 'retired editor analysis must not be proxied');
 
 assert.match(
   routeSource,

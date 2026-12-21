@@ -45,7 +45,6 @@ npcink capabilities --format json
 | `npcink diagnostics runtime` | Runtime telemetry |
 | `npcink diagnostics events` | Paged operational events, not billing records |
 | `npcink diagnostics runs` | Recent runtime evidence |
-| `npcink diagnostics adoption` | Reported editor session outcomes by task, not individual content |
 | `npcink diagnostics feedback` | Aggregate Agent feedback quality evidence (no individual feedback or raw payloads) |
 | `npcink audit events` | Audit event metadata, never stored payloads |
 | `npcink audit summary` | Aggregated audit counts |
@@ -57,6 +56,8 @@ npcink diagnostics feedback --window-hours 168 --site-id site_example
 npcink audit events --event-kind runtime.called --limit 10
 npcink audit summary --window-minutes 60
 ```
+
+### 0.1.7：移除无在用上报端的 `diagnostics adoption`；`diagnostics feedback` 只查独立 Agent 反馈，不是旧编辑采纳统计。
 
 ### 0.1.6：管理 API 切换到 `/internal/admin/v1`，审计事件仍走 `/internal/service/audit-events`。请与对应 Cloud 候选一起更新。
 
@@ -77,7 +78,6 @@ npcink --format contract diagnostics events --dataset meters --from "$FROM" --to
 ### 0.1.4：运行事实与历史日汇总
 
 ```sh
-npcink --format contract diagnostics adoption --window-hours 168 --site-id SITE
 npcink --format contract diagnostics runtime --history-days 270
 npcink --format contract diagnostics runtime --recent-minutes 10080
 npcink --format contract diagnostics runs --site-id SITE --run-id RUN --recent-minutes 129600
@@ -96,11 +96,6 @@ P50/P95 按有起止时间的样本取最近秩，单位毫秒。`runs` 的 `max
 精确指定站点和 Run 时，`provider_calls` 按记录时间返回最多 100 条关联调用，
 包括模型、耗时、重试、回退、错误码和输入输出 token 数；检查 `provider_calls_truncated`。
 时间窗口筛选的是 Run 开始时间，关联调用可能晚于窗口终点。诊断精确时间范围须在最近 180 天内。
-
-`adoption` 只统计已上报的标题、摘要和选文改写会话，按 Cloud 收到事件的时间计算，
-默认 24 小时，最多 720 小时。与 Web 同口径，向前额外读取等长窗口识别跨窗会话；
-合计超过 10000 个相关事件时 `limited=true`、计数和任务为 null，可缩小时间或站点范围。
-未上报不是拒绝，保存不匹配可能是修改后采用，精确匹配也不代表满意。不要与计费数据关联。
 
 `diagnostics runtime` 使用 CLI 只读令牌时，`admission.execute_denials.by_code`
 给出执行准入被拒的决策数（例如额度不足），不计入 Run 失败率。全局查询还给出

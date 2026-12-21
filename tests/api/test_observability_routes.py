@@ -506,3 +506,35 @@ def test_plugin_observability_cleanup_retains_180_days(tmp_path: Path) -> None:
     with get_session(database_url) as session:
         event_ids = set(session.scalars(select(PluginObservabilityEvent.event_id)))
     assert event_ids == {"retained_event"}
+
+
+def test_legacy_editor_metadata_still_requires_generation_and_rejects_text(tmp_path: Path) -> None:
+    database_url, client = _build_client(tmp_path)
+    path = "/v1/observability/plugin-events"
+    event = {
+        "plugin_slug": "npcink-cloud-addon",
+        "event_kind": "addon.editor_assist.generation.presented",
+        "quality_contract": "editor_assist_quality.v2",
+        "content_storage": "omitted_metadata_only",
+    }
+    for index, (fields, status) in enumerate((
+        ({}, 422),
+        ({"generation_id": "g", "prompt": "forbidden"}, 422),
+        ({"generation_id": "g", "content": "forbidden"}, 422),
+        ({"generation_id": "g"}, 200),
+    )):
+        body = json.dumps({
+            "contract_version": "magick-plugin-observability-v1",
+            "source": "npcink-cloud-addon",
+            "events": [{**event, **fields}],
+        }).encode()
+        headers = build_auth_headers(
+            "POST", path, site_id="site_obs", body=body,
+            idempotency_key=f"legacy-editor-{index}", trace_id=f"{index + 1:032x}",
+        )
+        response = client.post(path, content=body, headers=merge_json_headers(headers))
+        assert response.status_code == status
+    with get_session(database_url) as session:
+        stored = session.scalars(select(PluginObservabilityEvent)).one()
+        assert stored.payload_json["content_storage"] == "omitted_metadata_only"
+        assert not {"prompt", "content"}.intersection(stored.payload_json)

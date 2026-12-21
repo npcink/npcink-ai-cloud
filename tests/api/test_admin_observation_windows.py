@@ -10,10 +10,6 @@ from app.core.models import (
     PluginObservabilityEvent,
     SiteKnowledgeSearchMetric,
 )
-from app.domain.observability.plugin_events import PluginObservabilityService
-from tests.api import (
-    test_editor_assist_quality_routes as quality,
-)
 from tests.api import (
     test_media_observability_admin as media,
 )
@@ -27,11 +23,11 @@ from tests.conftest import build_internal_headers
 
 
 @pytest.mark.parametrize('age_days', [10, 20])
-@pytest.mark.parametrize('kind', ['media', 'vector', 'plugin', 'quality'])
+@pytest.mark.parametrize('kind', ['media', 'vector', 'plugin'])
 def test_observation_windows_include_older_evidence_without_silent_seven_day_clamp(
     tmp_path: Path, kind: str, age_days: int,
 ) -> None:
-    module = {'media': media, 'vector': vector, 'plugin': plugin, 'quality': quality}[kind]
+    module = {'media': media, 'vector': vector, 'plugin': plugin}[kind]
     database_url, client = module._build_client(tmp_path)
     older = datetime.now(UTC) - timedelta(days=age_days)
     if kind == 'media':
@@ -44,18 +40,10 @@ def test_observation_windows_include_older_evidence_without_silent_seven_day_cla
         model, time_field, route, count = (
             SiteKnowledgeSearchMetric, 'created_at', 'vector-observability', 'search_queries_total',
         )
-    elif kind == 'plugin':
+    else:
         plugin._seed_plugin_events(database_url)
         model, time_field, route, count = (
             PluginObservabilityEvent, 'received_at', 'plugin-observability', 'events_total',
-        )
-    else:
-        PluginObservabilityService(database_url).ingest_events(
-            site_id='site-quality', key_id='key_default',
-            events=quality._fixture_events(), received_at=older,
-        )
-        model, time_field, route, count = (
-            PluginObservabilityEvent, 'received_at', 'editor-assist-quality', 'session_total',
         )
     with get_session(database_url) as session:
         session.execute(update(model).values({time_field: older}))

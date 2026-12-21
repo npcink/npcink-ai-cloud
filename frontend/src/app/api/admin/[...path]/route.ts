@@ -56,7 +56,7 @@ const ADMIN_ROUTE_RULES: readonly AdminRouteRule[] = [
   // Operator and diagnostic reads.
   {
     methods: ['GET'],
-    pattern: /^(?:overview|plugin-observability(?:\/history)?|media-observability|vector-observability|agent-feedback|editor-assist-quality|runtime-telemetry(?:\/runs)?)$/,
+    pattern: /^(?:overview|plugin-observability(?:\/history)?|media-observability|vector-observability|agent-feedback|runtime-telemetry(?:\/runs)?)$/,
     namespace: 'admin',
     requiredCapability: 'can_review_diagnostics',
   },

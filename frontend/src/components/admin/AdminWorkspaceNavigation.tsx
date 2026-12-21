@@ -29,7 +29,6 @@ export function AdminWorkspaceNavigation() {
   const items = observation ? observationNavigation : diagnostic ? diagnosticNavigation
     : workspaceNavigation.find(entry => entry.items.some(item => matchesRoute(item.href, pathname)))?.items;
   if (!items) return null;
-  const quality = pathname === '/admin/usage-statistics' && params.get('view') === 'quality';
 
   return (
     <nav
@@ -42,7 +41,7 @@ export function AdminWorkspaceNavigation() {
     >
       {items.map(item => {
         const active = observation
-          ? item.href.includes('?view=quality') ? quality : pathname === item.href && !quality
+          ? pathname === item.href
           : matchesRoute(item.href, pathname);
         return (
           <span key={item.href} className="inline-flex shrink-0 items-center">

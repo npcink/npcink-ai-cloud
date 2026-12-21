@@ -188,12 +188,12 @@ test('all observation pages expose one shared family with the correct parent', a
   await navigationMocks(page);
   const pluginRequests: string[] = [];
   page.on('request', request => { if (request.url().includes('/api/admin/plugin-observability?')) pluginRequests.push(request.url()); });
-  const routes = ['/admin/usage-statistics', '/admin/plugin-observability', '/admin/media-observability', '/admin/vector-observability', '/admin/usage-statistics?view=quality'];
+  const routes = ['/admin/usage-statistics', '/admin/plugin-observability', '/admin/media-observability', '/admin/vector-observability'];
   for (const route of routes) {
     await page.goto(`${route}${route.includes('?') ? '&' : '?'}window=720&site=site_mvp`);
     await expectParent(page, '/admin/usage-statistics');
     const nav = page.locator('[data-ui="admin-observability-tabs"]');
-    await expect(nav.getByRole('link')).toHaveCount(5);
+    await expect(nav.getByRole('link')).toHaveCount(4);
     const active = nav.locator('[aria-current="page"]');
     await expect(active).toHaveCount(1);
     await expect(active).toHaveAttribute('href', `${route}${route.includes('?') ? '&' : '?'}window=720&site=site_mvp`);
@@ -231,7 +231,7 @@ test('observation navigation wraps on mobile and remains keyboard reachable', as
   await expect(page.locator('[data-ui="admin-observation-window"]').getByRole('button', { name: /^14 天$|^14 days$/i })).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(() => requests.some(url => url.includes('window_hours=336'))).toBe(true);
   const nav = page.locator('[data-ui="admin-observability-tabs"]');
-  await expect(nav.getByRole('link')).toHaveCount(5);
+  await expect(nav.getByRole('link')).toHaveCount(4);
   for (const link of await nav.getByRole('link').all()) {
     const box = await link.boundingBox();
     expect(box).not.toBeNull();
@@ -314,9 +314,8 @@ async function expectWholePageFits(page: Page) {
 test('every observation and diagnostic page fits the whole narrow viewport', async ({ page }, testInfo) => {
   await navigationMocks(page);
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const route of ['/admin/usage-statistics', '/admin/plugin-observability', '/admin/media-observability', '/admin/vector-observability', '/admin/usage-statistics?view=quality', '/admin/audit', '/admin/agent-feedback', '/admin/troubleshooting']) {
+  for (const route of ['/admin/usage-statistics', '/admin/plugin-observability', '/admin/media-observability', '/admin/vector-observability', '/admin/audit', '/admin/agent-feedback', '/admin/troubleshooting']) {
     const endpoint = route === '/admin/audit' ? '/api/admin/audit-events'
-        : route.includes('view=quality') ? '/api/admin/editor-assist-quality'
           : route.includes('usage-statistics') || route === '/admin/troubleshooting' ? '/api/admin/runtime-telemetry'
             : `/api${route}`;
     const loaded = page.waitForResponse(response => new URL(response.url()).pathname === endpoint);
@@ -336,7 +335,6 @@ test('summary windows match controls, URL and requests while runtime keeps 90 da
   for (const [route, endpoint] of [
     ['/admin/media-observability', '/api/admin/media-observability'],
     ['/admin/vector-observability', '/api/admin/vector-observability'],
-    ['/admin/usage-statistics?view=quality', '/api/admin/editor-assist-quality'],
     ['/admin/plugin-observability', '/api/admin/plugin-observability'],
   ]) {
     requests.length = 0;
@@ -366,7 +364,7 @@ test('diagnostics returns to runtime observation without dropping the supported 
   for (const route of ['/admin/plugin-observability', '/admin/media-observability', '/admin/vector-observability']) {
     await expect(nav.locator(`a[href^="${route}"]`)).toHaveAttribute('href', `${route}?window=720&site=site_mvp`);
   }
-  await expect(nav.locator('a[href*="view=quality"]')).toHaveAttribute('href', '/admin/usage-statistics?view=quality&window=720&site=site_mvp');
+  await expect(nav.locator('a[href*="view=quality"]')).toHaveCount(0);
 });
 
 test('all six Admin families use one centered PC header navigation without utility overlap', async ({ page }, testInfo) => {

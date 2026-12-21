@@ -69,19 +69,6 @@
     "runtimeFunction": "get_summary",
     "runtimeMaxHours": 720
   },
-  "quality": {
-    "hours": [
-      336,
-      720
-    ],
-    "defaultHours": 336,
-    "apiFunction": "get_admin_editor_assist_quality",
-    "queryParameter": "window_hours",
-    "unitsPerHour": 1,
-    "runtimeSource": "app/domain/observability/editor_assist_quality.py",
-    "runtimeFunction": "get_summary",
-    "runtimeMaxHours": 720
-  },
   "feedback": {
     "hours": [
       24,

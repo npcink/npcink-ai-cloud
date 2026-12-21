@@ -1,5 +1,7 @@
 # WordPress AI Runtime Validation Rollout Plan v1
 
+> V16 supersedes the historical editor-assist analysis instructions below. Do not run retired commands, require the removed APIs, or infer adoption from a successful call. See [retirement notes](paused-capabilities/feedback-slimming.md).
+
 Status: active development plan. Date: 2026-09-20. The Responses boundary is
 governed by [ADR-054](decisions/054-responses-output-boundary-and-no-silent-downgrade.md).
 

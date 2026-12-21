@@ -7,7 +7,7 @@
         "tests/api/test_wordpress_ai_connector_runtime.py::test_standard_text_uses_signed_runtime_and_fixed_profile",
         "tests/api/test_wordpress_ai_connector_runtime.py::test_connector_runtime_replay_returns_identical_persisted_result"
       ],
-      "addon": ["tests/behavior-wordpress-ai-connector-runtime.php", "tests/behavior-wordpress-ai-failure-projection.php", "tests/behavior-editor-assist-quality.php"],
+      "addon": ["tests/behavior-wordpress-ai-connector-runtime.php", "tests/behavior-wordpress-ai-failure-projection.php"],
       "production_gap": "指定测试草稿：真实编辑器正文润色、采用前不替换、采用保存、刷新回读、草稿状态与相邻段落保持；文字质量由用户判断。"
     },
     "usage": {
