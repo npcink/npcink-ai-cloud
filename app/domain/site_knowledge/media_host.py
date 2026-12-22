@@ -8,6 +8,7 @@ from typing import Any
 
 from sqlalchemy import select
 
+from app.adapters.providers.base import ProviderExecutionError
 from app.core.config import Settings, get_settings
 from app.core.db import get_session
 from app.core.models import RunRecord, ServiceSetting, SiteKnowledgeChunk
@@ -99,25 +100,31 @@ def reconcile(settings: Settings, snapshot: dict[str, Any]) -> dict[str, Any]:
             for k, v in items.items()
             if current.get(k) != v
         }
+        media_projection.commit_changes(s, settings, index, changed)
+        if not pending or settings.commercial_emergency_stop:
+            return {"generation": generation, "missing": {}, "blocked": len(pending)}
+        # SQL revocation survives projection failure. Do not consume a fresh
+        # operation key while the replacement is still awaiting repair.
+        index = _index(s, site)
+        current_grant = _manifest(s, index)
+        _require(current_grant.get("host_sync_v1") == scope)
+        _require(current_grant["generation"] == generation and current_grant["items"] == items)
+        try:
+            media_projection.ready(s, settings, index, items)
+        except ProviderExecutionError:
+            return {"generation": generation, "missing": {}, "blocked": len(pending)}
         # Never replay an ambiguous or failed provider attempt on a timer.
-        attempted = (
-            set(
-                s.scalars(
-                    select(RunRecord.idempotency_key).where(
-                        RunRecord.site_id == site,
-                        RunRecord.idempotency_key.in_(
-                            ["pixels_index_" + op for op in pending.values()]
-                        ),
-                    )
+        attempted = set(
+            s.scalars(
+                select(RunRecord.idempotency_key).where(
+                    RunRecord.site_id == site,
+                    RunRecord.idempotency_key.in_(
+                        ["pixels_index_" + op for op in pending.values()]
+                    ),
                 )
             )
-            if pending
-            else set()
         )
         ready = {str(k): op for k, op in pending.items() if "pixels_index_" + op not in attempted}
-        if settings.commercial_emergency_stop:
-            ready = {}
-        media_projection.commit_changes(s, settings, index, changed)
         return {"generation": generation, "missing": ready, "blocked": len(pending) - len(ready)}
 
 

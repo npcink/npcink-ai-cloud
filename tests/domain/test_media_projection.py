@@ -316,3 +316,39 @@ def test_host_input_bound():
     assert _decode(b"{}" + b" " * 16382) == {}
     with pytest.raises(ProviderExecutionError):
         _decode(b"{}" + b" " * 16383)
+
+
+def test_replacement_waits_for_repair_before_offering_delivery(pilot, monkeypatch):
+    settings, _, send, sent, options = pilot
+    assert send() == [7]
+    with get_session(settings.database_url) as s:
+        grant = s.get(ServiceSetting, INDEX)
+        grant.config_json = dict(grant.config_json, host_sync_v1="a" * 64)
+        s.commit()
+    snap = dict(
+        site=SITE,
+        scope="a" * 64,
+        generation="g1",
+        prior_digest=prior_digest({"7": DIGEST}),
+        items={"7": "b" * 64},
+    )
+    with monkeypatch.context() as m:
+        m.setattr(options["flat"], "delete", offline)
+        held = reconcile(settings, snap)
+    gen = held["generation"]
+    assert gen != "g1" and held == dict(generation=gen, missing={}, blocked=1)
+    snap.update(generation=gen, prior_digest=prior_digest(snap["items"]))
+    assert reconcile(settings, snap) == held
+    op = f"auto_{gen}_7"
+    with get_session(settings.database_url) as s:
+        assert not s.scalar(select(SiteKnowledgeChunk))
+        assert not s.scalar(
+            select(RunRecord).where(RunRecord.idempotency_key == "pixels_index_" + op)
+        )
+    mp.rebuild(settings, SITE)
+    assert reconcile(settings, snap) == dict(generation=gen, missing={"7": op}, blocked=0)
+    with get_session(settings.database_url) as s:
+        s.get(RunRecord, "query").idempotency_key = "pixels_index_" + op
+        s.commit()
+    assert reconcile(settings, snap) == held
+    assert len(sent) == 1
