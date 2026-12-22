@@ -1300,3 +1300,58 @@ def test_remote_capacity_counts_net_replacement_not_intermediate_peak(pilot):
             assert db.query(SiteKnowledgeChunk).filter_by(post_id=123).count() == (
                 1 if key == "seed" else 2
             )
+
+
+def test_over_limit_contract_allows_replacement_but_not_growth(pilot):
+    from app.adapters.providers.registry import resolve_execution_provider_adapters
+    from app.adapters.repositories.runtime_repository import RuntimeRepository
+    from app.core.models import Plan, PlanVersion, SiteKnowledgeDocument
+
+    url, settings, queue, client, grant, sent = pilot
+    grant = replace(grant, refresh_ids=frozenset({123, 124, 125}))
+    client.app.state.services.article_embedding_grant = grant
+    worker = RuntimeService(
+        url, settings=settings, providers=resolve_execution_provider_adapters(settings),
+        runtime_queue=queue, article_embedding_grant=grant,
+    )
+
+    def submit(key, ids, title, link):
+        body = safe(_sync_payload())
+        data = body["input"]
+        data["post_ids"] = ids
+        data["documents"] = [
+            dict(data["documents"][0], post_id=i, title=title, url=link) for i in ids
+        ]
+        result = _execute(client, body, nonce=key, idempotency_key=key)
+        assert result["json"]["data"]["status"] == "queued", result
+        return worker.process_next_queued_run(timeout_seconds=0)
+
+    link = "https://example.test/old"
+    seed = submit("seed", [123, 124], "Original", link)
+    assert seed["status"] == "succeeded" and len(sent) == 2
+    with get_session(url) as db:
+        version = db.get(PlanVersion, db.get(RunRecord, seed["run_id"]).plan_version_id)
+        db.add(Plan(plan_id="limited", name="Limited"))
+        db.flush()
+        version.plan_id = "limited"
+        version.metadata_json = {**(version.metadata_json or {}), "max_vector_documents": 1}
+        db.commit()
+        assert worker._resolve_site_knowledge_account_limit(
+            repository=RuntimeRepository(db), site_id="site_alpha"
+        )[1] == 1
+    assert submit("edit", [124], "New title", link)["status"] == "succeeded"
+    link = "https://example.test/new"
+    for key in ("metadata", "repeat"):
+        assert submit(key, [124], "New title", link)["status"] == "succeeded"
+    for key in ("insert", "retry"):
+        rejected = submit(key, [125], "Extra", link)
+        assert rejected["status"] == "failed"
+        with get_session(url) as db:
+            assert db.get(RunRecord, rejected["run_id"]).error_code == (
+                "site_knowledge.capacity_exhausted"
+            )
+            assert db.query(SiteKnowledgeDocument).count() == 2
+            row = db.query(SiteKnowledgeDocument).filter_by(post_id=124).one()
+            assert row.title == "New title" and row.url == link
+            assert db.query(ProviderBudgetClaim).filter_by(index_bucket="contract").count() == 1
+            assert len(sent) == 3

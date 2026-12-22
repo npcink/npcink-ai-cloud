@@ -1501,7 +1501,7 @@ class SiteKnowledgeService:
             raise SiteKnowledgeBackendError(
                 "site_knowledge.site_changed", "site assignment changed"
             )
-        self.repository.lock_account_and_count_documents(
+        before_account_docs = self.repository.lock_account_and_count_documents(
             self.account_id, exclude_source_type="media"
         )
         self._require_sql_authority()
@@ -1524,7 +1524,7 @@ class SiteKnowledgeService:
                     self.account_id,
                     exclude_source_type="media",
                 )
-                > self.account_vector_document_limit
+                > max(before_account_docs, self.account_vector_document_limit)
             )
         ):
             raise SiteKnowledgeBackendError(
