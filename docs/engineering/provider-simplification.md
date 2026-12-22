@@ -1011,3 +1011,5 @@ Qwen Token Plan、SiliconFlow 付费向量/重排本轮均未接入；重排序�
 原 `SiliconFlowProviderAdapter.embed_media` 验证 prompt + image = total 后仅保留总量，`execute_media` 按操作选单价，`ProviderBudgetService.claim_media_input` 对总量统一预占和结算。仅调整图片单价会把同请求的文本也按视觉价结算。拟保留已有总量契约，在原媒体路径保留分项，文本使用 query_price，图片使用 image_price，32K 上界按可用输入中较贵者预占，单次结算，未知用量不释放。检索短语属于文字输入，向量数据库近邻查找不是本模型的第二次输入；文章、重排及普通积分规则不变。
 
 验收：模拟纯文本、纯图、混合、失效报价、坏回执、失败及预算不足。共享配置另授权，先更新代码再校准报价及版本；有差异先暂停新增媒体试验，保留历史与在途记录。回退实现时不得继续用旧逻辑对混合请求计价。仅在供应商回执或计价规则变化时重开。此节不代表实施或部署完成。
+
+**本地实现**：沿用 `native_media_pixels.v1` 配置，`query_price` 是每百万文字 Token 的人民币价（包括图片请求中的 prompt），`image_price` 是每百万视觉 Token 的人民币价。图片同步冻结两价，缺任一项或报价无效时不外发；纯文字搜图只需文字价。显式零价可用。按 `32768 × 适用最高价 / 1000000` 预占，按 `(prompt_tokens × query_price + image_tokens × image_price) / 1000000` 结算，查询省略视觉项。可信回执的分项、适用报价与版本保存在原计量事件 payload；总输入与单笔人民币事件不变。单价不写死在应用中。历史仅有总量，不能准确反推，不回填。

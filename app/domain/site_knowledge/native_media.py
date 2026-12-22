@@ -22,7 +22,7 @@ from app.adapters.providers.registry import (
     execution_connections_by_provider,
 )
 from app.adapters.providers.route_identity import provider_connection_route
-from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
+from app.adapters.providers.siliconflow import MediaEmbeddingUsage, SiliconFlowProviderAdapter
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.config import Settings
 from app.core.db import begin_sqlite_write, get_session
@@ -262,14 +262,6 @@ def execute_media(
             and row.secret_ciphertext
             and cfg.get("account_revision") == account_revision(row)
         )
-        rate = cfg.get(kind + "_price")
-        _require(
-            isinstance(rate, (int, float))
-            and not isinstance(rate, bool)
-            and 0 <= rate <= 1000000
-            and isinstance(cfg.get("revision"), str)
-            and cfg["revision"].strip()
-        )
         adapter = build_provider_adapter_from_connection(settings, row)
         if (
             not isinstance(adapter, SiliconFlowProviderAdapter)
@@ -287,12 +279,13 @@ def execute_media(
             model_id=VL_MODEL,
             unit="per_million_tokens_cny",
             source="operator_media_" + kind,
-            revision=cfg["revision"],
-            price_input=rate,
+            revision=cfg.get("revision"),
+            price_input=cfg.get("query_price"),
             max_input_tokens=32768,
             route=provider_connection_route(row).identity,
         )
         if sync:
+            quote["price_visual"] = cfg.get("image_price")
             _claim_image(session, index, cfg, attachment_id)
             if str(attachment_id) in cfg.get("incremental_items", []):
                 run.policy_json = {**(run.policy_json or {}), INDEX_INTENT: "incremental"}
@@ -312,6 +305,13 @@ def execute_media(
                 repository=RuntimeRepository(session),
                 run=run,
                 native_settlement=proof,
+                usage_context={
+                    "prompt_tokens": usage.prompt_tokens,
+                    "image_tokens": usage.image_tokens,
+                    "text_cny_per_million": quote["price_input"],
+                    "visual_cny_per_million": quote.get("price_visual"),
+                    "media_price_revision": quote["revision"],
+                } if isinstance(usage, MediaEmbeddingUsage) else None,
                 command=ProviderCallEvidenceCommand(
                     "siliconflow",
                     VL_MODEL,

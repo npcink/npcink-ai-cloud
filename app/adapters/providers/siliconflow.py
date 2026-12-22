@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -16,6 +17,15 @@ from app.adapters.providers.compatibility import NormalizedProviderUsage, read_o
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.domain.provider_response import response_too_large
 from app.domain.site_knowledge.vector_profile_contract import RERANK_MODEL, VL_DIMENSIONS, VL_MODEL
+
+
+@dataclass(frozen=True, slots=True)
+class MediaEmbeddingUsage(NormalizedProviderUsage):
+    image_tokens: int = 0
+
+    @property
+    def prompt_tokens(self) -> int:
+        return self.total_input_tokens - self.image_tokens
 
 
 class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
@@ -89,7 +99,7 @@ class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
         ):
             raise invalid
         tokens = u["total_tokens"]
-        usage = NormalizedProviderUsage(tokens, 0, tokens, 0, 0)
+        usage = MediaEmbeddingUsage(tokens, 0, tokens, 0, 0, image_tokens=u.get("image_tokens", 0))
         try:
             raw, norm = self._vl_vector(body)
         except ProviderExecutionError as exc:

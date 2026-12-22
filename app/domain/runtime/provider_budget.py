@@ -39,7 +39,7 @@ from app.adapters.providers.registry import (
     execution_connections_by_provider,
 )
 from app.adapters.providers.route_identity import provider_connection_route
-from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
+from app.adapters.providers.siliconflow import MediaEmbeddingUsage, SiliconFlowProviderAdapter
 from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.core.config import Settings
 from app.core.db import begin_sqlite_write, build_postgres_advisory_lock_material
@@ -636,13 +636,36 @@ class ProviderBudgetService:
         self.require_fresh_source_group(session=session, run=run, provider_ids=(provider_id,))
         attempt = NativeTextBudgetAttempt(provider_id, VL_MODEL, "native_media_pixels.v1", 0)
         tag = self._stable_id(json.dumps([run.site_id, digest, quote], sort_keys=True))
+        key = self._native_key(run, attempt)
+        if run.ability_name != SITE_KNOWLEDGE_SYNC_ABILITY:
+            return self._claim_input_tokens(session, run, attempt, key, tag, quote)
+
+        try:
+            text = cny_text_rates(quote)["price_input"]
+            visual_quote = {**quote, "price_input": quote.get("price_visual")}
+            visual = cny_text_rates(visual_quote)["price_input"]
+        except (ValueError, OverflowError) as exc:
+            raise self._native_budget_error("invalid media price") from exc
+        if text is None or visual is None:
+            raise self._native_budget_error("missing media price")
+        text_rate, visual_rate = Decimal(str(text)), Decimal(str(visual))
+
+        def image_cost(usage: NormalizedProviderUsage) -> CnyTextCostEstimate:
+            if not isinstance(usage, MediaEmbeddingUsage):
+                return CnyTextCostEstimate(None, "usage_missing")
+            weighted = usage.prompt_tokens * text_rate + usage.image_tokens * visual_rate
+            return CnyTextCostEstimate(float(cny_amount(weighted / 1_000_000)), "standard_rates")
+
+        # Only the reservation assumes all tokens use the more expensive rate.
         return self._claim_input_tokens(
-            session, run, attempt, self._native_key(run, attempt), tag, quote
+            session, run, attempt, key, tag, {**quote, "price_input": max(text, visual)},
+            cost_for_usage=image_cost,
         )
 
     def _claim_input_tokens(
         self, session: Session, run: RunRecord, attempt: NativeTextBudgetAttempt,
         key: str, tag: str, quote: dict[str, Any],
+        *, cost_for_usage: Callable[[NormalizedProviderUsage], CnyTextCostEstimate] | None = None,
     ) -> Callable[
         [NormalizedProviderUsage | None], AbstractContextManager[NativeTextBudgetSettlement]
     ]:
@@ -656,6 +679,8 @@ class ProviderBudgetService:
         if receipt.replayed:
             raise ProviderExecutionError(PROVIDER_BUDGET_DISPATCH_REPLAYED, "Already reserved")
 
+        calculate = cost_for_usage or (lambda usage: estimate_cny_text_cost(usage, quote))
+
         def settle(
             usage: NormalizedProviderUsage | None,
         ) -> AbstractContextManager[NativeTextBudgetSettlement]:
@@ -668,7 +693,7 @@ class ProviderBudgetService:
                 claim_ids=receipt.claim_ids,
                 tokens=(usage.total_input_tokens, 0) if usage else None,
                 price_dispatch=lambda: (
-                    estimate_cny_text_cost(usage, quote)
+                    calculate(usage)
                     if usage
                     else CnyTextCostEstimate(None, "usage_missing")
                 ),
