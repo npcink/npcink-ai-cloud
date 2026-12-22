@@ -121,7 +121,7 @@ def _manifest(session: Session, index: Site) -> dict[str, Any]:
     _require(
         isinstance(config, dict)
         and config.get("probe") == "vl8b-pixels-4096.v1"
-        and _withdrawal_valid(
+        and _manifest_valid(
             config.get("items"),
             config.get("generation"),
             allow_empty=bool(config.get("host_sync_v1")),
@@ -379,12 +379,16 @@ def execute_media(
         return media_projection.search(session, projection, index, cfg["items"], vector, center)
 
 
-def _withdrawal_valid(items: Any, generation: Any, *, allow_empty: bool = False) -> bool:
+def _withdrawal_valid(items: Any, generation: Any) -> bool:
+    return _manifest_valid(items, generation) and len(items) <= 100
+
+
+def _manifest_valid(items: Any, generation: Any, *, allow_empty: bool = False) -> bool:
     return bool(
         isinstance(generation, str)
         and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", generation)
         and isinstance(items, dict)
-        and (0 if allow_empty else 1) <= len(items) <= 100
+        and (allow_empty or bool(items))
         and all(
             isinstance(k, str)
             and re.fullmatch(r"[1-9][0-9]{0,9}", k)
@@ -403,6 +407,7 @@ def host_revision(cfg: dict[str, Any], items: dict[str, str]) -> dict[str, Any]:
         generation = uuid4().hex
     previous = cfg["generation"]
     epochs = cfg.get("host_epochs", {})
+    incremental = set(cfg.get("incremental_items", []))
     return {
         **cfg,
         "items": items,
@@ -411,7 +416,7 @@ def host_revision(cfg: dict[str, Any], items: dict[str, str]) -> dict[str, Any]:
         "incremental_items": sorted(
             k
             for k, digest in items.items()
-            if k in cfg.get("incremental_items", [])
+            if k in incremental
             or ((cfg["items"] or "previous_generation" in cfg) and cfg["items"].get(k) != digest)
         ),
         "generation": generation,

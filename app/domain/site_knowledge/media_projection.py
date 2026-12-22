@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Iterator
+from itertools import batched
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.adapters.providers.base import ProviderExecutionError
 from app.core.config import Settings
@@ -24,13 +26,12 @@ from app.domain.site_knowledge.backends import (
 from app.domain.site_knowledge.backends import (
     ZillizCloudSiteKnowledgeBackend as Backend,
 )
-from app.domain.site_knowledge.repository import SiteKnowledgeRepository
 from app.domain.site_knowledge.vector_profile_contract import VL_DIMENSIONS, VL_SPACE_ID
 
 COLLECTION = "native_media_qwen3_vl_4096_v1"
 SECRET = Path("/run/secrets/native_media_milvus")
 STATE = "media_projection_v1"
-LIMIT = 100
+PAGE_SIZE = 100
 FIELDS = [
     "site_id",
     "source_type",
@@ -77,20 +78,15 @@ def _grant(session: Session, index: Site) -> ServiceSetting:
     return row
 
 
-def _rows(
-    session: Session, index: Site, items: dict[str, str], *, vectors: bool
-) -> dict[int, SiteKnowledgeChunk]:
-    chunks = SiteKnowledgeRepository(session).list_search_chunks(
-        site_id=index.site_id,
-        post_types=["attachment"],
-        statuses=["inherit"],
-        source_types=["media"],
-        current_post_id=0,
-        limit=LIMIT + 1,
-        omit_vectors=not vectors,
+def _rows(session: Session, index: Site, items: dict[str, str]) -> dict[int, SiteKnowledgeChunk]:
+    statement = select(SiteKnowledgeChunk).where(
+        SiteKnowledgeChunk.site_id == index.site_id,
+        SiteKnowledgeChunk.source_type == "media",
+        SiteKnowledgeChunk.post_type == "attachment",
+        SiteKnowledgeChunk.post_status == "inherit",
     )
-    if len(chunks) > LIMIT:
-        raise _invalid()
+    statement = statement.options(defer(SiteKnowledgeChunk.embedding_json, raiseload=True))
+    chunks = session.scalars(statement.execution_options(yield_per=PAGE_SIZE))
     rows = {}
     for row in chunks:
         if not row.content_hash or items.get(str(row.source_id)) != row.content_hash:
@@ -165,25 +161,41 @@ def _check(entities: Any, site: str, rows: dict[int, SiteKnowledgeChunk]) -> lis
     return ids
 
 
+def _pages(
+    site: str, rows: dict[int, SiteKnowledgeChunk]
+) -> Iterator[tuple[str, dict[int, SiteKnowledgeChunk]]]:
+    # Disjoint ranges cover gaps and both tails too: an unexpected Milvus row must fail closed.
+    ids = sorted(rows)
+    for offset in range(0, max(1, len(ids)), PAGE_SIZE):
+        window = ids[offset : offset + PAGE_SIZE]
+        expr = _filter(site)
+        if offset:
+            expr += f" and source_id > {ids[offset - 1]}"
+        if offset + PAGE_SIZE < len(ids):
+            expr += f" and source_id <= {window[-1]}"
+        yield expr, {aid: rows[aid] for aid in window}
+
+
 def _verify(backend: Backend, site: str, rows: dict[int, SiteKnowledgeChunk]) -> None:
-    try:
-        entities = backend.client.query(
-            collection_name=backend.collection,
-            filter=_filter(site),
-            output_fields=FIELDS,
-            limit=LIMIT + 1,
-            consistency_level="Strong",
-        )
-    except Exception:
-        raise _invalid() from None
-    _check(entities, site, rows)
+    for expr, page in _pages(site, rows):
+        try:
+            entities = backend.client.query(
+                collection_name=backend.collection,
+                filter=expr,
+                output_fields=FIELDS,
+                limit=PAGE_SIZE + 1,
+                consistency_level="Strong",
+            )
+        except Exception:
+            raise _invalid() from None
+        _check(entities, site, page)
 
 
 def ready(session: Session, settings: Settings, index: Site, items: dict[str, str]) -> Backend:
     if (_grant(session, index).metadata_json or {}).get(STATE) != "ready":
         raise _invalid()
     backend = _backend(settings)
-    _verify(backend, index.site_id, _rows(session, index, items, vectors=False))
+    _verify(backend, index.site_id, _rows(session, index, items))
     return backend
 
 
@@ -265,7 +277,7 @@ def rebuild(settings: Settings, source: str) -> None:
 def _project(
     settings: Settings, source: str, changed: set[int] | None, token: str, can_publish: bool
 ) -> None:
-    from app.domain.site_knowledge.native_media import MEDIA, _index, _manifest, _withdrawal_valid
+    from app.domain.site_knowledge.native_media import MEDIA, _index, _manifest, _manifest_valid
 
     if (
         settings.environment not in ("development", "test")
@@ -288,28 +300,37 @@ def _project(
             or grant.status != "ready"
             or (
                 cfg.get("items") == {}
-                and _withdrawal_valid({}, cfg.get("generation"), allow_empty=True)
+                and _manifest_valid({}, cfg.get("generation"), allow_empty=True)
             )
         ):
             rows = {}
         else:
-            rows = _rows(
-                session, index, _manifest(session, index)["items"], vectors=changed is None
-            )
-        chunks = []
-        for aid, row in rows.items():
-            if changed is not None:
-                if aid not in changed:
-                    continue
-                session.refresh(row, attribute_names=["embedding_json"])
-            chunks.append(_chunk(row))
+            rows = _rows(session, index, _manifest(session, index)["items"])
         backend = _backend(settings)
+
+        def batches() -> Iterator[list[dict[str, Any]]]:
+            affected = rows.keys() if changed is None else rows.keys() & changed
+            for ids in batched(affected, PAGE_SIZE):
+                batch = session.scalars(
+                    select(SiteKnowledgeChunk)
+                    .where(SiteKnowledgeChunk.id.in_([rows[aid].id for aid in ids]))
+                    .execution_options(populate_existing=True)
+                ).all()
+                if len(batch) != len(ids):
+                    raise _invalid()
+                yield [_chunk(row) for row in batch]
+                for row in batch:
+                    session.expire(row, ["embedding_json"])
+
         if changed is None:
+            # Validate every vector before destructive repair, without retaining the full corpus.
+            for _ in batches():
+                pass
             backend.delete_site_index(site)
         else:
             for aid in changed - rows.keys():
                 backend.delete_source_index(site, "media", aid)
-        if chunks:
+        for chunks in batches():
             backend.upsert_chunks(site_id=site, chunks=chunks)
         _verify(backend, site, rows)
         if can_publish:
@@ -329,33 +350,38 @@ def search(
 
     if (_grant(session, index).metadata_json or {}).get(STATE) != "ready":
         raise _invalid()
-    rows = _rows(session, index, items, vectors=False)
+    rows = _rows(session, index, items)
     queries = [vector]
     if center:
         queries.append([x - y for x, y in zip(vector, center, strict=True)])
     if any(len(q) != VL_DIMENSIONS or not 0 < math.hypot(*q) < math.inf for q in queries):
         raise _invalid()
-    try:
-        result = backend.client.search(
-            collection_name=backend.collection,
-            filter=_filter(index.site_id),
-            data=queries,
-            limit=LIMIT + 1,
-            output_fields=FIELDS,
-            consistency_level="Strong",
-        )
-    except Exception:
-        raise _invalid() from None
-    if not isinstance(result, list) or len(result) != len(queries):
-        raise _invalid()
     scores: list[list[tuple[float, int]]] = [[], []]
-    for batch, hits in enumerate(result):
-        if not isinstance(hits, list) or len(hits) != len(rows):
+    for expr, page in _pages(index.site_id, rows):
+        try:
+            result = backend.client.search(
+                collection_name=backend.collection,
+                filter=expr,
+                data=queries,
+                limit=PAGE_SIZE + 1,
+                output_fields=FIELDS,
+                consistency_level="Strong",
+            )
+        except Exception:
+            raise _invalid() from None
+        if not isinstance(result, list) or len(result) != len(queries):
             raise _invalid()
-        ids = _check([_extract_hit_entity(h) for h in hits], index.site_id, rows)
-        for aid, hit in zip(ids, hits, strict=True):
-            score = hit.get("distance") if callable(getattr(hit, "get", None)) else None
-            if score is None or type(score) not in (float, int) or not -1.00001 <= score <= 1.00001:
+        for batch, hits in enumerate(result):
+            if not isinstance(hits, list) or len(hits) != len(page):
                 raise _invalid()
-            scores[batch].append((score, aid))
+            ids = _check([_extract_hit_entity(h) for h in hits], index.site_id, page)
+            for aid, hit in zip(ids, hits, strict=True):
+                score = hit.get("distance") if callable(getattr(hit, "get", None)) else None
+                if (
+                    score is None
+                    or type(score) not in (float, int)
+                    or not -1.00001 <= score <= 1.00001
+                ):
+                    raise _invalid()
+                scores[batch].append((score, aid))
     return _rank_media(*scores)

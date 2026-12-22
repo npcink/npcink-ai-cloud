@@ -298,3 +298,41 @@ def test_manual_index_only_uses_remaining_month_when_requested(media, monkeypatc
     with get_session(url) as db:
         charged = db.query(ProviderBudgetClaim).filter_by(index_site_id=SITE).one()
         assert charged.index_bucket == "monthly" and charged.actual_cost > 0
+
+
+def test_budget_refusal_is_not_a_dispatch_or_permission_to_replay(media, monkeypatch):
+    from decimal import Decimal
+
+    from app.core.models import ProviderCallRecord
+    from app.domain.site_knowledge import index_budget
+    from app.domain.site_knowledge.media_host import prior_digest, reconcile
+
+    client, url, sent, _ = media
+    scope = "b" * 64
+    with get_session(url) as db:
+        grant = db.get(ServiceSetting, INDEX)
+        grant.config_json = dict(grant.config_json, host_sync_v1=scope)
+        db.commit()
+    monkeypatch.setattr(index_budget, "INITIAL", Decimal("0"))
+    key = "pixels_index_auto_g1_7"
+    receipt = _execute(client, body("index"), idempotency_key=key)["json"]["data"]
+    assert receipt["status"] == "failed" and not sent
+    with get_session(url) as db:
+        run = db.get(RunRecord, receipt["run_id"])
+        assert run.error_code == "site_knowledge.index_budget_exhausted"
+        assert (
+            not db.query(ProviderBudgetClaim).count() and not db.query(ProviderCallRecord).count()
+        )
+        assert not db.get(ServiceSetting, INDEX).metadata_json.get("image_attempts_v1")
+    monkeypatch.setattr(index_budget, "INITIAL", Decimal("3"))
+    pins = {"7": DIGEST}
+    assert (
+        reconcile(
+            client.app.state.services.settings,
+            dict(
+                site=SITE, scope=scope, generation="g1", items=pins, prior_digest=prior_digest(pins)
+            ),
+        )["blocked"]
+        == 1
+    )
+    assert not sent

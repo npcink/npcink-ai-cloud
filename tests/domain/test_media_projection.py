@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from app.adapters.providers.base import ProviderExecutionError
 from app.core.db import get_session
-from app.core.models import RunRecord, ServiceSetting, SiteKnowledgeChunk
+from app.core.models import RunRecord, ServiceSetting, Site, SiteKnowledgeChunk
 from app.domain.site_knowledge import media_projection as mp
 from app.domain.site_knowledge.media_host import prior_digest, reconcile
 from app.domain.site_knowledge.native_media import (
@@ -428,3 +428,92 @@ def test_trusted_empty_initialization(pilot, monkeypatch, fault):
         )
     if fault == "none":
         assert send() == [7]
+
+
+@pytest.mark.parametrize("count", [101, 500, 2000])
+def test_paged_manifest_and_global_ranking(pilot, count):
+    from app.domain.site_knowledge.native_media import _withdrawal_valid
+
+    settings, _, _, sent, options = pilot
+    flat = options["flat"]
+    pins = {str(n): DIGEST for n in range(1, count + 1)}
+    assert not _withdrawal_valid(pins, "g1")
+    assert _withdrawal_valid(dict(list(pins.items())[:100]), "g1")
+    with get_session(settings.database_url) as s:
+        g = s.get(ServiceSetting, INDEX)
+        g.config_json = dict(g.config_json, items=pins, host_sync_v1="a" * 64)
+        for n in range(1, count + 1):
+            fields = dict(
+                site_id=INDEX,
+                source_type="media",
+                source_id=n,
+                post_id=n,
+                post_type="attachment",
+                post_status="inherit",
+                chunk_index=0,
+                content_hash=DIGEST,
+            )
+            s.add(
+                SiteKnowledgeChunk(
+                    **fields,
+                    title="",
+                    url="",
+                    chunk_text="",
+                    embedding_json=[],
+                    embedding_model=VL_SPACE_ID,
+                    metadata_json={"embedding_input": "image_pixels.v1"},
+                )
+            )
+            # Avoid allocating the 4096-dimensional corpus in SQL: the reader must omit vectors.
+            flat.rows[n] = dict(fields, vector=[n / count] + [0.0] * 4095)
+        s.commit()
+        index = s.get(Site, INDEX)
+        backend = mp.ready(s, settings, index, pins)
+        assert mp.search(s, backend, index, pins, [1.0] + [0.0] * 4095, None) == list(
+            range(count, count - 10, -1)
+        )
+        assert len(flat.calls) == math.ceil(count / 100)
+        flat.rows[count + 1] = dict(flat.rows[count], source_id=count + 1, post_id=count + 1)
+        with pytest.raises(ProviderExecutionError):
+            mp.ready(s, settings, index, pins)
+        del flat.rows[count + 1]
+        del flat.rows[count]
+        with pytest.raises(ProviderExecutionError):
+            mp.ready(s, settings, index, pins)
+    assert not sent
+
+
+def test_large_host_delta_is_atomic_and_never_replaces_other_pages(pilot):
+    import json
+
+    from app.domain.site_knowledge.media_host import _decode
+
+    settings, _, _, sent, _ = pilot
+    old = {str(i): DIGEST for i in range(1, 2001)}
+    new = {**old, "2001": "b" * 64}
+    del new["7"]
+    with get_session(settings.database_url) as s:
+        grant = s.get(ServiceSetting, INDEX)
+        grant.config_json = dict(grant.config_json, items=old, host_sync_v1="a" * 64)
+        s.commit()
+    snap = dict(
+        site=SITE,
+        scope="a" * 64,
+        generation="g1",
+        changes={"7": None, "2001": "b" * 64},
+        prior_digest=prior_digest(old),
+        target_digest=prior_digest(new),
+    )
+    for bad in [
+        dict(snap, changes={"7": None}),
+        dict(snap, prior_digest="b" * 64),
+        dict(snap, changes={"0": None}),
+        dict(snap, changes={"9999": None}),
+        dict(snap, items={}),
+    ]:
+        with pytest.raises(ProviderExecutionError):
+            reconcile(settings, bad)
+    result = reconcile(settings, _decode(json.dumps(snap).encode()))
+    assert set(result["missing"]) == set(new)
+    assert reconcile(settings, snap)["prior_ids"] == sorted(new)
+    assert not sent

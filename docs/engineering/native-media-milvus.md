@@ -42,3 +42,7 @@
 旧的 `rebuild` 即使是新站也会先删除目标站的投影，因此不适用于不允许重建的独立验收。受信宿主可显式调用 `media_projection.initialize_empty(settings, source)`；不暴露 HTTP、不自动调用、不创建站点或授权。仅 development/test + postgres_json。沿用 `_index` 与 `_manifest` 锁和校验，允许清单已有图片摘要，但投影状态键必须从未设置，派生站点的 SQL 文档和分块必须都为空，且对 Milvus 仅按派生站点过滤的 Strong 查询须明确返回空列表。核验后仅提交该授权的首次就绪状态。任何旧标记、既有数据或查询不确定都停止，不清空、不修复、不调用模型。再调用也拒绝。安排在独占宿主窗口；回退仅停用该入口，不降级既有状态。非空修复仍须另行授权。
 
 离线 `test_media_projection.py`、`test_native_media.py`、`test_native_media_runtime.py` 共 97 项通过，含 9 个初始化场景，Ruff 及 mypy skip/silent 通过。未部署，未验真实 Milvus、PostgreSQL 并发或供应商。另见建库预算文档的 Free 站点名额阻塞；初始化成功不等于可开通新站点。
+
+## 图片总量改造
+
+旧 100 条总量限制的替代、分段检索及未验证项见[预算实测与改造回执](free-index-evidence.md)。原现场试点数据不等于新版本部署。
