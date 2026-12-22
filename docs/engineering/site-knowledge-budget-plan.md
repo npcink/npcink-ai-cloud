@@ -120,3 +120,7 @@
 三轮复核补充：隔离（stale）行仍占用站点物理文档和分块，但不占合同有效数量。恢复时须先有合同空位，物理容量则只算替换净增量；文章和原生媒体使用同一占用判断。仅容量计算可抵扣将被替换的隔离分块，不将隔离行用于公开检索或向量复用。签名回归覆盖无合同空位、满站等量恢复、分块增长、重复请求及隔离数据保留，媒体用仓库夹具复核两种上限。
 
 扩展回归：私有 SQLite / PostgreSQL 实例共 518 项通过（包含先前范围），Ruff 与改动模块 mypy 通过；未更新共享环境。
+
+### 独立 Free 验收前置检查（d4d385d3，本地）
+
+`tests/domain/test_native_media.py` 的 `pilot` 夹具：取来源站账户，核对订阅版本 `plan_id=free`，调用 `CommercialSiteQueries.count_sites_by_account(account_ids=[账户], statuses=['active'])`，实测为 2，分别为来源站和 `media_index_id(来源站)`。`_assert_account_site_capacity` 使用此统计，`native_media._index` 又要求派生站点 active；受管文章 `ArticleEmbeddingGrant.owns_index` 也要求独立 active 站点（后者为静态核对）。这是离线试点数据结构冲突，不是线上用户超额证据。不得直接写入第二个活动站点、提高 Free 名额或仅靠用户可控 metadata 排除计数。先单测无派生站点的首次文章导入；另核对派生站点归属、授权及商业列表/限额调用后再决定修正范围。图片空投影初始化见 `native-media-milvus.md`，不解决席位计数。真实 Free 消耗仍未验证。

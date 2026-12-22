@@ -36,3 +36,9 @@
 ## #1617 后的主线候选
 
 以 `8f13ff04` 的文章同段复用、站点预算及图文计费为基线。与其等价源树合成后，含隔离 PostgreSQL 的 274 项回归和 4 项媒体容量专项通过；均使用合成数据，不能代替站点验收。恢复时旧物理存储不等于有效套餐名额。宿主协议及异常处理见[清单对账](media-host-prior.md)。上述现场数据只代表当次开发组合版本；若无配套宿主、独立集合或授权，不能据此启用其他站点。
+
+## 空投影首次初始化（基线 d4d385d3，开发候选）
+
+旧的 `rebuild` 即使是新站也会先删除目标站的投影，因此不适用于不允许重建的独立验收。受信宿主可显式调用 `media_projection.initialize_empty(settings, source)`；不暴露 HTTP、不自动调用、不创建站点或授权。仅 development/test + postgres_json。沿用 `_index` 与 `_manifest` 锁和校验，允许清单已有图片摘要，但投影状态键必须从未设置，派生站点的 SQL 文档和分块必须都为空，且对 Milvus 仅按派生站点过滤的 Strong 查询须明确返回空列表。核验后仅提交该授权的首次就绪状态。任何旧标记、既有数据或查询不确定都停止，不清空、不修复、不调用模型。再调用也拒绝。安排在独占宿主窗口；回退仅停用该入口，不降级既有状态。非空修复仍须另行授权。
+
+离线 `test_media_projection.py`、`test_native_media.py`、`test_native_media_runtime.py` 共 97 项通过，含 9 个初始化场景，Ruff 及 mypy skip/silent 通过。未部署，未验真实 Milvus、PostgreSQL 并发或供应商。另见建库预算文档的 Free 站点名额阻塞；初始化成功不等于可开通新站点。
