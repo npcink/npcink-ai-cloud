@@ -2,6 +2,23 @@
 
 用途：不连接 M4 或付费模型，用合成标题请求检查真实推理。不是效果评测、常驻供应商或生产部署模板。
 
+## 单次指定模型（2026-12-22）
+
+在 M5 的本工作树执行，[入口](../deploy/ollama119/check.sh)仅支持以下两种开发验证，不修改站点设置。遇 `busy` 直接退出，确认同步空闲后再手工执行。
+
+```sh
+bash deploy/ollama119/check.sh --model ollama/qwen2.5:0.5b title
+bash deploy/ollama119/check.sh --model ollama/qwen2.5:0.5b excerpt
+```
+
+1. 本地先严格匹配参数，核对 119 home 和 development。只调用已注册 Ability 的 `get_system_instruction()`，指令可能含站点风格，走 SSH 标准输入，不打印或写盘。不读取文章，不执行正式站点模型调用。
+2. [119 入口](../deploy/ollama119/run.sh)再次校验模型与能力。使用固定 Cloud `e1fce95f` 镜像和单次隔离连接。[验证程序](../deploy/ollama119/connector.py)将合成正文和指令交给 `wordpress_operation.v1` 标准文本校验、输入转换、候选执行和输出规范化。模型选择不进入 WordPress 请求；不开放地址、密钥、任意模型、额外工具或写入。每次另有一次本地预热。
+3. `up PASS` 要求精确命中、输出非空、双向计量、单条零价调用；关闭模型后使用相同指令和新临时库，`down PASS` 要求网络失败。两者都禁止重试和回退。缺参、错误模型、未知能力已验证拒绝；同步占锁时实测 `busy`。未运行 Addon 签名传输、编辑器 UI、共享业务路由或内容保存，不把测试替身当正式用量凭据。
+
+2026-12-22 实机：标题 271 输入 / 18 输出，摘要 389 输入 / 15 输出；两项均 `up PASS`、`down PASS`，每次正常调用测试结算 0 元。结束后资源门禁显示 4 核 / 7 GiB 可用。离线 `tests/contract/test_119_ollama.py` 11 项通过，非编辑器验收。
+
+[远端脚本](../deploy/ollama119/run.sh)放在个人目录 `~/npcink/ollama-smoke/run.sh`，`connector.py` 放入其 `connector/` 子目录。`connector/fixture.py` 为下方固定摘要的 `probe.py` 前 100 行（仅测试辅助定义，SHA-256 `f1098d868786b1c5fa08e0bf77158c576fc3e2b1b3a1f09c96ca2be3c888cc02`）。不要从未知文件抽取或载入。旧入口已备份 `run.sh.v1`；如需回退，取得维护授权和同一把锁、核对摘要后仅恢复入口，不重启共享服务。
+
 ## 为什么按需运行
 
 [开发同步](119-development-migration-v1.md)要求识别全部运行中容器。额外常驻服务会阻断其他工作树同步。只保留 `dxy` 家目录 `~/npcink/ollama-smoke` 的模型文件、CPU 运行库、验证入口和个人引擎镜像；不改开发栈、模型代理、共享网络、供应商配置、索引或同步白名单。
@@ -24,10 +41,12 @@ ssh -F ~/.ssh/npcink-119.conf npcink-119 'cd ~/npcink/ollama-smoke && bash run.s
 - `--rm` 退出后恢复 13 个常驻服务，资源检查可用 4 CPU / 7 GiB，两类构建均可用。Cloud 健康 200，`wp119 option get home` 返回 `http://127.0.0.1:18020`。未切共享路由，未验证 WordPress 编辑器、共享 Admin 保存、真实账本或生产。若要验证完整编辑器链路，先确认隔离站点和单次专用路由，不能替换全站默认模型。
 - 回退：不再调用即可。模型进程有 70 秒超时，脚本正常退出按本次完整 ID 停止；异常时先核对本次 ID 和归属，不按名称清理。文件及镜像保留，删除另行确认。
 
-远端复跑文件 SHA-256（仅在个人目录，不属于 Cloud 发布包）：
+远端复跑文件 SHA-256（旧版入口为 run.sh.v1，不属于 Cloud 发布包）：
 
 ```text
-e30aeb10e0ceef8133e8f744c7137cb6804942749875b1ee37f5997fa75c3732  run.sh
+4e12dd99b098b92d29e32981d51e6176f6e63dd8fcca34dac76f0933ffd1b0fa  run.sh
+9b77061656013f04f8cfcbacb4e263e76ad09b676f879ed64c292be19193a69d  connector/connector.py
+e30aeb10e0ceef8133e8f744c7137cb6804942749875b1ee37f5997fa75c3732  run.sh.v1
 e21a1455101fbf7f173c35ae000ad6d5b89abf8fd6745a74f98d01261c25bd48  probe.py
 bad3005b39ece7e0dca6bb89292c8ce96054af36de9907fc7fca95340eebff4d  gate.py
 ```
