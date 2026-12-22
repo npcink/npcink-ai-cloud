@@ -5,6 +5,7 @@ from typing import Any, TypedDict
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.adapters.repositories.commercial_site_queries import commercial_site
 from app.core.models import (
     ACCOUNT_USER_MEMBERSHIP_STATUS_ACTIVE,
     IDENTITY_PROVIDER_BINDING_STATUS_ACTIVE,
@@ -195,7 +196,7 @@ class CommercialIdentityQueries:
                 )
                 .label("row_number"),
             )
-            .where(Site.account_id.is_not(None))
+            .where(Site.account_id.is_not(None), commercial_site())
             .subquery()
         )
         site_counts = (
@@ -203,7 +204,7 @@ class CommercialIdentityQueries:
                 Site.account_id.label("account_id"),
                 func.count(Site.site_id).label("site_count"),
             )
-            .where(Site.account_id.is_not(None))
+            .where(Site.account_id.is_not(None), commercial_site())
             .group_by(Site.account_id)
             .subquery()
         )

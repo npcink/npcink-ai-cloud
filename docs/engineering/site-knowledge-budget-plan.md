@@ -120,3 +120,17 @@
 三轮复核补充：隔离（stale）行仍占用站点物理文档和分块，但不占合同有效数量。恢复时须先有合同空位，物理容量则只算替换净增量；文章和原生媒体使用同一占用判断。仅容量计算可抵扣将被替换的隔离分块，不将隔离行用于公开检索或向量复用。签名回归覆盖无合同空位、满站等量恢复、分块增长、重复请求及隔离数据保留，媒体用仓库夹具复核两种上限。
 
 扩展回归：私有 SQLite / PostgreSQL 实例共 518 项通过（包含先前范围），Ruff 与改动模块 mypy 通过；未更新共享环境。
+
+### 独立 Free 验收前置检查（d4d385d3，本地）
+
+`tests/domain/test_native_media.py` 的 `pilot` 夹具：取来源站账户，核对订阅版本 `plan_id=free`，调用 `CommercialSiteQueries.count_sites_by_account(account_ids=[账户], statuses=['active'])`，实测为 2，分别为来源站和 `media_index_id(来源站)`。`_assert_account_site_capacity` 使用此统计，`native_media._index` 又要求派生站点 active；受管文章 `ArticleEmbeddingGrant.owns_index` 也要求独立 active 站点（后者为静态核对）。这是离线试点数据结构冲突，不是线上用户超额证据。不得直接写入第二个活动站点、提高 Free 名额或仅靠用户可控 metadata 排除计数。先单测无派生站点的首次文章导入；另核对派生站点归属、授权及商业列表/限额调用后再决定修正范围。图片空投影初始化见 `native-media-milvus.md`，不解决席位计数。真实 Free 消耗仍未验证。
+
+### 商业站点统计修正前归档（d4d385d3 + 2c65a6be）
+
+原链路：`CommercialSiteQueries.list_sites/count_sites/count_sites_by_account` 直接查 Site，覆盖激活、绑定、续订覆盖站点、后台及账单列表；`CommercialMembershipQueries.count_active_account_sites` 和 `CommercialIdentityQueries.query_admin_portal_user_directory_page` 独立统计。主站和内部投影共用 Site 时发生上述 Free=2 的误计。计划统一商业列表和计数，在分页/排序前排除能由服务端授权、同账户来源、派生标记共同证明且无站点身份的内部记录。不因仅有 metadata 或名称、前缀而放行。历史凭据、绑定或曾开通的记录仍计站，授权暂停不改变内部身份。保留精确 ID 读取、授权检查、历史账本、物理容量与建库归属，不删除站点或改变套餐。需要验证真实第二站仍被拒、跨账户和伪造数据不豁免、同源图文不占名额、商业列表和计数一致；异常回退只撤销查询条件，不重建索引。只有真实身份或授权证据出现新形态再调整识别。此条为计划，不是上线结果。
+
+本地候选：商业查询共用 `commercial_site()`；`knowledge_storage_ids()` 单独维持原未归档物理范围，防止账户摘要漏计。SQLite 和私有 PostgreSQL 的 `test_free_index_seats` 均验证同账户主站 + 双索引只计 1 站，图文各 1 仍计入用量，第二个真实站点仍拒绝。跨账户、缺授权、已绑定或有密钥均不排除。定向 139 项及 7 项 API 通过。仅针对已有受信设置的试点，不自动创建内部站点、授权或数据，不改计划上限；缺少证明时仍按站点计。未做真实 Free 扣费或生产部署。
+
+独立审查 F1：原 `provision_site(active)` 和 `issue_site_key` 可将已 active 的内部 ID 转成第二个商业站点。现由 `lock_member_site` 锁定后按相同商业条件复核，拒绝内部 ID 的开通、绑定、激活和签发，不把它当作可创建的空 ID；精确只读仍可用。双数据库验证拒绝后图文授权、标记、绑定、密钥和主站名额不变，原主站仍可重复开通。扩展回归 168 项及 API 24 项通过，含前述测试，勿累加。
+
+复审锁顺序：激活和发钥先按标量查归属，再锁账户、锁站点并核对归属，避免与重新开通的锁顺序相反。私有 PostgreSQL 双会话交错激活和重新开通通过，不代表共享机压力测试。

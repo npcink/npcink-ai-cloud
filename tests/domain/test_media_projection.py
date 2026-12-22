@@ -352,3 +352,79 @@ def test_replacement_waits_for_repair_before_offering_delivery(pilot, monkeypatc
         s.commit()
     assert reconcile(settings, snap) == held
     assert len(sent) == 1
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "none",
+        "pending",
+        "revoked",
+        "physical",
+        "offline",
+        "malformed",
+        "sql",
+        "production",
+        "wrong_owner",
+    ],
+)
+def test_trusted_empty_initialization(pilot, monkeypatch, fault):
+    from app.core.models import Site
+
+    settings, _, send, sent, options = pilot
+    flat = options["flat"]
+    if fault == "sql":
+        assert send() == [7]
+    before = list(sent)
+    original_rows = dict(flat.rows)
+    meta = {"origin": "test"}
+    if fault == "pending":
+        meta[mp.STATE] = "pending"
+    with get_session(settings.database_url) as s:
+        grant = s.get(ServiceSetting, INDEX)
+        grant.metadata_json = meta
+        if fault == "revoked":
+            grant.enabled = False
+        if fault == "wrong_owner":
+            s.get(Site, INDEX).metadata_json = {"media_source_site": "another"}
+        s.commit()
+    if fault == "production":
+        settings = settings.model_copy(update={"environment": "production"})
+    queries = []
+
+    def query(**kwargs):
+        queries.append(kwargs)
+        if fault == "offline":
+            raise RuntimeError("unavailable")
+        if fault == "malformed":
+            return None
+        return [{"site_id": INDEX}] if fault == "physical" else []
+
+    with monkeypatch.context() as patch:
+        patch.setattr(flat, "query", query)
+        patch.setattr(flat, "delete", pytest.fail)
+        patch.setattr(flat, "upsert", pytest.fail)
+        if fault == "none":
+            mp.initialize_empty(settings, SITE)
+        with pytest.raises(ProviderExecutionError):
+            mp.initialize_empty(settings, SITE)
+    assert queries == (
+        [
+            dict(
+                collection_name=mp.COLLECTION,
+                filter=f'site_id == "{INDEX}"',
+                output_fields=["site_id"],
+                limit=1,
+                consistency_level="Strong",
+            )
+        ]
+        if fault in ("none", "offline", "physical", "malformed")
+        else []
+    )
+    assert sent == before and flat.rows == original_rows
+    with get_session(settings.database_url) as s:
+        assert s.get(ServiceSetting, INDEX).metadata_json == (
+            {**meta, mp.STATE: "ready"} if fault == "none" else meta
+        )
+    if fault == "none":
+        assert send() == [7]

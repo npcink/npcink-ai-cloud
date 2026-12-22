@@ -8,12 +8,13 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.adapters.providers.base import ProviderExecutionError
 from app.core.config import Settings
 from app.core.db import get_session
-from app.core.models import ServiceSetting, Site, SiteKnowledgeChunk
+from app.core.models import ServiceSetting, Site, SiteKnowledgeChunk, SiteKnowledgeDocument
 from app.domain.site_knowledge.article_projection import native_backend
 from app.domain.site_knowledge.backends import (
     SiteKnowledgeBackendError,
@@ -202,6 +203,44 @@ def commit_changes(session: Session, settings: Settings, index: Site, changed: s
         _project(settings, source, changed, token, meta.get(STATE) == "ready")
     except Exception:
         logging.getLogger(__name__).warning("Media projection pending repair")
+
+
+def initialize_empty(settings: Settings, source: str) -> None:
+    """Trusted host only: verify a new scope without deleting or repairing any rows."""
+    from app.domain.site_knowledge.native_media import _index, _manifest
+
+    if (
+        settings.environment not in ("development", "test")
+        or settings.site_knowledge_vector_backend != "postgres_json"
+    ):
+        raise _invalid()
+    with get_session(settings.database_url) as session:
+        index = _index(session, source)
+        _manifest(session, index)
+        grant = _grant(session, index)
+        meta = grant.metadata_json or {}
+        if STATE in meta:
+            raise _invalid()
+        site = index.site_id
+        for model in (SiteKnowledgeDocument, SiteKnowledgeChunk):
+            if session.scalar(select(model.id).where(model.site_id == site).limit(1)) is not None:
+                raise _invalid()
+        backend = _backend(settings)
+        # Check the entire derived site, not only rows matching the current media schema.
+        try:
+            rows = backend.client.query(
+                collection_name=backend.collection,
+                filter=f'site_id == "{_escape_expr_string(site)}"',
+                output_fields=["site_id"],
+                limit=1,
+                consistency_level="Strong",
+            )
+        except Exception:
+            raise _invalid() from None
+        if not isinstance(rows, list) or rows:
+            raise _invalid()
+        grant.metadata_json = {**meta, STATE: "ready"}
+        session.commit()
 
 
 def rebuild(settings: Settings, source: str) -> None:

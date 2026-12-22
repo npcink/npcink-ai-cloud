@@ -84,6 +84,7 @@ from app.domain.commercial.plan_catalog import (
     DEFAULT_PLAN_TIER_ID,
     PLAN_TIER_REGISTRY,
 )
+from app.domain.commercial.site_write import lock_activation_site, lock_member_site
 from app.domain.service_settings import resolve_site_relink_policy
 
 WORDPRESS_ADDON_CONNECTION_PROVIDER = "wordpress_addon_connection"
@@ -721,7 +722,7 @@ class CommercialServiceSiteMixin(CommercialServiceAuditMixin):
                     "service.account_not_found",
                     f"account '{account_id}' was not found",
                 )
-            existing_site = repository.get_site(site_id)
+            existing_site = lock_member_site(repository, site_id)
             if existing_site is not None and str(existing_site.account_id or "") != account_id:
                 raise CommercialConflictError(
                     "service.site_account_binding_conflict",
@@ -790,7 +791,7 @@ class CommercialServiceSiteMixin(CommercialServiceAuditMixin):
         now = self.now_factory()
         with get_session(self.database_url) as session:
             repository = CommercialRepository(session)
-            site = repository.get_site(site_id)
+            site = lock_activation_site(repository, site_id)
             if site is None:
                 raise CommercialNotFoundError(
                     "service.site_not_found",
@@ -887,7 +888,7 @@ class CommercialServiceSiteMixin(CommercialServiceAuditMixin):
                     "service.account_not_found",
                     f"account '{account_id}' was not found",
                 )
-            site = repository.get_site_for_update(site_id)
+            site = lock_member_site(repository, site_id)
             if site is None:
                 raise CommercialNotFoundError(
                     "service.site_not_found",
@@ -923,7 +924,7 @@ class CommercialServiceSiteMixin(CommercialServiceAuditMixin):
                 )
                 replacement_sites: list[Site] = []
                 for replacement_site_id in normalized_replacements:
-                    replacement = repository.get_site_for_update(replacement_site_id)
+                    replacement = lock_member_site(repository, replacement_site_id)
                     replacement_binding = repository.get_current_principal_site_binding(
                         replacement_site_id,
                         for_update=False,
@@ -1031,7 +1032,7 @@ class CommercialServiceSiteMixin(CommercialServiceAuditMixin):
         now = self.now_factory()
         with get_session(self.database_url) as session:
             repository = CommercialRepository(session)
-            site = repository.get_site(site_id)
+            site = lock_member_site(repository, site_id)
             if site is None:
                 raise CommercialNotFoundError(
                     "service.site_not_found",
@@ -1107,7 +1108,7 @@ class CommercialServiceSiteMixin(CommercialServiceAuditMixin):
                     "service.principal_site_access_required",
                     "portal site access is required",
                 )
-            site = repository.get_site_for_update(site_id)
+            site = lock_member_site(repository, site_id)
             if site is None:
                 raise CommercialNotFoundError(
                     "service.site_not_found",
@@ -1154,7 +1155,7 @@ class CommercialServiceSiteMixin(CommercialServiceAuditMixin):
         cooldown_until = now + timedelta(days=int(relink_policy.get("cooldown_days") or 90))
         with get_session(self.database_url) as session:
             repository = CommercialRepository(session)
-            site = repository.get_site_for_update(site_id)
+            site = lock_member_site(repository, site_id)
             if site is None:
                 raise CommercialNotFoundError(
                     "service.site_not_found",
@@ -1264,7 +1265,7 @@ class CommercialServiceSiteMixin(CommercialServiceAuditMixin):
         normalized_action = str(action or "").strip()
         with get_session(self.database_url) as session:
             repository = CommercialRepository(session)
-            site = repository.get_site_for_update(site_id)
+            site = lock_member_site(repository, site_id)
             if site is None:
                 raise CommercialNotFoundError(
                     "service.site_not_found",
@@ -1404,7 +1405,7 @@ class CommercialServiceSiteMixin(CommercialServiceAuditMixin):
     ) -> dict[str, object]:
         with get_session(self.database_url) as session:
             repository = CommercialRepository(session)
-            site = repository.get_site(site_id)
+            site = lock_member_site(repository, site_id)
             if site is None:
                 raise CommercialNotFoundError(
                     "service.site_not_found",
@@ -1501,7 +1502,7 @@ class CommercialServiceSiteMixin(CommercialServiceAuditMixin):
 
         with get_session(self.database_url) as session:
             repository = CommercialRepository(session)
-            site = repository.get_site(site_id)
+            site = lock_activation_site(repository, site_id)
             if site is None:
                 raise CommercialNotFoundError(
                     "service.site_not_found",
@@ -1750,7 +1751,7 @@ class CommercialServiceSiteMixin(CommercialServiceAuditMixin):
                 )
 
             service = cast(Any, self)
-            existing_site = repository.get_site(normalized_site_id)
+            existing_site = lock_member_site(repository, normalized_site_id)
             site_created = existing_site is None
             if existing_site is None:
                 service._assert_account_site_bind_capacity(
@@ -1987,7 +1988,7 @@ class CommercialServiceSiteMixin(CommercialServiceAuditMixin):
                     f"account '{account_id}' does not have an active entitlement snapshot",
                 )
 
-            site = repository.get_site_for_update(site_id)
+            site = lock_member_site(repository, site_id)
             site_created = site is None
             site_transferred = False
             previous_account_id = ""
@@ -2149,7 +2150,7 @@ class CommercialServiceSiteMixin(CommercialServiceAuditMixin):
                 # Account lock serializes capacity with other lifecycle/exchange actions.
                 # All selected deactivations and this activation commit with the key exchange.
                 for replacement_id in replacements:
-                    replacement = repository.get_site_for_update(replacement_id)
+                    replacement = lock_member_site(repository, replacement_id)
                     if replacement is None:
                         raise CommercialValidationError(
                             "service.portal_site_replacement_invalid", "replacement site is unavailable",
