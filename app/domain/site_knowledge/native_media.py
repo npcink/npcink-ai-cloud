@@ -163,6 +163,14 @@ def _rank_media(scores: list[tuple[float, int]], adjusted: list[tuple[float, int
     return [i for i in ranked if i in selected]
 
 
+MEDIA_INPUT_CAP = 32768
+
+
+def image_attempt_key(cfg: dict[str, Any], key: str) -> str:
+    epoch = cfg.get("host_epochs", {}).get(key, cfg["generation"])
+    return sha256(f"{key}:{epoch}:{cfg['items'][key]}".encode()).hexdigest()
+
+
 def _claim_image(session: Session, index: Site, cfg: dict[str, Any], aid: int) -> None:
     # Under the index/grant lock. Keep attempts outside the signed policy and
     # commit with the budget claim. An uncertain dispatch must not be retried.
@@ -170,11 +178,7 @@ def _claim_image(session: Session, index: Site, cfg: dict[str, Any], aid: int) -
     if grant is None:
         raise ProviderExecutionError("provider.invalid_request", "Missing grant", retryable=False)
     metadata = grant.metadata_json or {}
-    epochs = cfg.get("host_epochs", {})
-    keys = {
-        k: sha256(f"{k}:{epochs.get(k, cfg['generation'])}:{digest}".encode()).hexdigest()
-        for k, digest in cfg["items"].items()
-    }
+    keys = {k: image_attempt_key(cfg, k) for k in cfg["items"]}
     attempts = set(metadata.get("image_attempts_v1", [])) & set(keys.values())
     key = keys[str(aid)]
     _require(key not in attempts)
@@ -283,7 +287,7 @@ def execute_media(
             source="operator_media_" + kind,
             revision=cfg.get("revision"),
             price_input=cfg.get("query_price"),
-            max_input_tokens=32768,
+            max_input_tokens=MEDIA_INPUT_CAP,
             route=provider_connection_route(row).identity,
         )
         if sync:

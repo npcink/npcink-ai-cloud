@@ -300,7 +300,24 @@ def test_manual_index_only_uses_remaining_month_when_requested(media, monkeypatc
         assert charged.index_bucket == "monthly" and charged.actual_cost > 0
 
 
-def test_budget_refusal_is_not_a_dispatch_or_permission_to_replay(media, monkeypatch):
+@pytest.mark.parametrize(
+    "case",
+    [
+        "initial",
+        "incremental",
+        "attempt",
+        "call",
+        "claim",
+        "manual",
+        "cancel",
+        "unknown",
+        "changed",
+        "race",
+        "limit",
+        "stop",
+    ],
+)
+def test_budget_refusal_is_not_a_dispatch_or_permission_to_replay(media, monkeypatch, case):
     from decimal import Decimal
 
     from app.core.models import ProviderCallRecord
@@ -312,6 +329,9 @@ def test_budget_refusal_is_not_a_dispatch_or_permission_to_replay(media, monkeyp
     with get_session(url) as db:
         grant = db.get(ServiceSetting, INDEX)
         grant.config_json = dict(grant.config_json, host_sync_v1=scope)
+        if case == "incremental":
+            grant.config_json = dict(grant.config_json, incremental_items=["7"])
+            monkeypatch.setattr(index_budget, "MONTHLY", Decimal("0"))
         db.commit()
     monkeypatch.setattr(index_budget, "INITIAL", Decimal("0"))
     key = "pixels_index_auto_g1_7"
@@ -324,7 +344,6 @@ def test_budget_refusal_is_not_a_dispatch_or_permission_to_replay(media, monkeyp
             not db.query(ProviderBudgetClaim).count() and not db.query(ProviderCallRecord).count()
         )
         assert not db.get(ServiceSetting, INDEX).metadata_json.get("image_attempts_v1")
-    monkeypatch.setattr(index_budget, "INITIAL", Decimal("3"))
     pins = {"7": DIGEST}
     assert (
         reconcile(
@@ -336,3 +355,82 @@ def test_budget_refusal_is_not_a_dispatch_or_permission_to_replay(media, monkeyp
         == 1
     )
     assert not sent
+
+    settings = client.app.state.services.settings
+    snap = dict(
+        site=SITE, scope=scope, generation="g1", items=pins, prior_digest=prior_digest(pins)
+    )
+    monkeypatch.setattr(index_budget, "INITIAL", Decimal("3"))
+    if case == "incremental":
+        assert reconcile(settings, snap)["blocked"] == 1
+        monkeypatch.setattr(index_budget, "MONTHLY", Decimal("0.30"))
+    if case == "stop":
+        monkeypatch.setattr(settings, "commercial_emergency_stop", True)
+    with get_session(url) as db:
+        run = db.get(RunRecord, receipt["run_id"])
+        grant = db.get(ServiceSetting, INDEX)
+        if case == "attempt":
+            from app.domain.site_knowledge.native_media import image_attempt_key
+
+            token = image_attempt_key(grant.config_json, "7")
+            grant.metadata_json = dict(grant.metadata_json, image_attempts_v1=[token])
+        elif case == "claim":
+            db.add(
+                ProviderBudgetClaim(
+                    claim_id="held",
+                    dispatch_key="held",
+                    scope_key="held",
+                    run_id=run.run_id,
+                    provider_id="siliconflow",
+                    account_class="shared",
+                    period_kind="day",
+                    unit="CNY",
+                )
+            )
+        elif case == "call":
+            db.add(
+                ProviderCallRecord(
+                    run_id=run.run_id,
+                    provider_id="siliconflow",
+                    model_id="vl",
+                    instance_id="mock",
+                    region="test",
+                    latency_ms=1,
+                )
+            )
+        elif case == "manual":
+            run.policy_json = dict(run.policy_json, knowledge_index_intent="manual")
+        elif case == "unknown":
+            run.error_code = "provider.timeout"
+        elif case == "changed":
+            grant.config_json = dict(grant.config_json, revision="new")
+        elif case == "cancel":
+            run.cancel_requested_at = datetime.now(UTC)
+        db.commit()
+    recovered = reconcile(settings, snap)
+    if case not in ("initial", "incremental", "race", "limit"):
+        assert recovered["blocked"] == 1 and not recovered["missing"] and not sent
+        return
+    assert recovered["blocked"] == 0
+    op = recovered["missing"]["7"]
+    assert op != "auto_g1_7" and reconcile(settings, snap) == recovered and not sent
+    for n in range({"race": 1, "limit": 3}.get(case, 0)):
+        monkeypatch.setattr(index_budget, "INITIAL", Decimal("0"))
+        denied = _execute(
+            client, body("index"), idempotency_key="pixels_index_" + op, nonce=f"race{n}"
+        )
+        assert denied["json"]["data"]["status"] == "failed" and not sent
+        monkeypatch.setattr(index_budget, "INITIAL", Decimal("3"))
+        again = reconcile(settings, snap)
+        if n == 2:
+            assert again["blocked"] == 1 and not again["missing"]
+            return
+        assert again["missing"]["7"] != op
+        op = again["missing"]["7"]
+    resumed = _execute(client, body("index"), idempotency_key="pixels_index_" + op, nonce="resume")
+    assert resumed["json"]["data"]["status"] == "succeeded"
+    assert len(sent) == 1 and not reconcile(settings, snap)["missing"]
+    with get_session(url) as db:
+        assert db.get(RunRecord, receipt["run_id"]).status == "failed"
+        claim = db.query(ProviderBudgetClaim).filter_by(index_site_id=SITE).one()
+        assert claim.index_bucket == ("monthly" if case == "incremental" else "initial")
