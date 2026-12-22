@@ -2,12 +2,18 @@
 set -euo pipefail
 cd "$HOME/npcink/ollama-smoke"
 [[ $(id -un) == dxy && -f ../.p2-cdb94abe.lock ]]
+instruction=
+ready=no
 if (( $# )); then
     [[ $# == 3 && $1 == --model && $2 == ollama/qwen2.5:0.5b &&
        ( $3 == ai/title-generation || $3 == ai/excerpt-generation ) ]] || exit 2
     instruction=$(head -c 16385)
     [[ -n $instruction && ${#instruction} -le 4096 ]] || exit 2
 fi
+sha256sum -c --status <<'SHA'
+f1098d868786b1c5fa08e0bf77158c576fc3e2b1b3a1f09c96ca2be3c888cc02  connector/fixture.py
+a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67  models/manifests/registry.ollama.ai/library/qwen2.5/0.5b
+SHA
 exec 9<../.p2-cdb94abe.lock
 flock -n 9 || { echo busy; exit 1; }
 d(){ docker --context rootless "$@"; }
@@ -43,15 +49,11 @@ for i in {1..3}; do
     sleep .4
 done
 test "${ready:-}" = yes
-selection=("$@")
+selection=("${@:2}")
 probe(){
-    local args=(-i "${safe[@]}" --network "$1" --memory 768m --cpus 0.75 --entrypoint python)
-    if (( ${#selection[@]} )); then
-        d run "${args[@]}" -e PYTHONPATH=/app -v "$PWD/connector:/probe:ro" "$api" -B -u /probe/connector.py \
-            "$2" "${selection[1]}" "${selection[2]}" <<<"$instruction"
-    else
-        d run "${args[@]}" "$api" -B -u - "$2" <probe.py
-    fi
+    d run -i "${safe[@]}" --network "$1" --memory 768m --cpus 0.75 \
+        --entrypoint python -e PYTHONPATH=/app -v "$PWD/connector:/probe:ro" \
+        "$api" -B -u /probe/connector.py "$2" "${selection[@]}" <<<"${instruction:-}"
 }
 probe container:"$id" up || { d logs "$id" 2>&1|grep -Ei 'failed|not found|n_threads'|tail -12; exit 1; }
 d logs "$id" 2>&1 |grep "n_threads =" |cut -c1-105

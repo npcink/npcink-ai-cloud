@@ -17,7 +17,33 @@ bash deploy/ollama119/check.sh --model ollama/qwen2.5:0.5b excerpt
 
 2026-12-22 实机：标题 271 输入 / 18 输出，摘要 389 输入 / 15 输出；两项均 `up PASS`、`down PASS`，每次正常调用测试结算 0 元。结束后资源门禁显示 4 核 / 7 GiB 可用。离线 `tests/contract/test_119_ollama.py` 11 项通过，非编辑器验收。
 
-[远端脚本](../deploy/ollama119/run.sh)放在个人目录 `~/npcink/ollama-smoke/run.sh`，`connector.py` 放入其 `connector/` 子目录。`connector/fixture.py` 为下方固定摘要的 `probe.py` 前 100 行（仅测试辅助定义，SHA-256 `f1098d868786b1c5fa08e0bf77158c576fc3e2b1b3a1f09c96ca2be3c888cc02`）。不要从未知文件抽取或载入。旧入口已备份 `run.sh.v1`；如需回退，取得维护授权和同一把锁、核对摘要后仅恢复入口，不重启共享服务。
+## 从仓库恢复验证工具
+
+已有 119 环境只需复跑，不例行重装。以下为灾备说明，不是自动部署授权。按[共享机操作手册](119-rootless-development-pilot-v1.md)先核对 dxy、Rootless 引擎、资源与工作窗口。不要打印共享配置。**没有已审核的 Cloud 镜像或同步门禁时停止**；本工具不重建共享栈。
+
+1. 在 M5 本仓根目录用 Python 3.12 运行下方命令，生成独立暂存目录。生成器仅从现有测试提取辅助定义并将测试报价四项置零，摘要不符时拒绝生成。先检查 `gate.py` 与实际同步规则一致，不能为通过而降级。
+
+```bash
+set -eu
+out=$(mktemp -d)
+mkdir "$out/connector"
+cp deploy/ollama119/run.sh "$out/"
+cp deploy/ollama119/connector.py "$out/connector/"
+cp scripts/cloud119_remote.py "$out/gate.py"
+python3.12 deploy/ollama119/fixture_source.py > "$out/connector/fixture.py"
+```
+
+2. 仅通过专用 SSH 把这四个文件按相同结构放入个人目录下的新暂存目录。比对下方摘要。运行目录为 `~/npcink/ollama-smoke`，权限 0700。更新前取得同一把 `~/npcink/.p2-cdb94abe.lock` 非阻塞锁，核对基线并备份，不覆盖未知变化。运行前释放维护锁，脚本自行加锁。正常复跑不需 `probe.py`、`run.sh.v1` 或私有配置。
+3. 若运行资产也丢失，从以下公开来源恢复，先验 SHA-256，再解包。使用 `docker --context rootless import` 导入 Ubuntu Base amd64 文件；将三份 conda-forge `linux-64` 包的 `pkg-*.tar.zst` 依次解到 `cpu/`。模型清单从 `registry.ollama.ai/v2/library/qwen2.5/manifests/0.5b` 取回，核对下文摘要，原样保存至 `models/manifests/registry.ollama.ai/library/qwen2.5/0.5b`。按清单从同仓 `blobs/<digest>` 获取 config 和所有层，逐项验证长度与摘要，保存为 `models/blobs/sha256-<hex>`。禁止不匹配时换用相似标签。
+
+```text
+e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86  ubuntu-base-24.04.5-base-amd64.tar.gz
+f0d21b19ba480c052c3bdc79209ae573bcfa8ce9f31e94877ea0324fa1574b6d  ollama-0.40.23-cpu_h3b4c4e6_0.conda
+e3b7bb287d1685b15781a6d9e3408d6ddaff23f5a1d0d6c0140619dd3950fe72  libgcc-15.2.0-he0feb66_20.conda
+b5eadda8fb0df262f0d424c4a0c8c1c8d65d904ce622f07936c793ea1b8a39d9  libstdcxx-15.2.0-h934c35e_20.conda
+```
+
+4. [运行脚本](../deploy/ollama119/run.sh)按本机内容 ID 固定基础镜像和两个 `npcink-cloud-119-runtime` 镜像。无参版本为 `710a4b401bb6d328c87cac30613880a85b2ba73f`，指定模型版本为 `e1fce95fdb109c276f239a243f137f4a567a2ad9`。导入时间、构建差异可改变 ID。再导入后核对来源、版本标签及 ID，另行审查更新固定值并复测，不能自动跟随最新镜像。先验无参，再验标题、摘要、拒绝及释放路径。
 
 ## 为什么按需运行
 
@@ -31,7 +57,7 @@ ssh -F ~/.ssh/npcink-119.conf npcink-119 'cd ~/npcink/ollama-smoke && bash run.s
 
 - 入口只用 Rootless Docker。`gate.py` 是 `5de97784` 的 `scripts/cloud119_remote.py` 副本，仅调用 `budget()`，要求至少满足 API 构建余量。规则更新后先复核副本，不能用历史快照绕过新门禁。
 - Ollama 容器无外网、无发布端口，模型目录只读；1 CPU、2 GiB、单并发、2048 上下文。临时 Cloud 副本仅共享它的回环网络，0.75 CPU、768 MiB，独立临时 SQLite，无共享配置或密钥。使用已有开发地址 `http://127.0.0.1:11434/v1`，无需放宽地址准入。
-- `probe.py` 复用 `710a4b40` 的 `tests/domain/test_runtime_provider_execution.py` 测试辅助逻辑，报价四项显式置零，执行候选链、适配器、预算结算及调用记录；路由候选、站点、用量接收器均为测试数据。固定镜像不会跟随正在开发的代码自动更新。
+- [辅助模块生成器](../deploy/ollama119/fixture_source.py)复用 `tests/domain/test_runtime_provider_execution.py` 测试辅助逻辑，报价四项显式置零，执行候选链、适配器、预算结算及调用记录；路由候选、站点、用量接收器均为测试数据。固定镜像不会跟随正在开发的代码自动更新。
 
 ## 2026-12-22 实机记录
 
@@ -44,8 +70,9 @@ ssh -F ~/.ssh/npcink-119.conf npcink-119 'cd ~/npcink/ollama-smoke && bash run.s
 远端复跑文件 SHA-256（旧版入口为 run.sh.v1，不属于 Cloud 发布包）：
 
 ```text
-4e12dd99b098b92d29e32981d51e6176f6e63dd8fcca34dac76f0933ffd1b0fa  run.sh
-9b77061656013f04f8cfcbacb4e263e76ad09b676f879ed64c292be19193a69d  connector/connector.py
+8202de169eeb8f0cca9bfd49425abeb2e1cc03a0efa5fcd471a734fda08401c0  run.sh
+3cff24d8625d0606e6ec49d8881ca170e8ecf61128587fde06ad4b71b9ddb01a  connector/connector.py
+f1098d868786b1c5fa08e0bf77158c576fc3e2b1b3a1f09c96ca2be3c888cc02  connector/fixture.py
 e30aeb10e0ceef8133e8f744c7137cb6804942749875b1ee37f5997fa75c3732  run.sh.v1
 e21a1455101fbf7f173c35ae000ad6d5b89abf8fd6745a74f98d01261c25bd48  probe.py
 bad3005b39ece7e0dca6bb89292c8ce96054af36de9907fc7fca95340eebff4d  gate.py
@@ -56,3 +83,9 @@ bad3005b39ece7e0dca6bb89292c8ce96054af36de9907fc7fca95340eebff4d  gate.py
 `8f99ee21` 的无参 `bash run.sh` 将 119 独有的 `probe.py` 送入 `710a4b40` 镜像；指定模型时使用 `e1fce95f` 和从前者手工截取的 `fixture.py`。两条入口都已实测，但 Git 缺少这两个辅助文件，机器丢失后无法照搬。仅更新文档摘要不能恢复执行逻辑。
 
 计划保留两种调用及原镜像边界，让无参合成标题和指定模型共用已入库的验证驱动；从受审测试源码生成同一零价辅助模块。旧文件仅作回退，不改任何产品入口。应复跑无参、标题、摘要、拒绝路径、停机及释放检查。若固定镜像与新驱动不兼容，持锁恢复原 `run.sh` 和 `connector.py`；只有发现确实无法共用的契约差异才考虑重新拆分。
+
+### 收尾复核（2026-12-22）
+
+无参与显式入口现已共用 `connector.py`。从仓库生成的 `fixture.py` 与此前实测副本逐字节一致，辅助类漂移时拒绝生成；远端 `run.sh`、驱动和门禁摘要与本地一致。旧入口和驱动备份在个人目录的 `baseline-8f99ee21/`，回退时将二者分别恢复为 `run.sh` 和 `connector/connector.py`，保留原 `probe.py`。没有重装基础镜像、重建整台机器或迁移业务数据。
+
+119 复测无参、标题、摘要分别为 43/12、271/16、389/16 输入/输出 tokens。三组均有一次成功零价调用和一次停机网络失败，未重试、未回退。错误模型在本地及远端均被拒绝，未知能力在本地被拒绝。模型容器残留 0，Cloud 健康 200。离线 `test_119_ollama.py` 与 `test_cloud119.py` 合计 45 项通过。此前回执属于各自版本，不作为当前主线代码的效果证明。

@@ -24,24 +24,36 @@ from app.domain.wordpress_ai_connector.runtime import WordPressOperationRuntime
 
 if not __debug__:
     raise RuntimeError("Smoke checks require assertions")
-phase, target, ability = sys.argv[1:]
+phase = sys.argv[1]
+standalone = len(sys.argv) == 2
+if standalone:
+    target, ability = "ollama/qwen2.5:0.5b", "synthetic"
+else:
+    target, ability = sys.argv[2:]
+    assert ability in ("ai/title-generation", "ai/excerpt-generation")
 assert phase in ("up", "down") and target == "ollama/qwen2.5:0.5b"
-assert ability in ("ai/title-generation", "ai/excerpt-generation")
 provider, model = target.split("/")
 base = "http://127.0.0.1:11434/v1"
 assert connection_allowed("development", provider, "openai_compatible", base)
-request = {
-    "source_text": "<content>春天到了，社区花园开放了。居民种下了向日葵。</content>",
-    "max_tokens": 32,
-}
-instruction = sys.stdin.read(4097).strip()
-assert 0 < len(instruction) <= 4096
-request["system_instruction"] = instruction
-operation = validate_wordpress_operation_contract(
-    {"contract_version": "wordpress_operation.v1", "task": "text_generation", "request": request}
-)
 connector = WordPressOperationRuntime()
-payload = connector.build_provider_input({"operation_contract": operation})
+if standalone:
+    payload = {"input": "为这段合成文字写一个简短标题：春天的花园。", "max_tokens": 32}
+else:
+    request = {
+        "source_text": "<content>春天到了，社区花园开放了。居民种下了向日葵。</content>",
+        "max_tokens": 32,
+    }
+    instruction = sys.stdin.read(4097).strip()
+    assert 0 < len(instruction) <= 4096
+    request["system_instruction"] = instruction
+    operation = validate_wordpress_operation_contract(
+        {
+            "contract_version": "wordpress_operation.v1",
+            "task": "text_generation",
+            "request": request,
+        }
+    )
+    payload = connector.build_provider_input({"operation_contract": operation})
 if phase == "up":
     response = httpx.post(
         "http://127.0.0.1:11434/api/generate",
@@ -109,11 +121,12 @@ with get_session(url) as session:
     print(call.model_id, call.tokens_in, call.tokens_out, call.fallback_used, call.retry_count)
     assert not backup.attempts and not call.fallback_used and not call.retry_count
     if phase == "up":
+        result = run.result_json
+        if not standalone:
+            result = connector.normalize_provider_output(result, input_payload=payload)
         assert (
             run.status == "succeeded"
-            and connector.normalize_provider_output(run.result_json, input_payload=payload)[
-                "output_text"
-            ].strip()
+            and result["output_text"].strip()
             and call.tokens_in > 0
             and call.tokens_out > 0
             and usage.amounts == [0]
