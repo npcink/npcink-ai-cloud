@@ -236,13 +236,30 @@ def test_standard_site_combines_only_its_own_physical_indexes(budget_db):
         assert (
             settings.site_knowledge_max_indexed_documents_per_site,
             settings.site_knowledge_max_indexed_chunks_per_site,
-        ) == (5000, 10000)
+        ) == (10000, 10000)
+        # Preserve both stricter infrastructure limits and a higher document guard.
+        for docs, chunks in [(4000, 7000), (12000, 200000)]:
+            deployment = runtime.settings.model_copy(
+                update={
+                    "site_knowledge_max_indexed_documents_per_site": docs,
+                    "site_knowledge_max_indexed_chunks_per_site": chunks,
+                }
+            )
+            guard = RuntimeService(url, settings=deployment)._index_settings(rr, run)
+            assert guard.site_knowledge_max_indexed_documents_per_site == docs
+            assert guard.site_knowledge_max_indexed_chunks_per_site == min(10000, chunks)
+        # The admitted version, not a caller label, determines contract handling.
+        with db.no_autoflush:
+            original_plan = version.plan_id
+            version.plan_id = "agency"
+            assert runtime._index_settings(rr, run) is runtime.settings
+            version.plan_id = original_plan
         _, text_limit, image_limit = runtime._resolve_site_knowledge_account_limit(
             repository=rr, site_id=src
         )
         assert not text_limit and not image_limit
 
-        def add(index, kind, first, last, size):
+        def add(index, kind, first, last, size, session=db):
             docs = [
                 dict(
                     site_id=index.site_id,
@@ -257,8 +274,8 @@ def test_standard_site_combines_only_its_own_physical_indexes(budget_db):
                 )
                 for i in range(first, last + 1)
             ]
-            db.execute(insert(SiteKnowledgeDocument), docs)
-            db.execute(
+            session.execute(insert(SiteKnowledgeDocument), docs)
+            session.execute(
                 insert(SiteKnowledgeChunk),
                 [
                     {
@@ -299,6 +316,39 @@ def test_standard_site_combines_only_its_own_physical_indexes(budget_db):
         with pytest.raises(ProviderExecutionError, match="capacity"):
             _capacity(repo, media, 2000, 1999, tight)
         assert repo.site_storage(src) == (2500, 3500)
+
+        # Actual shared rows: accept item 5,001, stop at vector 10,001.
+        add(media, "media", 2001, 4500, 1)
+        assert repo.site_storage(src) == (5000, 6000)
+        _capacity(repo, media, 4501, image_limit, settings)
+        add(media, "media", 4501, 8499, 1)
+        assert repo.site_storage(src) == (8999, 9999)
+        db.commit()
+
+        barrier = Barrier(2)
+
+        def compete(aid):
+            with get_session(url) as session:
+                target = session.get(Site, media.site_id)
+                barrier.wait(10)
+                try:
+                    _capacity(SiteKnowledgeRepository(session), target, aid, image_limit, settings)
+                except ProviderExecutionError as exc:
+                    assert exc.error_code == "site_knowledge.capacity_exhausted"
+                    return None
+                add(target, "media", aid, aid, 1, session=session)
+                session.commit()
+                return aid
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            accepted = [aid for aid in pool.map(compete, [8500, 8501]) if aid]
+        assert len(accepted) == 1 and repo.site_storage(src) == (9000, 10000)
+        _capacity(repo, media, accepted[0], image_limit, settings)
+        with pytest.raises(ProviderExecutionError, match="capacity"):
+            _capacity(repo, media, 8502, image_limit, settings)
+        repo.delete_source_index(site_id=media.site_id, source_type="media", source_id=accepted[0])
+        _capacity(repo, media, 8502, image_limit, settings)
+        assert repo.site_storage(src) == (8999, 9999)
 
 
 @pytest.mark.parametrize("expired", [False, True])

@@ -3062,9 +3062,7 @@ class RuntimeService:
         if not version or version.plan_id not in STANDARD_PLANS:
             return self.settings
         return self.settings.model_copy(update={
-            "site_knowledge_max_indexed_documents_per_site": min(
-                self.settings.site_knowledge_max_indexed_documents_per_site, 5_000,
-            ),
+            # Document count is a deployment safeguard, not a second plan quota.
             "site_knowledge_max_indexed_chunks_per_site": min(
                 self.settings.site_knowledge_max_indexed_chunks_per_site, 10_000,
             ),
