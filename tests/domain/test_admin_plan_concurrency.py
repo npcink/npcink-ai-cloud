@@ -14,8 +14,9 @@ from tests.domain.test_subscription_commerce import _audit, _service
 PARAMETERS = dict(
     monthly_included_points=10000,
     site_limit=5,
-    max_vector_documents=800,
-    max_media_images=1000,
+    # Standard plans retain the two confirmation keys, not account-level caps.
+    max_vector_documents=0,
+    max_media_images=0,
     max_cost_cny_per_period=0,
     sales_price_cny=99,
     max_active_runs=2,
