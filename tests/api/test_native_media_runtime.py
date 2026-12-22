@@ -312,6 +312,11 @@ def test_manual_index_only_uses_remaining_month_when_requested(media, monkeypatc
         "cancel",
         "unknown",
         "changed",
+        "other_image",
+        "legacy_changed",
+        "legacy",
+        "different_scope",
+        "other_epoch",
         "race",
         "limit",
         "stop",
@@ -404,16 +409,38 @@ def test_budget_refusal_is_not_a_dispatch_or_permission_to_replay(media, monkeyp
             run.error_code = "provider.timeout"
         elif case == "changed":
             grant.config_json = dict(grant.config_json, revision="new")
+        elif case == "other_epoch":
+            grant.config_json = dict(grant.config_json, host_epochs={"7": "b" * 32})
+        elif case == "different_scope":
+            snap["scope"] = "c" * 64
+            grant.config_json = dict(grant.config_json, host_sync_v1=snap["scope"])
+        elif case in ("legacy_changed", "legacy"):
+            from app.domain.site_knowledge.native_media import RECOVERY_PROOF
+
+            run.policy_json = {k: v for k, v in run.policy_json.items() if k != RECOVERY_PROOF}
         elif case == "cancel":
             run.cancel_requested_at = datetime.now(UTC)
         db.commit()
+    if case in ("other_image", "legacy_changed"):
+        out = reconcile(settings, dict(snap, items={**pins, "8": "c" * 64}))
+        assert ("7" in out["missing"]) == (case == "other_image")
+        assert "8" in out["missing"] and not sent
+        if case == "other_image":
+            op = out["missing"]["7"]
+            resumed = _execute(
+                client, body("index"), idempotency_key="pixels_index_" + op, nonce="fresh"
+            )
+            assert resumed["json"]["data"]["status"] == "succeeded" and len(sent) == 1
+        return
     recovered = reconcile(settings, snap)
-    if case not in ("initial", "incremental", "race", "limit"):
+    if case not in ("initial", "incremental", "race", "limit", "legacy"):
         assert recovered["blocked"] == 1 and not recovered["missing"] and not sent
         return
     assert recovered["blocked"] == 0
     op = recovered["missing"]["7"]
     assert op != "auto_g1_7" and reconcile(settings, snap) == recovered and not sent
+    replay = _execute(client, body("index"), idempotency_key=key, nonce="replay")
+    assert replay["json"]["data"]["run_id"] == receipt["run_id"] and not sent
     for n in range({"race": 1, "limit": 3}.get(case, 0)):
         monkeypatch.setattr(index_budget, "INITIAL", Decimal("0"))
         denied = _execute(

@@ -26,10 +26,11 @@ from app.core.models import (
 from app.domain.catalog.pricing import estimate_cny_text_cost
 from app.domain.site_knowledge import media_projection
 from app.domain.site_knowledge.contracts import SITE_KNOWLEDGE_SYNC_ABILITY
-from app.domain.site_knowledge.index_budget import INDEX_INTENT, attribute_index_claim
+from app.domain.site_knowledge.index_budget import INDEX_INTENT, check_index_budget
 from app.domain.site_knowledge.native_media import (
     MEDIA,
     MEDIA_INPUT_CAP,
+    RECOVERY_PROOF,
     VL_SPACE_ID,
     _index,
     _manifest,
@@ -38,13 +39,14 @@ from app.domain.site_knowledge.native_media import (
     _require,
     host_revision,
     image_attempt_key,
+    image_recovery_proof,
     media_policy,
 )
 from app.domain.site_knowledge.repository import SiteKnowledgeRepository
 
 
 def _budget_available(session: Session, run: RunRecord, cfg: dict[str, Any], intent: str) -> bool:
-    # Advisory only. Transient objects never enter the session. Actual dispatch
+    # Advisory only. Actual dispatch
     # still requires the atomic provider + index reservation under its own lock.
     rates: tuple[Any, Any] = (cfg.get("query_price"), cfg.get("image_price"))
     if not all(type(v) in (float, int) and v > 0 for v in rates):
@@ -61,18 +63,8 @@ def _budget_available(session: Session, run: RunRecord, cfg: dict[str, Any], int
     ).amount_cny
     if cost is None:
         return False
-    probe = RunRecord(
-        run_id=run.run_id,
-        site_id=run.site_id,
-        account_id=run.account_id,
-        subscription_id=run.subscription_id,
-        plan_version_id=run.plan_version_id,
-        policy_json={INDEX_INTENT: intent},
-    )
     try:
-        attribute_index_claim(
-            session, probe, ProviderBudgetClaim(), Decimal(str(cost)), datetime.now(UTC)
-        )
+        check_index_budget(session, run, Decimal(str(cost)), datetime.now(UTC), intent=intent)
     except ProviderExecutionError:
         return False
     return True
@@ -142,18 +134,20 @@ def _available_operations(
                     or run.result_json is not None
                     or not isinstance(run.policy_json, dict)
                     or run.policy_json.get(INDEX_INTENT, intent) != intent
-                    or not _matches(
-                        run,
-                        {
-                            MEDIA: {
-                                "digest": cfg["items"][k],
-                                "attachment_id": int(k),
-                                "grant": frozen,
-                            }
-                        },
-                    )
                 ):
                     continue
+                pin = {"digest": cfg["items"][k], "attachment_id": int(k), "grant": frozen}
+                if not _matches(run, {MEDIA: pin}):
+                    # Older rows without a server-generated proof need the exact full grant.
+                    proof = run.policy_json.get(RECOVERY_PROOF)
+                    saved = run.policy_json.get(MEDIA)
+                    if (
+                        not isinstance(saved, dict)
+                        or not isinstance(saved.get("grant"), str)
+                        or proof != image_recovery_proof(cfg, k, k in incremental)
+                        or not _matches(run, {MEDIA: {**pin, "grant": saved["grant"]}})
+                    ):
+                        continue
                 group = (run.subscription_id, run.plan_version_id, intent)
                 if group not in available:
                     available[group] = _budget_available(session, run, cfg, intent)

@@ -171,6 +171,18 @@ def image_attempt_key(cfg: dict[str, Any], key: str) -> str:
     return sha256(f"{key}:{epoch}:{cfg['items'][key]}".encode()).hexdigest()
 
 
+RECOVERY_PROOF = "native_image_recovery_v1"
+
+
+def image_recovery_proof(cfg: dict[str, Any], key: str, incremental: bool) -> str:
+    # Bind all configuration except manifest-wide churn. Revocation/regrant changes
+    # the individual epoch even if the replacement JPEG is byte-identical.
+    page_fields = {"generation", "previous_generation", "host_epochs", "items", "incremental_items"}
+    stable = {k: v for k, v in cfg.items() if k not in page_fields}
+    bound = [stable, image_attempt_key(cfg, key), incremental]
+    return sha256(json.dumps(bound, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
 def _claim_image(session: Session, index: Site, cfg: dict[str, Any], aid: int) -> None:
     # Under the index/grant lock. Keep attempts outside the signed policy and
     # commit with the budget claim. An uncertain dispatch must not be retried.
@@ -599,7 +611,12 @@ def admit_media(session: Session, settings: Settings, request: RuntimeRequest) -
         aid = d.get("attachment_id", 0)
         digest = d["sha256"] if aid else sha256(d["query"].encode()).hexdigest()
         _require(not aid or cfg["items"].get(str(aid)) == digest)
-        return dict(media_policy(cfg, digest, aid)[MEDIA])
+        pin = dict(media_policy(cfg, digest, aid)[MEDIA])
+        if aid and cfg.get("host_sync_v1"):
+            pin[RECOVERY_PROOF] = image_recovery_proof(
+                cfg, str(aid), str(aid) in cfg.get("incremental_items", [])
+            )
+        return pin
     except ProviderExecutionError:
         raise RuntimeErrorBase(
             403, "site_knowledge.scope_invalid", "Media not authorized"
