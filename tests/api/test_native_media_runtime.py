@@ -317,6 +317,7 @@ def test_manual_index_only_uses_remaining_month_when_requested(media, monkeypatc
         "legacy",
         "different_scope",
         "other_epoch",
+        "mismatched_epoch",
         "race",
         "limit",
         "stop",
@@ -409,7 +410,10 @@ def test_budget_refusal_is_not_a_dispatch_or_permission_to_replay(media, monkeyp
             run.error_code = "provider.timeout"
         elif case == "changed":
             grant.config_json = dict(grant.config_json, revision="new")
-        elif case == "other_epoch":
+        elif case in ("other_epoch", "mismatched_epoch"):
+            if case == "mismatched_epoch":
+                # A key collision cannot transplant the old refusal to a new image epoch.
+                run.idempotency_key = "pixels_index_auto_" + "b" * 32 + "_7"
             grant.config_json = dict(grant.config_json, host_epochs={"7": "b" * 32})
         elif case == "different_scope":
             snap["scope"] = "c" * 64
@@ -433,6 +437,10 @@ def test_budget_refusal_is_not_a_dispatch_or_permission_to_replay(media, monkeyp
             assert resumed["json"]["data"]["status"] == "succeeded" and len(sent) == 1
         return
     recovered = reconcile(settings, snap)
+    if case == "other_epoch":
+        # A separately authorized epoch has its own first operation, not a recovery.
+        assert recovered["missing"] == {"7": "auto_" + "b" * 32 + "_7"} and not sent
+        return
     if case not in ("initial", "incremental", "race", "limit", "legacy"):
         assert recovered["blocked"] == 1 and not recovered["missing"] and not sent
         return
