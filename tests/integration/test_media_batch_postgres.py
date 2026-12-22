@@ -132,9 +132,9 @@ def _get(client: TestClient, path: str, *, other_site: bool = False):
     )
 
 
-def _sources(client: TestClient) -> list[dict]:
+def _sources(client: TestClient, count: int = 2) -> list[dict]:
     sources = []
-    for index, color in enumerate(("blue", "red")):
+    for index, color in enumerate(("blue", "red", "green", "orange", "purple")[:count]):
         upload = _upload(
             client,
             _png(640, 480, color),
@@ -168,8 +168,8 @@ def test_one_receipt_and_real_worker_overlap(
     rejected = client.post(PATH, content=oversized, headers=headers)
     assert rejected.status_code == 413, rejected.json()
     assert _get(client, "/v1/runs/by-idempotency/oversized").status_code == 404
-    extra = {**sources[0], "artifact_id": "art_" + uuid4().hex}
-    over_default = _post(client, {"sources": [*sources, extra]}, "over-default")
+    extra = [{**sources[0], "artifact_id": "art_" + uuid4().hex} for _ in range(4)]
+    over_default = _post(client, {"sources": [*sources, *extra]}, "over-default")
     assert over_default.status_code == 422, over_default.json()
     assert "invalid media batch request" in over_default.text
     assert _get(client, "/v1/runs/by-idempotency/over-default").status_code == 404
@@ -559,3 +559,27 @@ def test_failed_publication_keeps_worker_available(
         assert session.scalars(
             select(CreditLedgerEntry.ai_credit_delta).where(CreditLedgerEntry.run_id == run_id)
         ).all() == [-2]
+
+
+@pytest.mark.parametrize("count", range(1, 6))
+def test_preview_batch_size(postgres_database: str, tmp_path: Path, count: int) -> None:
+    settings = _settings(postgres_database, tmp_path, 1, queue_items=count)
+    hub = RuntimeService(postgres_database, settings=settings)
+    client = TestClient(create_app(CloudServices(settings=settings)))
+    sources = _sources(client, count)
+    for invalid in ([], [*sources[:4], sources[0]]):
+        assert _post(client, {"sources": invalid}).status_code == 422
+    body = {"sources": sources}
+    receipt = _post(client, body).json()["data"]
+    run_id = receipt["run_id"]
+    assert receipt["counts"]["queued"] == count
+    for _ in sources:
+        assert hub.process_next_queued_run(timeout_seconds=0)["run_id"] == run_id
+    replay = _post(client, body).json()["data"]
+    assert replay["idempotent_replay"] and replay["run_id"] == run_id
+    assert replay["counts"]["succeeded"] == count
+    assert [item["position"] for item in replay["items"]] == list(range(1, count + 1))
+    with get_session(postgres_database) as session:
+        query = select(UsageMeterEvent).where(UsageMeterEvent.run_id == run_id)
+        meter = session.scalars(query).one()
+        assert meter.quantity == count

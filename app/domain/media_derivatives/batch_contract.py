@@ -18,7 +18,7 @@ class MediaDerivativeBatchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     contract_version: Literal["media_preview_batch_request.v1"] = BATCH_CONTRACT
-    sources: list[BatchSource] = Field(min_length=2, max_length=2)
+    sources: list[BatchSource] = Field(min_length=1, max_length=5)
     target_format: Literal["webp"] = "webp"
     quality: int = Field(default=82, ge=1, le=100)
 
