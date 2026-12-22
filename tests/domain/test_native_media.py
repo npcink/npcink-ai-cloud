@@ -494,7 +494,7 @@ def test_host_reconcile(pilot):
         dict(snap, scope="b" * 64),
         dict(snap, items={"0": DIGEST}),
         dict(snap, items={"7": "bad"}),
-        dict(snap, items={str(i + 1): DIGEST for i in range(101)}),
+        dict(snap, changes={"8": None}),
         dict(snap, generation="unknown"),
     ]:
         with pytest.raises(ProviderExecutionError):
@@ -629,3 +629,39 @@ def test_host_revision_avoids_phone_like_generation(monkeypatch):
     values = iter([UUID("1234567890" + "a" * 22), UUID("b" * 32)])
     monkeypatch.setattr("app.domain.site_knowledge.native_media.uuid4", lambda: next(values))
     assert host_revision({"generation": "g1", "items": {}}, {})["generation"] == "b" * 32
+
+
+def test_first_history_scan_does_not_consume_monthly_for_older_pages(pilot):
+    from app.domain.site_knowledge.media_host import prior_digest, reconcile
+
+    settings, _, _, sent, _ = pilot
+    with get_session(settings.database_url) as s:
+        grant = s.get(ServiceSetting, INDEX)
+        grant.config_json = dict(grant.config_json, items={}, host_sync_v1="a" * 64)
+        s.commit()
+
+    def page(before, after, changes):
+        with get_session(settings.database_url) as db:
+            cfg = db.get(ServiceSetting, INDEX).config_json
+        pins = {**cfg["items"], **changes}
+        reconcile(
+            settings,
+            dict(
+                site=SITE,
+                scope="a" * 64,
+                generation=cfg["generation"],
+                prior_digest=prior_digest(cfg["items"]),
+                changes=changes,
+                target_digest=prior_digest(pins),
+                discovery=[before, after],
+            ),
+        )
+        with get_session(settings.database_url) as db:
+            return set(db.get(ServiceSetting, INDEX).config_json["incremental_items"])
+
+    assert not page(0, 201, {str(n): DIGEST for n in range(201, 301)})
+    assert page(201, 101, {"200": DIGEST, "301": DIGEST, "222": "a" * 64}) == {"301", "222"}
+    assert page(101, 0, {"100": DIGEST}) == {"301", "222"}
+    assert page(0, 101, {}) == {"301", "222"}
+    assert page(101, 0, {"99": DIGEST}) == {"301", "222", "99"}
+    assert not sent

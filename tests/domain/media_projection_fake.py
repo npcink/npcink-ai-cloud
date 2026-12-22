@@ -32,11 +32,17 @@ class Flat:
 
     def query(self, *, collection_name, filter, consistency_level, output_fields, limit):
         assert collection_name == mp.COLLECTION and consistency_level == "Strong" and limit == 101
-        assert filter == (
+        base, *ranges = filter.split(" and source_id ")
+        assert base == (
             f'site_id == "{self.site}" and source_type == "media" '
             'and post_type == "attachment" and post_status == "inherit"'
         )
-        return [{key: r[key] for key in output_fields} for r in self.rows.values()]
+        rows = list(self.rows.values())
+        for bound in ranges:
+            op, value = bound.split()
+            assert op in (">", "<=")
+            rows = [r for r in rows if (r["source_id"] > int(value)) == (op == ">")]
+        return [{key: r[key] for key in output_fields} for r in rows[:limit]]
 
     def search(self, *, data, **kw):
         self.calls.append(data)

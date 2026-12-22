@@ -4,6 +4,7 @@ import json
 import re
 import sys
 from hashlib import sha256
+from itertools import batched
 from typing import Any
 
 from sqlalchemy import select
@@ -17,8 +18,8 @@ from app.domain.site_knowledge.native_media import (
     VL_SPACE_ID,
     _index,
     _manifest,
+    _manifest_valid,
     _require,
-    _withdrawal_valid,
     host_revision,
 )
 from app.domain.site_knowledge.repository import SiteKnowledgeRepository
@@ -28,10 +29,14 @@ def prior_digest(items: dict[str, str]) -> str:
     return sha256(json.dumps(items, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+# Trusted stdin only. Legacy replacement messages retain their original wire bound.
+MAX_DELTA_BYTES = 4 * 1024 * 1024
+
+
 def _decode(raw: bytes) -> dict[str, Any]:
-    _require(len(raw) <= 16384)
+    _require(len(raw) <= MAX_DELTA_BYTES)
     value = json.loads(raw)
-    _require(isinstance(value, dict))
+    _require(isinstance(value, dict) and ("changes" in value or len(raw) <= 16384))
     return value
 
 
@@ -41,15 +46,39 @@ def reconcile(settings: Settings, snapshot: dict[str, Any]) -> dict[str, Any]:
         settings.environment in {"development", "test"}
         and settings.site_knowledge_vector_backend == "postgres_json"
     )
-    site, scope, expected, items = (snapshot[k] for k in ("site", "scope", "generation", "items"))
+    site, scope, expected = (snapshot[k] for k in ("site", "scope", "generation"))
+    delta = "changes" in snapshot
+    field = "changes" if delta else "items"
+    fields = {"site", "scope", "generation", field, "prior_digest"}
+    if delta:
+        fields.add("target_digest")
+        _require(
+            isinstance(snapshot.get("target_digest"), str)
+            and re.fullmatch("[a-f0-9]{64}", snapshot["target_digest"])
+        )
+    page = snapshot.get("discovery")
+    if "discovery" in snapshot:
+        fields.add("discovery")
+        _require(
+            isinstance(page, list)
+            and len(page) == 2
+            and all(type(n) is int and 0 <= n <= 2147483647 for n in page)
+            and (not page[0] or page[1] <= page[0])
+        )
+    supplied: Any = snapshot.get(field)
     _require(
-        set(snapshot) == {"site", "scope", "generation", "items", "prior_digest"}
+        set(snapshot) == fields
         and isinstance(snapshot["prior_digest"], str)
         and re.fullmatch("[a-f0-9]{64}", snapshot["prior_digest"])
         and isinstance(site, str)
         and isinstance(scope, str)
         and re.fullmatch("[a-f0-9]{64}", scope)
-        and _withdrawal_valid(items, expected, allow_empty=True)
+        and isinstance(supplied, dict)
+        and _manifest_valid(
+            {k: "0" * 64 if delta and v is None else v for k, v in supplied.items()},
+            expected,
+            allow_empty=True,
+        )
     )
     with get_session(settings.database_url) as s:
         index = _index(s, site)
@@ -69,6 +98,32 @@ def reconcile(settings: Settings, snapshot: dict[str, Any]) -> dict[str, Any]:
         _require(snapshot["prior_digest"] == proof)
         repo = SiteKnowledgeRepository(s)
         previous = cfg["items"]
+        if delta:
+            items = dict(previous)
+            for key, digest in supplied.items():
+                if digest is None:
+                    _require(key in items)
+                    del items[key]
+                else:
+                    items[key] = digest
+            _require(prior_digest(items) == snapshot["target_digest"])
+        else:
+            items = supplied
+        setting = s.get(ServiceSetting, index.site_id)
+        if setting is None:
+            raise ValueError("Missing media scope")
+        # Only a continuous first descending scan can discover older initial items.
+        # Never reclassify edits, new uploads, later sweeps, or legacy populated grants.
+        history: set[str] = set()
+        if page is not None:
+            before, after = page
+            meta = setting.metadata_json or {}
+            cursor = meta.get("initial_scan_before")
+            if cursor is None and not previous and "previous_generation" not in cfg and not before:
+                setting.metadata_json = {**meta, "initial_scan_before": after}
+            elif cursor and before == cursor:
+                history = {k for k in items.keys() - previous.keys() if after <= int(k) < before}
+                setting.metadata_json = {**meta, "initial_scan_before": after}
         epochs = cfg.get("host_epochs", {})
         changed: set[int] = set()
         if items != previous:
@@ -78,10 +133,10 @@ def reconcile(settings: Settings, snapshot: dict[str, Any]) -> dict[str, Any]:
                     repo.delete_source_index(
                         site_id=index.site_id, source_type="media", source_id=int(key)
                     )
-            setting = s.get(ServiceSetting, index.site_id)
-            if setting is None:
-                raise ValueError("Missing media scope")
-            setting.config_json = host_revision(cfg, items)
+            revised = host_revision(cfg, items)
+            if history:
+                revised["incremental_items"] = sorted(set(revised["incremental_items"]) - history)
+            setting.config_json = revised
             generation = setting.config_json["generation"]
             epochs = setting.config_json["host_epochs"]
         current = {
@@ -114,23 +169,23 @@ def reconcile(settings: Settings, snapshot: dict[str, Any]) -> dict[str, Any]:
         except ProviderExecutionError:
             return {"generation": generation, "missing": {}, "blocked": len(pending)}
         # Never replay an ambiguous or failed provider attempt on a timer.
-        attempted = set(
-            s.scalars(
-                select(RunRecord.idempotency_key).where(
-                    RunRecord.site_id == site,
-                    RunRecord.idempotency_key.in_(
-                        ["pixels_index_" + op for op in pending.values()]
-                    ),
+        attempted: set[str] = set()
+        for batch in batched(pending.values(), 500):
+            attempted.update(
+                s.scalars(
+                    select(RunRecord.idempotency_key).where(
+                        RunRecord.site_id == site,
+                        RunRecord.idempotency_key.in_(["pixels_index_" + op for op in batch]),
+                    )
                 )
             )
-        )
         ready = {str(k): op for k, op in pending.items() if "pixels_index_" + op not in attempted}
         return {"generation": generation, "missing": ready, "blocked": len(pending) - len(ready)}
 
 
 if __name__ == "__main__":
     try:
-        raw = sys.stdin.buffer.read(16385)
+        raw = sys.stdin.buffer.read(MAX_DELTA_BYTES + 1)
         print(json.dumps(reconcile(get_settings(), _decode(raw))))
     except Exception:
         raise SystemExit("Media host reconciliation unavailable") from None
