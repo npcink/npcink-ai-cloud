@@ -1302,12 +1302,15 @@ def test_remote_capacity_counts_net_replacement_not_intermediate_peak(pilot):
             )
 
 
-def test_over_limit_contract_allows_replacement_but_not_growth(pilot):
+@pytest.mark.parametrize("restore", ["active", "contract_full", "equal", "growth"])
+def test_over_limit_contract_allows_replacement_but_not_growth(pilot, restore):
     from app.adapters.providers.registry import resolve_execution_provider_adapters
     from app.adapters.repositories.runtime_repository import RuntimeRepository
-    from app.core.models import Plan, PlanVersion, SiteKnowledgeDocument
+    from app.core.models import Plan, PlanVersion, SiteKnowledgeChunk, SiteKnowledgeDocument
+    from app.domain.site_knowledge.contracts import SITE_KNOWLEDGE_STALE_POST_STATUS
 
     url, settings, queue, client, grant, sent = pilot
+    settings = settings.model_copy(update={"site_knowledge_max_indexed_chunks_per_site": 2})
     grant = replace(grant, refresh_ids=frozenset({123, 124, 125}))
     client.app.state.services.article_embedding_grant = grant
     worker = RuntimeService(
@@ -1322,6 +1325,8 @@ def test_over_limit_contract_allows_replacement_but_not_growth(pilot):
         data["documents"] = [
             dict(data["documents"][0], post_id=i, title=title, url=link) for i in ids
         ]
+        if restore == "growth" and key != "seed":
+            data["documents"][0]["content_excerpt"] = "x" * 1800
         result = _execute(client, body, nonce=key, idempotency_key=key)
         assert result["json"]["data"]["status"] == "queued", result
         return worker.process_next_queued_run(timeout_seconds=0)
@@ -1329,20 +1334,38 @@ def test_over_limit_contract_allows_replacement_but_not_growth(pilot):
     link = "https://example.test/old"
     seed = submit("seed", [123, 124], "Original", link)
     assert seed["status"] == "succeeded" and len(sent) == 2
+    cap = 1 if restore in ("active", "contract_full") else 2
     with get_session(url) as db:
+        if restore != "active":
+            for model in (SiteKnowledgeDocument, SiteKnowledgeChunk):
+                db.query(model).filter_by(post_id=124).update({
+                    "post_status": SITE_KNOWLEDGE_STALE_POST_STATUS,
+                })
         version = db.get(PlanVersion, db.get(RunRecord, seed["run_id"]).plan_version_id)
         db.add(Plan(plan_id="limited", name="Limited"))
         db.flush()
         version.plan_id = "limited"
-        version.metadata_json = {**(version.metadata_json or {}), "max_vector_documents": 1}
+        version.metadata_json = {**(version.metadata_json or {}), "max_vector_documents": cap}
         db.commit()
         assert worker._resolve_site_knowledge_account_limit(
             repository=RuntimeRepository(db), site_id="site_alpha"
-        )[1] == 1
-    assert submit("edit", [124], "New title", link)["status"] == "succeeded"
+        )[1] == cap
+    if restore in ("contract_full", "growth"):
+        for key in ("restore", "retry"):
+            outcome = submit(key, [124], "Original", link)
+            assert outcome["status"] == "failed" and len(sent) == 2
+            with get_session(url) as db:
+                assert db.get(RunRecord, outcome["run_id"]).error_code == (
+                    "site_knowledge.capacity_exhausted"
+                )
+                assert not db.query(ProviderBudgetClaim).filter_by(index_bucket="contract").count()
+                assert db.query(SiteKnowledgeDocument).filter_by(post_status="stale").count() == 1
+        return
+    title = "Original" if restore == "equal" else "New title"
+    assert submit("edit", [124], title, link)["status"] == "succeeded"
     link = "https://example.test/new"
     for key in ("metadata", "repeat"):
-        assert submit(key, [124], "New title", link)["status"] == "succeeded"
+        assert submit(key, [124], title, link)["status"] == "succeeded"
     for key in ("insert", "retry"):
         rejected = submit(key, [125], "Extra", link)
         assert rejected["status"] == "failed"
@@ -1352,6 +1375,6 @@ def test_over_limit_contract_allows_replacement_but_not_growth(pilot):
             )
             assert db.query(SiteKnowledgeDocument).count() == 2
             row = db.query(SiteKnowledgeDocument).filter_by(post_id=124).one()
-            assert row.title == "New title" and row.url == link
+            assert row.title == title and row.url == link and row.post_status == "publish"
             assert db.query(ProviderBudgetClaim).filter_by(index_bucket="contract").count() == 1
             assert len(sent) == 3

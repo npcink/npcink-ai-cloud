@@ -548,17 +548,23 @@ class SiteKnowledgeRepository:
             if str(model or "").strip()
         ]
 
-    def document_exists(self, *, site_id: str, source_type: str, source_id: int) -> bool:
-        count = self.session.scalar(
-            select(func.count())
-            .select_from(SiteKnowledgeDocument)
-            .where(
+    def document_occupancy(
+        self, *, site_id: str, source_type: str, source_id: int,
+    ) -> tuple[bool, bool]:
+        """Physical row and active contract slot. Neither grants read or reuse permission."""
+        status = self.session.scalar(
+            select(SiteKnowledgeDocument.post_status).where(
                 SiteKnowledgeDocument.site_id == site_id,
                 SiteKnowledgeDocument.source_type == source_type,
                 SiteKnowledgeDocument.source_id == source_id,
             )
         )
-        return int(count or 0) > 0
+        return status is not None, status not in (None, SITE_KNOWLEDGE_STALE_POST_STATUS)
+
+    def document_exists(self, *, site_id: str, source_type: str, source_id: int) -> bool:
+        return self.document_occupancy(
+            site_id=site_id, source_type=source_type, source_id=source_id,
+        )[0]
 
     def article_segments(
         self, site_id: str, post_id: int, model: str, limit: int,
@@ -618,20 +624,19 @@ class SiteKnowledgeRepository:
             )
         )
 
-    def count_chunks_for_source(self, *, site_id: str, source_type: str, source_id: int) -> int:
-        return int(
-            self.session.scalar(
-                select(func.count())
-                .select_from(SiteKnowledgeChunk)
-                .where(
-                    SiteKnowledgeChunk.site_id == site_id,
-                    SiteKnowledgeChunk.source_type == source_type,
-                    SiteKnowledgeChunk.source_id == source_id,
-                    SiteKnowledgeChunk.post_status != SITE_KNOWLEDGE_STALE_POST_STATUS,
-                )
-            )
-            or 0
+    def count_chunks_for_source(
+        self, *, site_id: str, source_type: str, source_id: int, include_stale: bool = False,
+    ) -> int:
+        statement = select(func.count()).select_from(SiteKnowledgeChunk).where(
+            SiteKnowledgeChunk.site_id == site_id,
+            SiteKnowledgeChunk.source_type == source_type,
+            SiteKnowledgeChunk.source_id == source_id,
         )
+        if not include_stale:
+            statement = statement.where(
+                SiteKnowledgeChunk.post_status != SITE_KNOWLEDGE_STALE_POST_STATUS
+            )
+        return int(self.session.scalar(statement) or 0)
 
     def count_truncated_documents(self, site_id: str) -> int:
         documents: Iterable[Any] = self.session.scalars(

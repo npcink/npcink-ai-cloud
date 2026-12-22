@@ -512,14 +512,16 @@ def _capacity(
         index.account_id or "", source_type="media"
     ) if limit and limit > 0 else 0)
     documents, chunks = repo.site_storage(source, lock=True)
-    new = not repo.document_exists(site_id=index.site_id, source_type="media", source_id=aid)
+    exists, counted = repo.document_occupancy(
+        site_id=index.site_id, source_type="media", source_id=aid,
+    )
     if (
-        (new and documents >= settings.site_knowledge_max_indexed_documents_per_site)
+        (not exists and documents >= settings.site_knowledge_max_indexed_documents_per_site)
         or (chunks >= settings.site_knowledge_max_indexed_chunks_per_site
             and not repo.count_chunks_for_source(
-                site_id=index.site_id, source_type="media", source_id=aid,
+                site_id=index.site_id, source_type="media", source_id=aid, include_stale=True,
             ))
-        or (new and limit and limit > 0
+        or (not counted and limit and limit > 0
             and media_count >= limit)
     ):
         raise ProviderExecutionError(

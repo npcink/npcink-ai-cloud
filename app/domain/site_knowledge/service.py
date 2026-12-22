@@ -542,12 +542,13 @@ class SiteKnowledgeService:
                 continue
             source_type = str(normalized["source_type"])
             source_id = _coerce_int(normalized.get("source_id"), default=0)
-            existing_document = self.repository.document_exists(
+            existing_document, counted = self.repository.document_occupancy(
                 site_id=site_id,
                 source_type=source_type,
                 source_id=source_id,
             )
             existing_chunks = self.repository.count_chunks_for_source(
+                include_stale=True,
                 site_id=site_id,
                 source_type=source_type,
                 source_id=source_id,
@@ -556,7 +557,7 @@ class SiteKnowledgeService:
                 pending is None
                 and ((incremental_media_refresh and source_type == "media")
                  or (article_change and source_type == "post"))
-                and existing_document
+                and counted
                 and self.repository.document_content_hash(
                     site_id=site_id,
                     source_type=source_type,
@@ -598,7 +599,7 @@ class SiteKnowledgeService:
                 processed_documents += 1
                 continue
             if (
-                not existing_document
+                not counted
                 and source_type != "media"
                 and account_document_count is not None
                 and account_document_limit > 0
@@ -618,7 +619,7 @@ class SiteKnowledgeService:
                     processed_documents += 1
                     continue
             if (
-                not existing_document
+                not counted
                 and source_type == "media"
                 and account_media_image_count is not None
                 and account_media_image_limit > 0
@@ -692,38 +693,38 @@ class SiteKnowledgeService:
                 skipped_due_to_quota=skipped_due_to_quota,
                 deleted_entries=deleted_entries,
             )
-            if pending is None and not existing_document and source_type != "media" and (
+            if pending is None and not counted and source_type != "media" and (
                 account_document_count is not None and account_document_limit > 0
             ):
                 account_document_count = self.repository.lock_account_and_count_documents(
                     self.account_id,
                     exclude_source_type="media",
                 )
-                existing_document = self.repository.document_exists(
+                existing_document, counted = self.repository.document_occupancy(
                     site_id=site_id,
                     source_type=source_type,
                     source_id=source_id,
                 )
-                if not existing_document and account_document_count >= account_document_limit:
+                if not counted and account_document_count >= account_document_limit:
                     accepted_documents -= 1
                     skipped_documents += 1
                     skipped_due_to_quota += 1
                     quota_limited = True
                     processed_documents += 1
                     continue
-            if not existing_document and source_type == "media" and (
+            if not counted and source_type == "media" and (
                 account_media_image_count is not None and account_media_image_limit > 0
             ):
                 account_media_image_count = self.repository.lock_account_and_count_documents(
                     self.account_id,
                     source_type="media",
                 )
-                existing_document = self.repository.document_exists(
+                existing_document, counted = self.repository.document_occupancy(
                     site_id=site_id,
                     source_type=source_type,
                     source_id=source_id,
                 )
-                if not existing_document and account_media_image_count >= account_media_image_limit:
+                if not counted and account_media_image_count >= account_media_image_limit:
                     accepted_documents -= 1
                     skipped_documents += 1
                     skipped_due_to_quota += 1
@@ -738,6 +739,7 @@ class SiteKnowledgeService:
                     site_id=site_id, source_type=source_type, source_id=source_id,
                 )
                 live_size = self.repository.count_chunks_for_source(
+                    include_stale=True,
                     site_id=site_id, source_type=source_type, source_id=source_id,
                 )
                 doc_limit = self.settings.site_knowledge_max_indexed_documents_per_site
@@ -829,6 +831,7 @@ class SiteKnowledgeService:
             remaining_run_chunks = max(0, remaining_run_chunks - len(chunks))
             if not existing_document:
                 site_document_count += 1
+            if not counted:
                 if source_type != "media" and account_document_count is not None:
                     account_document_count += 1
                 if source_type == "media" and account_media_image_count is not None:

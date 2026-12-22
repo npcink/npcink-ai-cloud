@@ -289,6 +289,15 @@ def test_standard_site_combines_only_its_own_physical_indexes(budget_db):
             _capacity(repo, media, 2000, image_limit, tight)
             with pytest.raises(ProviderExecutionError, match="capacity"):
                 _capacity(repo, media, 2001, image_limit, tight)
+        # Stale rows still use physical storage, but restoration needs a contract slot.
+        for model in (SiteKnowledgeDocument, SiteKnowledgeChunk):
+            db.query(model).filter_by(site_id=media.site_id, source_id=2000).update(
+                {"post_status": "stale"}
+            )
+        db.flush()
+        _capacity(repo, media, 2000, 2000, tight)
+        with pytest.raises(ProviderExecutionError, match="capacity"):
+            _capacity(repo, media, 2000, 1999, tight)
         assert repo.site_storage(src) == (2500, 3500)
 
 
