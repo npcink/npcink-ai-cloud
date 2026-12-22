@@ -96,6 +96,12 @@ Before changing provider connections, pricing or model selection, read the
 [provider simplification decisions](docs/engineering/provider-simplification.md).
 Record removals and changed behavior there with rationale, replacement and verification.
 
+## 知识库、向量处理与资源预算（改动前必读）
+
+涉及知识库索引、向量处理、单站容量或建库预算时，先读[实施计划与决策依据](docs/engineering/site-knowledge-budget-plan.md)。
+先核对现有调用链，复用图片缩放、索引计量、供应商预算和容量保护，不另建向量钱包、平行账本或复杂防刷系统。
+计划中的金额和容量是待验证参数，不是已生效配置；仅在真实使用证据表明有缺口时扩大范围。
+
 ## 运行观测与诊断（改动前必读）
 
 遵守[运行观测与诊断开发规范](docs/engineering/diagnostics-development-standard-v1.md)。
