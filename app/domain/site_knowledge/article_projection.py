@@ -40,10 +40,16 @@ SECRET = Path("/run/secrets/native_article_milvus")
 
 
 def _backend(settings: Settings) -> ZillizCloudSiteKnowledgeBackend:
+    return native_backend(settings, SECRET, "article_runtime", COLLECTION)
+
+
+def native_backend(
+    settings: Settings, secret: Path, user: str, collection: str
+) -> ZillizCloudSiteKnowledgeBackend:
     if settings.environment not in ("development", "test"):
         raise _invalid()
     try:
-        password = SECRET.read_text(encoding="ascii").strip()
+        password = secret.read_text(encoding="ascii").strip()
     except (OSError, UnicodeError):
         raise _invalid() from None
     if len(password) != 32 or any(c not in "0123456789abcdef" for c in password):
@@ -52,8 +58,8 @@ def _backend(settings: Settings) -> ZillizCloudSiteKnowledgeBackend:
         update={
             "site_knowledge_zilliz_uri": "http://milvus:19530",
             "site_knowledge_zilliz_database": "default",
-            "site_knowledge_zilliz_token": "article_runtime:" + password,
-            "site_knowledge_zilliz_collection": COLLECTION,
+            "site_knowledge_zilliz_token": user + ":" + password,
+            "site_knowledge_zilliz_collection": collection,
             "site_knowledge_embedding_dimensions": VL_DIMENSIONS,
             "site_knowledge_vector_metric_type": VL_METRIC,
         }
