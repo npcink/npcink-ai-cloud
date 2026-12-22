@@ -17,9 +17,11 @@ from app.core.models import ServiceSetting, Site, SiteKnowledgeChunk
 from app.domain.site_knowledge.article_projection import native_backend
 from app.domain.site_knowledge.backends import (
     SiteKnowledgeBackendError,
-    ZillizCloudSiteKnowledgeBackend,
     _escape_expr_string,
     _extract_hit_entity,
+)
+from app.domain.site_knowledge.backends import (
+    ZillizCloudSiteKnowledgeBackend as Backend,
 )
 from app.domain.site_knowledge.repository import SiteKnowledgeRepository
 from app.domain.site_knowledge.vector_profile_contract import VL_DIMENSIONS, VL_SPACE_ID
@@ -38,7 +40,6 @@ FIELDS = [
     "chunk_index",
     "content_hash",
 ]
-Backend = ZillizCloudSiteKnowledgeBackend
 
 
 def _invalid() -> ProviderExecutionError:
