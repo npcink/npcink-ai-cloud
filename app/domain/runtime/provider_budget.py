@@ -819,13 +819,14 @@ class ProviderBudgetService:
         warning_ratio: float,
         quote_tag: str = "",
     ) -> tuple[tuple[str, ...], bool]:
-        now = self.now_factory().astimezone(UTC)
-        periods = self._periods(now)
         account_provider_id = budget_account_provider_id(provider_id)
         indexing = (provider_id == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
                     and run.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY)
         if indexing:
             self._lock_dispatch(session, "site-knowledge-index-budget.v1")
+        # The wait may span a UTC or subscription boundary. Sample admission once.
+        now = self.now_factory().astimezone(UTC)
+        periods = self._periods(now)
 
         proposed: list[tuple[ProviderBudgetCounter, Decimal, Decimal]] = []
         for (period_kind, period_start, period_end), limit in zip(

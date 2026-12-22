@@ -503,6 +503,8 @@ class SiteKnowledgeService:
             # Bound in-memory staging and reject oversized refreshes instead of publishing a prefix.
             remaining_run_chunks = min(remaining_run_chunks, MAX_CHUNKS_PER_DOCUMENT)
         quota_limited = False
+        starting_chunks = site_chunk_count
+        staged_sources: set[tuple[str, int]] = set()
 
         for raw_document in [*documents, *comments, *media_items]:
             document = raw_document if isinstance(raw_document, dict) else {}
@@ -551,8 +553,8 @@ class SiteKnowledgeService:
                 source_id=source_id,
             )
             if (
-                ((pending is not None and source_type == "post")
-                 or (incremental_media_refresh and source_type == "media")
+                pending is None
+                and ((incremental_media_refresh and source_type == "media")
                  or (article_change and source_type == "post"))
                 and existing_document
                 and self.repository.document_content_hash(
@@ -570,6 +572,13 @@ class SiteKnowledgeService:
                 unchanged_documents += 1
                 processed_documents += 1
                 continue
+            if pending is not None:
+                # A replacement can credit its prior chunks only once per atomic batch.
+                if (source_type, source_id) in staged_sources:
+                    raise SiteKnowledgeBackendError(
+                        "site_knowledge.refresh_incomplete", "duplicate source in remote refresh"
+                    )
+                staged_sources.add((source_type, source_id))
             if remaining_run_documents <= 0:
                 skipped_documents += 1
                 skipped_due_to_quota += 1
@@ -579,6 +588,10 @@ class SiteKnowledgeService:
             if not existing_document and site_document_count >= int(
                 self.settings.site_knowledge_max_indexed_documents_per_site
             ):
+                if pending is not None:
+                    raise SiteKnowledgeBackendError(
+                        "site_knowledge.capacity_exhausted", "Site document capacity reached"
+                    )
                 skipped_documents += 1
                 skipped_due_to_quota += 1
                 quota_limited = True
@@ -595,6 +608,10 @@ class SiteKnowledgeService:
                         self.account_id, exclude_source_type="media",
                     )
                 if account_document_count >= account_document_limit:
+                    if pending is not None:
+                        raise SiteKnowledgeBackendError(
+                            "site_knowledge.capacity_exhausted", "Account document capacity reached"
+                        )
                     skipped_documents += 1
                     skipped_due_to_quota += 1
                     quota_limited = True
@@ -619,11 +636,10 @@ class SiteKnowledgeService:
             available_site_chunks = int(
                 self.settings.site_knowledge_max_indexed_chunks_per_site
             ) - max(0, site_chunk_count - existing_chunks)
-            allowed_chunks = min(
-                MAX_CHUNKS_PER_DOCUMENT,
-                remaining_run_chunks,
-                max(existing_chunks, available_site_chunks),
-            )
+            allowed_chunks = min(MAX_CHUNKS_PER_DOCUMENT, remaining_run_chunks)
+            # Remote refresh checks the net size after staging all replacements.
+            if pending is None:
+                allowed_chunks = min(allowed_chunks, max(existing_chunks, available_site_chunks))
             if allowed_chunks <= 0:
                 skipped_documents += 1
                 skipped_due_to_quota += 1
@@ -637,6 +653,7 @@ class SiteKnowledgeService:
                 run_id=run_id,
                 ability_name=SITE_KNOWLEDGE_SYNC_ABILITY,
                 max_chunks=allowed_chunks,
+                defer_embedding=pending is not None,
             )
             if not chunks:
                 failed_documents += 1
@@ -835,10 +852,17 @@ class SiteKnowledgeService:
             )
 
         if pending is not None:
+            if site_chunk_count > max(
+                starting_chunks, self.settings.site_knowledge_max_indexed_chunks_per_site
+            ):
+                raise SiteKnowledgeBackendError(
+                    "site_knowledge.capacity_exhausted", "Site chunk capacity reached"
+                )
             if failed_documents or skipped_documents or quota_limited:
                 raise SiteKnowledgeBackendError(
                     "site_knowledge.refresh_incomplete", "incomplete remote refresh"
                 )
+            self._embed_remote_refresh(site_id, source_site, run_id, pending)
             self._publish_remote_refresh(site_id, pending)
         if article_change and self.budget_run is not None:
             article_projection.on_change(
@@ -1267,6 +1291,7 @@ class SiteKnowledgeService:
         run_id: str,
         ability_name: str,
         max_chunks: int | None = None,
+        defer_embedding: bool = False,
     ) -> list[dict[str, object]]:
         if max_chunks is not None and max_chunks <= 0:
             return []
@@ -1319,7 +1344,7 @@ class SiteKnowledgeService:
                     {
                         "chunk_index": len(chunks),
                         "chunk_text": text,
-                        "embedding": self._embed_text(
+                        "embedding": None if defer_embedding else self._embed_text(
                             text,
                             site_id=site_id,
                             run_id=run_id,
@@ -1425,6 +1450,36 @@ class SiteKnowledgeService:
             return route
         return None
 
+    def _embed_remote_refresh(
+        self, site_id: str, source_site: str, run_id: str, pending: list[dict[str, Any]]
+    ) -> None:
+        # Reuse only exact inputs in the same published revision and model space.
+        # A metadata-only edit still publishes the new URL, taxonomy and chunk metadata.
+        for document in pending:
+            if document["source_type"] != "post":
+                continue
+            previous = self.repository.article_segments(
+                site_id, document["source_id"], self.embedding_space_id, MAX_CHUNKS_PER_DOCUMENT
+            )
+            for vector in previous.values():
+                if not (
+                    isinstance(vector, list) and len(vector) == VL_DIMENSIONS
+                    and all(type(x) in (int, float) and math.isfinite(x) for x in vector)
+                    and 0 < math.hypot(*vector) < math.inf
+                ):
+                    raise SiteKnowledgeBackendError(
+                        "site_knowledge.index_not_ready", "Invalid stored article vector"
+                    )
+            for chunk in document["chunks"]:
+                chunk["embedding"] = previous.get((chunk["chunk_index"], chunk["chunk_text"]))
+        for document in pending:
+            for chunk in document["chunks"]:
+                if chunk["embedding"] is None:
+                    chunk["embedding"] = self._embed_text(
+                        chunk["chunk_text"], site_id=source_site, run_id=run_id,
+                        ability_name=SITE_KNOWLEDGE_SYNC_ABILITY,
+                    )
+
     def _publish_remote_refresh(self, site_id: str, pending: list[dict[str, Any]]) -> None:
         session = self.repository.session
         begin_sqlite_write(session)
@@ -1473,7 +1528,7 @@ class SiteKnowledgeService:
             )
         ):
             raise SiteKnowledgeBackendError(
-                "site_knowledge.refresh_incomplete", "index quota changed"
+                "site_knowledge.capacity_exhausted", "index quota changed"
             )
 
     def _require_sql_authority(self) -> None:

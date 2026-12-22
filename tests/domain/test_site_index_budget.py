@@ -290,3 +290,52 @@ def test_standard_site_combines_only_its_own_physical_indexes(budget_db):
             with pytest.raises(ProviderExecutionError, match="capacity"):
                 _capacity(repo, media, 2001, image_limit, tight)
         assert repo.site_storage(src) == (2500, 3500)
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_index_admission_clock_after_lock(budget_db, monkeypatch, expired):
+    from app.core.models import ProviderBudgetCounter
+    from app.domain.site_knowledge.index_budget import _utc
+
+    boundary = datetime(2027, 1, 1, tzinfo=UTC)
+    before = boundary - timedelta(seconds=1)
+    with get_session(budget_db) as db:
+        run = db.get(RunRecord, RUN_ID)
+        sub = db.get(AccountSubscription, run.subscription_id)
+        sub.current_period_start_at = before - timedelta(days=1)
+        sub.current_period_end_at = boundary if expired else boundary + timedelta(days=1)
+        db.commit()
+    clock = before
+    lock = ProviderBudgetService._lock_dispatch
+
+    def cross_boundary(guard, session, dispatch_key):
+        nonlocal clock
+        lock(guard, session, dispatch_key)
+        if dispatch_key == "site-knowledge-index-budget.v1":
+            clock = boundary
+
+    monkeypatch.setattr(ProviderBudgetService, "_lock_dispatch", cross_boundary)
+    with get_session(budget_db) as db:
+        guard = ProviderBudgetService(now_factory=lambda: clock)
+
+        def claim():
+            guard._reserve_new_dispatch(
+                session=db, run=db.get(RunRecord, RUN_ID), dispatch_key="boundary",
+                provider_id="siliconflow", account_class="test", daily_limit=Decimal(150),
+                monthly_limit=Decimal(500), estimated_cost=Decimal("0.01"), warning_ratio=0.9,
+            )
+
+        if expired:
+            with pytest.raises(ProviderExecutionError) as exc:
+                claim()
+            assert exc.value.error_code == "site_knowledge.scope_invalid"
+            db.rollback()
+            assert not db.query(ProviderBudgetClaim).count()
+        else:
+            claim()
+            db.commit()
+            counters = db.query(ProviderBudgetCounter).all()
+            assert {c.period_kind for c in counters} == {"day", "month"}
+            assert all(_utc(c.period_start_at) == boundary for c in counters)
+            day = db.query(ProviderBudgetClaim).filter_by(period_kind="day").one()
+            assert _utc(day.index_reserved_at) == boundary

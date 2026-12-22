@@ -73,6 +73,8 @@ def pilot(tmp_path, monkeypatch):
         data = json.loads(request.content)
         assert data["model"] == VL_MODEL
         sent.append(data["input"])
+        if data["input"].endswith(" fail-tail-fixture"):
+            raise httpx.ReadTimeout("tail fixture")
         return httpx.Response(
             200,
             json={
@@ -678,13 +680,26 @@ def test_managed_article_top_three(pilot, mode, projection, monkeypatch):
 
 @pytest.mark.parametrize("projection", [False, True])
 def test_automatic_article_lifecycle(pilot, monkeypatch, projection):
+    _article_lifecycle(pilot, monkeypatch, projection)
+
+
+@pytest.mark.parametrize("projection", [False, True])
+def test_article_segment_reuse(pilot, monkeypatch, projection):
+    _article_lifecycle(pilot, monkeypatch, projection, reuse=True)
+
+
+def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False):
     from app.domain.site_knowledge import article_projection as az
 
     projected = {}
 
     class Store:
         def upsert_chunks(self, *, site_id, chunks):
-            assert site_id == "site_beta" and len(chunks) == 1
+            assert site_id == "site_beta" and len(chunks) == (2 if reuse else 1)
+            if reuse:
+                assert all(not c["chunk_text"] and not c["title"] for c in chunks)
+                projected[123] = [c["embedding"] for c in chunks]
+                return
             row = chunks[0]
             assert len(row["embedding"]) == 4096 and not row["chunk_text"] and not row["title"]
             projected[row["post_id"]] = row["content_hash"]
@@ -791,6 +806,88 @@ def test_automatic_article_lifecycle(pilot, monkeypatch, projection):
             )
         )
         session.commit()
+    if reuse:
+        from app.domain.site_knowledge.repository import SiteKnowledgeRepository
+
+        def run(key, content, expected="succeeded"):
+            enqueue(key, content)
+            outcome = worker.process_next_queued_run(timeout_seconds=0)
+            assert outcome["status"] == expected, outcome
+            return outcome["run_id"]
+
+        prefix = "p" * 1100
+        run("first-long", prefix + " old")
+        assert len(sent) == 2
+        first = [0.0] * 4095 + [1.0]
+        with get_session(url) as session:
+            row = session.query(SiteKnowledgeChunk).filter_by(chunk_index=0).one()
+            row.embedding_json = first
+            session.commit()
+        rid = run("tail-only", prefix + " new")
+        assert len(sent) == 3 and sent[-1].endswith(" new")
+        with get_session(url) as session:
+            rows = session.query(SiteKnowledgeChunk).order_by(SiteKnowledgeChunk.chunk_index).all()
+            assert [row.chunk_text for row in rows] == [sent[0], sent[-1]]
+            assert rows[0].content_hash == rows[1].content_hash
+            vectors = [r.embedding_json for r in rows]
+            assert vectors[0] == first and vectors[1] != first
+            if projection:
+                assert projected[123] == vectors
+            assert session.query(ProviderCallRecord).filter_by(run_id=rid).count() == 1
+            assert session.query(ProviderBudgetClaim).filter_by(run_id=rid).count() == 2
+            assert session.query(UsageMeterEvent).filter_by(
+                run_id=rid, meter_key="cost_cny"
+            ).count() == 1
+            lookup = SiteKnowledgeRepository(session).article_segments
+            model = rows[0].embedding_model
+            assert not lookup("site_alpha", 123, model, 2)
+            assert not lookup("site_beta", 124, model, 2)
+            assert not lookup("site_beta", 123, "other", 2)
+            assert (1, sent[0]) not in lookup("site_beta", 123, model, 2)
+            rows[0].post_status = "private"
+            rows[1].content_hash = "wrong"
+            session.flush()
+            assert not lookup("site_beta", 123, model, 2)
+            session.rollback()
+            # A re-import can have a different legacy hash but identical chunks.
+            session.query(SiteKnowledgeDocument).update({"content_hash": "legacy"})
+            session.query(SiteKnowledgeChunk).update({"content_hash": "legacy"})
+            session.commit()
+        hit = run("all-cached", prefix + " new")
+        with get_session(url) as session:
+            assert session.query(SiteKnowledgeDocument).one().last_sync_run_id == hit
+            assert not session.query(ProviderCallRecord).filter_by(run_id=hit).count()
+            assert not session.query(ProviderBudgetClaim).filter_by(run_id=hit).count()
+            assert not session.query(UsageMeterEvent).filter_by(
+                run_id=hit, meter_key="cost_cny"
+            ).count()
+        # A bad second row must fail before paying for the changed first row.
+        for i, bad in enumerate((None, [1], ["x"] * 4096, [0.0] * 4096)):
+            with get_session(url) as session:
+                row = session.query(SiteKnowledgeChunk).filter_by(chunk_index=1).one()
+                row.embedding_json = bad
+                session.commit()
+            run(f"corrupt-{i}", "x" + prefix[1:] + " new", "failed")
+            assert len(sent) == 3
+        with get_session(url) as session:
+            row = session.query(SiteKnowledgeChunk).filter_by(chunk_index=1).one()
+            row.embedding_json = vectors[1]
+            session.commit()
+        with monkeypatch.context() as patch:
+            patch.setattr("app.domain.runtime.provider_budget.article_fence", lambda *a, **k: False)
+            run("revoked-tail", prefix + " blocked", "failed")
+        with get_session(url) as session:
+            rows = session.query(SiteKnowledgeChunk).order_by(SiteKnowledgeChunk.chunk_index).all()
+            assert [r.embedding_json for r in rows] == vectors and len(sent) == 3
+            assert rows[1].chunk_text.endswith(" new")
+        run("failed-tail", prefix + " fail-tail-fixture", "failed")
+        with get_session(url) as session:
+            assert session.query(SiteKnowledgeDocument).one().last_sync_run_id == hit
+            rows = session.query(SiteKnowledgeChunk).order_by(SiteKnowledgeChunk.chunk_index).all()
+            assert [r.embedding_json for r in rows] == vectors and len(sent) == 4
+        enqueue("remove-long")
+        process(False, 4)
+        return
     enqueue("invalid-revision", status=400, source_revision=True)
     enqueue("legacy", "test", status=400, contract_version="site_knowledge_sync.v1")
     enqueue("mismatch", status=400, withdrawn_post_ids=[124])
@@ -1101,3 +1198,105 @@ def test_projection_requires_prepared_collection(pilot, monkeypatch, tmp_path, f
         len(seen) == (0 if fault in ("production", "missing_secret", "invalid_secret") else 1)
         and not sent
     )
+
+
+@pytest.mark.parametrize("limit", ["documents", "chunks", "single_long", "batch"])
+def test_remote_capacity_precedes_any_dispatch(pilot, limit):
+    from app.adapters.providers.registry import resolve_execution_provider_adapters
+    from app.core.models import SiteKnowledgeDocument
+
+    url, settings, queue, client, grant, sent = pilot
+    payload = safe(_sync_payload())
+    data = payload["input"]
+    if limit == "single_long":
+        data["documents"][0]["content_excerpt"] = "x" * 1800
+    else:
+        data["post_ids"].append(124)
+        data["documents"].append(dict(data["documents"][0], post_id=124, title="Second"))
+    grant = replace(grant, refresh_ids=frozenset(data["post_ids"]))
+    client.app.state.services.article_embedding_grant = grant
+    setting = {
+        "documents": "site_knowledge_max_indexed_documents_per_site",
+        "batch": "site_knowledge_max_sync_documents_per_run",
+    }.get(limit, "site_knowledge_max_indexed_chunks_per_site")
+    worker = RuntimeService(
+        url, settings=settings.model_copy(update={setting: 1}),
+        providers=resolve_execution_provider_adapters(settings), runtime_queue=queue,
+        article_embedding_grant=grant,
+    )
+    for key in ("capacity-first", "capacity-retry"):
+        result = _execute(client, payload, nonce=key, idempotency_key=key)
+        assert result["json"]["data"]["status"] == "queued", result
+        outcome = worker.process_next_queued_run(timeout_seconds=0)
+        assert outcome["status"] == "failed" and not sent, outcome
+        with get_session(url) as db:
+            run = db.get(RunRecord, outcome["run_id"])
+            assert run.error_code == (
+                "site_knowledge.refresh_incomplete" if limit == "batch"
+                else "site_knowledge.capacity_exhausted"
+            )
+            for model in (SiteKnowledgeDocument, ProviderBudgetClaim, ProviderCallRecord):
+                assert not db.query(model).count()
+
+
+def test_remote_metadata_only_republishes_without_charging(pilot):
+    from app.adapters.providers.registry import resolve_execution_provider_adapters
+    from app.core.models import SiteKnowledgeDocument
+
+    url, settings, queue, client, grant, sent = pilot
+    worker = RuntimeService(
+        url, settings=settings, providers=resolve_execution_provider_adapters(settings),
+        runtime_queue=queue, article_embedding_grant=grant,
+    )
+    body = safe(_sync_payload())
+    doc = body["input"]["documents"][0]
+    for key in ("original", "link", "taxonomy", "changed"):
+        if key == "link":
+            doc["url"] = "https://example.test/updated"
+        if key == "taxonomy":
+            doc["taxonomies"]["category"] = ["Updated"]
+            doc["content_hash"] = "new-taxonomy"
+        if key == "changed":
+            doc["title"] = "Different input with same hash"
+        result = _execute(client, body, nonce=key, idempotency_key=key)
+        assert result["json"]["data"]["status"] == "queued", result
+        outcome = worker.process_next_queued_run(timeout_seconds=0)
+        assert outcome["status"] == "succeeded", outcome
+        assert len(sent) == (2 if key == "changed" else 1)
+        with get_session(url) as db:
+            row = db.query(SiteKnowledgeDocument).one()
+            assert row.url == doc["url"] and row.title == doc["title"]
+            assert row.metadata_json["taxonomies"]["category"] == doc["taxonomies"]["category"]
+            assert db.query(ProviderBudgetClaim).count() == len(sent) * 2
+
+
+def test_remote_capacity_counts_net_replacement_not_intermediate_peak(pilot):
+    from app.adapters.providers.registry import resolve_execution_provider_adapters
+    from app.core.models import SiteKnowledgeChunk
+
+    url, settings, queue, client, grant, sent = pilot
+    grant = replace(grant, refresh_ids=frozenset({123, 124}))
+    client.app.state.services.article_embedding_grant = grant
+    worker = RuntimeService(
+        url, settings=settings.model_copy(update={"site_knowledge_max_indexed_chunks_per_site": 3}),
+        providers=resolve_execution_provider_adapters(settings), runtime_queue=queue,
+        article_embedding_grant=grant,
+    )
+    for key, sizes in (("seed", (1, 1400)), ("swap", (1400, 1)), ("overflow", (1400, 1400))):
+        body = safe(_sync_payload())
+        data = body["input"]
+        data["post_ids"] = [123, 124]
+        data["documents"] = [
+            dict(data["documents"][0], post_id=i, content_excerpt="x" * size)
+            for i, size in zip(data["post_ids"], sizes, strict=True)
+        ]
+        result = _execute(client, body, nonce=key, idempotency_key=key)
+        assert result["json"]["data"]["status"] == "queued", result
+        outcome = worker.process_next_queued_run(timeout_seconds=0)
+        assert outcome["status"] == ("failed" if key == "overflow" else "succeeded"), outcome
+        assert len(sent) == (3 if key == "seed" else 6)
+        with get_session(url) as db:
+            assert db.query(SiteKnowledgeChunk).count() == 3
+            assert db.query(SiteKnowledgeChunk).filter_by(post_id=123).count() == (
+                1 if key == "seed" else 2
+            )
