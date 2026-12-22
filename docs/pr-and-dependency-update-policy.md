@@ -132,3 +132,21 @@ branches, and missing version evidence.
 Revert the focused contract commit. The previous behavior will again require
 human headings for all PRs; it must never be replaced with an unconditional
 Dependabot bypass.
+
+## Temporary development exception: CVE-2026-137940
+
+Operator approval, 2026-12-22 through 2027-01-20 UTC (exclusive cutoff
+2027-01-21 00:00 UTC; no renewal). [Pillow advisory](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9)
+describes a low-severity process crash in specific integer ImageMath operations.
+At `5de97784`, both exports flagged Pillow 13.0.0 without a published fix;
+no direct ImageMath use was found in app/scripts and 39 media tests passed.
+This is accepted residual risk, not a false positive or production clearance.
+
+Only Cloud CI's Python dependency audit on master pushes and PRs targeting
+master can accept that single finding per locked export. Keep the report and
+warning visible. Local and production checks remain strict. Any other finding,
+reported fix, skipped package in a failing report or expired window blocks the
+exception. Reassess immediately if ImageMath use or exposure changes. On a
+published fix, upgrade the floor and lock, remove the helper and exception path,
+restore the strict script and rerun both audits and media tests. Reverting the
+exception restores blocking without changing dependencies.
