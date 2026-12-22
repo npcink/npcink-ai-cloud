@@ -215,6 +215,7 @@ def _resolve_quota_summary(request: Request, account_id: str) -> dict[str, objec
             key: item.get(key)
             for key in ("key", "label", "used", "limit", "remaining", "status", "unit")
         }
+        | ({"limit_source": "per_site"} if item.get("limit_source") == "per_site" else {})
         for item in resource_limits
         if isinstance(item, dict) and str(item.get("key") or "") == "media_images"
     ] if isinstance(resource_limits, list) else []

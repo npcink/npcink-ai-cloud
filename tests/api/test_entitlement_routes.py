@@ -165,14 +165,31 @@ def test_current_entitlement_returns_site_scoped_public_contract(tmp_path: Path)
             "key": "media_images",
             "label": "Media images",
             "used": 0.0,
-            "limit": 1000.0,
-            "remaining": 1000.0,
+            "limit": 0.0,
+            "remaining": 0.0,
+            "limit_source": "per_site",
             "status": "ok",
             "unit": "image",
         }
     ]
 
     dispose_engine(database_url)
+
+
+def test_media_quota_does_not_publish_private_contract_scope(monkeypatch) -> None:
+    class ContractService:
+        def get_portal_account_quota_summary(self, account_id):
+            return {
+                "resource_limits": [
+                    {"key": "media_images", "limit": 25000, "limit_source": "internal_contract"},
+                    {"key": "vector_documents", "limit_source": "per_site"},
+                ]
+            }
+
+    monkeypatch.setattr(entitlements_route, "get_commercial_service", lambda _: ContractService())
+    summary = entitlements_route._resolve_quota_summary(None, "contract")
+    (media,) = summary["resource_limits"]
+    assert media["limit"] == 25000 and "limit_source" not in media
 
 
 def test_current_entitlement_includes_db_managed_execution_provider_ids(
