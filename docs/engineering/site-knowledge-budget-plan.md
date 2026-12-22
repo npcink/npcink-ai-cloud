@@ -124,3 +124,7 @@
 ### 独立 Free 验收前置检查（d4d385d3，本地）
 
 `tests/domain/test_native_media.py` 的 `pilot` 夹具：取来源站账户，核对订阅版本 `plan_id=free`，调用 `CommercialSiteQueries.count_sites_by_account(account_ids=[账户], statuses=['active'])`，实测为 2，分别为来源站和 `media_index_id(来源站)`。`_assert_account_site_capacity` 使用此统计，`native_media._index` 又要求派生站点 active；受管文章 `ArticleEmbeddingGrant.owns_index` 也要求独立 active 站点（后者为静态核对）。这是离线试点数据结构冲突，不是线上用户超额证据。不得直接写入第二个活动站点、提高 Free 名额或仅靠用户可控 metadata 排除计数。先单测无派生站点的首次文章导入；另核对派生站点归属、授权及商业列表/限额调用后再决定修正范围。图片空投影初始化见 `native-media-milvus.md`，不解决席位计数。真实 Free 消耗仍未验证。
+
+### 商业站点统计修正前归档（d4d385d3 + 2c65a6be）
+
+原链路：`CommercialSiteQueries.list_sites/count_sites/count_sites_by_account` 直接查 Site，覆盖激活、绑定、续订覆盖站点、后台及账单列表；`CommercialMembershipQueries.count_active_account_sites` 和 `CommercialIdentityQueries.query_admin_portal_user_directory_page` 独立统计。主站和内部投影共用 Site 时发生上述 Free=2 的误计。计划统一商业列表和计数，在分页/排序前排除能由服务端授权、同账户来源、派生标记共同证明且无站点身份的内部记录。不因仅有 metadata 或名称、前缀而放行。历史凭据、绑定或曾开通的记录仍计站，授权暂停不改变内部身份。保留精确 ID 读取、授权检查、历史账本、物理容量与建库归属，不删除站点或改变套餐。需要验证真实第二站仍被拒、跨账户和伪造数据不豁免、同源图文不占名额、商业列表和计数一致；异常回退只撤销查询条件，不重建索引。只有真实身份或授权证据出现新形态再调整识别。此条为计划，不是上线结果。
