@@ -283,7 +283,8 @@ def test_manual_index_only_uses_remaining_month_when_requested(media, monkeypatc
     from app.domain.site_knowledge import index_budget
 
     client, url, sent, _ = media
-    monkeypatch.setattr(index_budget, "INITIAL", Decimal("0"))
+    # One nanoyuan below the visual reservation; a text-only reservation would fit.
+    monkeypatch.setattr(index_budget, "INITIAL", Decimal("0.058982399"))
     request = body("index")
     attempt = _execute(client, request, idempotency_key="initial")
     assert attempt["json"]["data"]["status"] == "failed"
