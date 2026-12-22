@@ -36,6 +36,7 @@ from app.domain.runtime.provider_execution import (
     ProviderCallEvidenceCommand,
     RuntimeProviderExecutionService,
 )
+from app.domain.site_knowledge import media_projection
 from app.domain.site_knowledge.article_embedding import account_revision
 from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_CONTRACTS,
@@ -228,6 +229,7 @@ def execute_media(
         center = None if sync else _query_center(cfg)
         policy = media_policy(cfg, digest, attachment_id)
         _require(_matches(run, policy))
+        projection = media_projection.ready(session, settings, index, cfg["items"])
         if sync:
             repo = SiteKnowledgeRepository(session)
             if (
@@ -311,7 +313,9 @@ def execute_media(
                     "text_cny_per_million": quote["price_input"],
                     "visual_cny_per_million": quote.get("price_visual"),
                     "media_price_revision": quote["revision"],
-                } if isinstance(usage, MediaEmbeddingUsage) else None,
+                }
+                if isinstance(usage, MediaEmbeddingUsage)
+                else None,
                 command=ProviderCallEvidenceCommand(
                     "siliconflow",
                     VL_MODEL,
@@ -370,46 +374,9 @@ def execute_media(
                     )
                 ],
             )
-            session.commit()
+            media_projection.commit_changes(session, settings, index, {attachment_id})
             return [attachment_id]
-        chunks = repo.list_search_chunks(
-            site_id=index.site_id,
-            post_types=["attachment"],
-            statuses=["inherit"],
-            source_types=["media"],
-            current_post_id=0,
-            limit=101,
-        )
-        _require(len(chunks) <= 100)
-        scores = []
-        adjusted = []
-        # Unit images: normalizing this query would multiply every score by the same factor.
-        centered = [x - y for x, y in zip(vector, center, strict=True)] if center else None
-        for chunk in chunks:
-            if (
-                not chunk.content_hash
-                or cfg["items"].get(str(chunk.source_id)) != chunk.content_hash
-            ):
-                continue
-            values = chunk.embedding_json
-            _require(
-                chunk.embedding_model == VL_SPACE_ID
-                and chunk.metadata_json == {"embedding_input": "image_pixels.v1"}
-                and chunk.chunk_index == 0
-                and chunk.post_id == chunk.source_id
-                and isinstance(values, list)
-                and len(values) == VL_DIMENSIONS
-                and all(type(n) in (int, float) and -1 <= n <= 1 for n in values)
-                and math.isclose(math.hypot(*values), 1, abs_tol=1e-5)
-            )
-            scores.append(
-                (sum(x * y for x, y in zip(values, vector, strict=True)), chunk.source_id)
-            )
-            if centered:
-                adjusted.append(
-                    (sum(x * y for x, y in zip(values, centered, strict=True)), chunk.source_id)
-                )
-        return _rank_media(scores, adjusted)
+        return media_projection.search(session, projection, index, cfg["items"], vector, center)
 
 
 def _withdrawal_valid(items: Any, generation: Any, *, allow_empty: bool = False) -> bool:
@@ -442,7 +409,8 @@ def host_revision(cfg: dict[str, Any], items: dict[str, str]) -> dict[str, Any]:
         "previous_generation": previous,
         # Only a trusted host diff can mark an update, not the artifact request itself.
         "incremental_items": sorted(
-            k for k, digest in items.items()
+            k
+            for k, digest in items.items()
             if k in cfg.get("incremental_items", [])
             or ((cfg["items"] or "previous_generation" in cfg) and cfg["items"].get(k) != digest)
         ),
@@ -473,15 +441,18 @@ def withdraw_media(
         _require(row.config_json.get("generation") == generation)
         remaining = dict(row.config_json["items"])
         repo = SiteKnowledgeRepository(session)
+        changed: set[int] = set()
         for key, digest in items.items():
             if remaining.get(key) == digest:
                 del remaining[key]
+                changed.add(int(key))
             if (
                 repo.document_content_hash(
                     site_id=index.site_id, source_type="media", source_id=int(key)
                 )
                 == digest
             ):
+                changed.add(int(key))
                 repo.delete_source_index(
                     site_id=index.site_id, source_type="media", source_id=int(key)
                 )
@@ -491,7 +462,7 @@ def withdraw_media(
                 if row.config_json.get("host_sync_v1")
                 else {**row.config_json, "items": remaining}
             )
-        session.commit()
+        media_projection.commit_changes(session, settings, index, changed)
 
 
 SURFACE = "wordpress_native_media_v1"
@@ -505,24 +476,36 @@ def _matches(run: RunRecord, policy: dict[str, Any]) -> bool:
 
 
 def _capacity(
-    repo: SiteKnowledgeRepository, index: Site, aid: int, limit: int | None, settings: Settings,
+    repo: SiteKnowledgeRepository,
+    index: Site,
+    aid: int,
+    limit: int | None,
+    settings: Settings,
 ) -> None:
     source = (index.metadata_json or {})["media_source_site"]
-    media_count = (repo.lock_account_and_count_documents(
-        index.account_id or "", source_type="media"
-    ) if limit and limit > 0 else 0)
+    media_count = (
+        repo.lock_account_and_count_documents(index.account_id or "", source_type="media")
+        if limit and limit > 0
+        else 0
+    )
     documents, chunks = repo.site_storage(source, lock=True)
     exists, counted = repo.document_occupancy(
-        site_id=index.site_id, source_type="media", source_id=aid,
+        site_id=index.site_id,
+        source_type="media",
+        source_id=aid,
     )
     if (
         (not exists and documents >= settings.site_knowledge_max_indexed_documents_per_site)
-        or (chunks >= settings.site_knowledge_max_indexed_chunks_per_site
+        or (
+            chunks >= settings.site_knowledge_max_indexed_chunks_per_site
             and not repo.count_chunks_for_source(
-                site_id=index.site_id, source_type="media", source_id=aid, include_stale=True,
-            ))
-        or (not counted and limit and limit > 0
-            and media_count >= limit)
+                site_id=index.site_id,
+                source_type="media",
+                source_id=aid,
+                include_stale=True,
+            )
+        )
+        or (not counted and limit and limit > 0 and media_count >= limit)
     ):
         raise ProviderExecutionError(
             "site_knowledge.capacity_exhausted", "Site index capacity reached", retryable=False

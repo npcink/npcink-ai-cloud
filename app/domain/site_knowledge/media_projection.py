@@ -1,0 +1,321 @@
+"""Derived image vectors only. The locked SQL grant and chunks control visibility."""
+
+from __future__ import annotations
+
+import logging
+import math
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from sqlalchemy.orm import Session
+
+from app.adapters.providers.base import ProviderExecutionError
+from app.core.config import Settings
+from app.core.db import get_session
+from app.core.models import ServiceSetting, Site, SiteKnowledgeChunk
+from app.domain.site_knowledge.article_projection import native_backend
+from app.domain.site_knowledge.backends import (
+    SiteKnowledgeBackendError,
+    ZillizCloudSiteKnowledgeBackend,
+    _escape_expr_string,
+    _extract_hit_entity,
+)
+from app.domain.site_knowledge.repository import SiteKnowledgeRepository
+from app.domain.site_knowledge.vector_profile_contract import VL_DIMENSIONS, VL_SPACE_ID
+
+COLLECTION = "native_media_qwen3_vl_4096_v1"
+SECRET = Path("/run/secrets/native_media_milvus")
+STATE = "media_projection_v1"
+LIMIT = 100
+FIELDS = [
+    "site_id",
+    "source_type",
+    "post_type",
+    "post_status",
+    "post_id",
+    "source_id",
+    "chunk_index",
+    "content_hash",
+]
+Backend = ZillizCloudSiteKnowledgeBackend
+
+
+def _invalid() -> ProviderExecutionError:
+    return ProviderExecutionError(
+        "site_knowledge.index_not_ready", "Media projection unavailable", retryable=False
+    )
+
+
+def warm_native_sdk() -> None:
+    """Move optional SDK import off the synchronous search path, never open a client."""
+    from importlib import import_module
+
+    from app.domain.site_knowledge.article_projection import SECRET as article_mount
+
+    try:
+        if SECRET.is_file() or article_mount.is_file():
+            import_module("pymilvus")
+    except Exception:
+        # Optional development projection: leave errors to the existing request guard.
+        return
+
+
+def _backend(settings: Settings) -> Backend:
+    try:
+        return native_backend(settings, SECRET, "media_runtime", COLLECTION)
+    except SiteKnowledgeBackendError:
+        raise _invalid() from None
+
+
+def _grant(session: Session, index: Site) -> ServiceSetting:
+    row = session.get(ServiceSetting, index.site_id, with_for_update=True)
+    if not row:
+        raise _invalid()
+    return row
+
+
+def _rows(
+    session: Session, index: Site, items: dict[str, str], *, vectors: bool
+) -> dict[int, SiteKnowledgeChunk]:
+    chunks = SiteKnowledgeRepository(session).list_search_chunks(
+        site_id=index.site_id,
+        post_types=["attachment"],
+        statuses=["inherit"],
+        source_types=["media"],
+        current_post_id=0,
+        limit=LIMIT + 1,
+        omit_vectors=not vectors,
+    )
+    if len(chunks) > LIMIT:
+        raise _invalid()
+    rows = {}
+    for row in chunks:
+        if not row.content_hash or items.get(str(row.source_id)) != row.content_hash:
+            continue
+        if (
+            row.embedding_model != VL_SPACE_ID
+            or row.metadata_json != {"embedding_input": "image_pixels.v1"}
+            or row.chunk_index != 0
+            or row.post_id != row.source_id
+            or row.source_id in rows
+        ):
+            raise _invalid()
+        rows[row.source_id] = row
+    return rows
+
+
+def _chunk(row: SiteKnowledgeChunk) -> dict[str, Any]:
+    v = row.embedding_json
+    if not (
+        isinstance(v, list)
+        and len(v) == VL_DIMENSIONS
+        and all(type(n) in (int, float) and -1 <= n <= 1 for n in v)
+        and math.isclose(math.hypot(*v), 1, abs_tol=1e-5)
+    ):
+        raise _invalid()
+    return dict(
+        post_id=row.source_id,
+        source_type="media",
+        source_id=row.source_id,
+        post_type="attachment",
+        post_status="inherit",
+        chunk_index=0,
+        content_hash=row.content_hash,
+        embedding=v,
+        title="",
+        url="",
+        chunk_text="",
+    )
+
+
+def _filter(site: str) -> str:
+    return (
+        f'site_id == "{_escape_expr_string(site)}" and source_type == "media" '
+        'and post_type == "attachment" and post_status == "inherit"'
+    )
+
+
+def _check(entities: Any, site: str, rows: dict[int, SiteKnowledgeChunk]) -> list[int]:
+    if not isinstance(entities, list) or len(entities) != len(rows):
+        raise _invalid()
+    ids: list[int] = []
+    for entity in entities:
+        if not isinstance(entity, dict):
+            raise _invalid()
+        aid = entity.get("source_id")
+        if (
+            type(aid) is not int
+            or aid not in rows
+            or aid in ids
+            or entity.get("site_id") != site
+            or entity.get("source_type") != "media"
+            or entity.get("post_type") != "attachment"
+            or entity.get("post_status") != "inherit"
+            or type(entity.get("post_id")) is not int
+            or entity["post_id"] != aid
+            or type(entity.get("chunk_index")) is not int
+            or entity["chunk_index"] != 0
+            or entity.get("content_hash") != rows[aid].content_hash
+        ):
+            raise _invalid()
+        ids.append(aid)
+    return ids
+
+
+def _verify(backend: Backend, site: str, rows: dict[int, SiteKnowledgeChunk]) -> None:
+    try:
+        entities = backend.client.query(
+            collection_name=backend.collection,
+            filter=_filter(site),
+            output_fields=FIELDS,
+            limit=LIMIT + 1,
+            consistency_level="Strong",
+        )
+    except Exception:
+        raise _invalid() from None
+    _check(entities, site, rows)
+
+
+def ready(session: Session, settings: Settings, index: Site, items: dict[str, str]) -> Backend:
+    if (_grant(session, index).metadata_json or {}).get(STATE) != "ready":
+        raise _invalid()
+    backend = _backend(settings)
+    _verify(backend, index.site_id, _rows(session, index, items, vectors=False))
+    return backend
+
+
+def commit_changes(session: Session, settings: Settings, index: Site, changed: set[int]) -> None:
+    """Commit SQL even if Milvus is down. Concurrent changes force explicit repair."""
+    if not changed:
+        session.commit()
+        return
+    source = (index.metadata_json or {})["media_source_site"]
+    session.flush()
+    grant = _grant(session, index)
+    meta = grant.metadata_json or {}
+    token = uuid4().hex
+    grant.metadata_json = {**meta, STATE: token}
+    session.commit()
+    try:
+        _project(settings, source, changed, token, meta.get(STATE) == "ready")
+    except Exception:
+        logging.getLogger(__name__).warning("Media projection pending repair")
+
+
+def rebuild(settings: Settings, source: str) -> None:
+    """Explicit authorized host import/repair. No model, network fallback or new grant."""
+    from app.domain.site_knowledge.native_media import MEDIA, _index
+
+    if (
+        settings.environment not in ("development", "test")
+        or settings.site_knowledge_vector_backend != "postgres_json"
+    ):
+        raise _invalid()
+    with get_session(settings.database_url) as session:
+        grant = _grant(session, _index(session, source))
+        if grant.setting_kind != MEDIA or not grant.enabled or grant.status != "ready":
+            raise _invalid()
+        token = uuid4().hex
+        grant.metadata_json = {**(grant.metadata_json or {}), STATE: token}
+        session.commit()
+    _project(settings, source, None, token, True)
+
+
+def _project(
+    settings: Settings, source: str, changed: set[int] | None, token: str, can_publish: bool
+) -> None:
+    from app.domain.site_knowledge.native_media import MEDIA, _index, _manifest, _withdrawal_valid
+
+    if (
+        settings.environment not in ("development", "test")
+        or settings.site_knowledge_vector_backend != "postgres_json"
+    ):
+        raise _invalid()
+    with get_session(settings.database_url) as session:
+        index = _index(session, source)
+        site = index.site_id
+        grant = _grant(session, index)
+        meta = grant.metadata_json or {}
+        if grant.setting_kind != MEDIA or meta.get(STATE) != token:
+            raise _invalid()
+        if changed is None and (not grant.enabled or grant.status != "ready"):
+            raise _invalid()
+        cfg = grant.config_json or {}
+        # Revocation must work even when the last item was removed or the grant disabled.
+        if (
+            not grant.enabled
+            or grant.status != "ready"
+            or (
+                cfg.get("items") == {}
+                and _withdrawal_valid({}, cfg.get("generation"), allow_empty=True)
+            )
+        ):
+            rows = {}
+        else:
+            rows = _rows(
+                session, index, _manifest(session, index)["items"], vectors=changed is None
+            )
+        chunks = []
+        for aid, row in rows.items():
+            if changed is not None:
+                if aid not in changed:
+                    continue
+                session.refresh(row, attribute_names=["embedding_json"])
+            chunks.append(_chunk(row))
+        backend = _backend(settings)
+        if changed is None:
+            backend.delete_site_index(site)
+        else:
+            for aid in changed - rows.keys():
+                backend.delete_source_index(site, "media", aid)
+        if chunks:
+            backend.upsert_chunks(site_id=site, chunks=chunks)
+        _verify(backend, site, rows)
+        if can_publish:
+            grant.metadata_json = {**meta, STATE: "ready"}
+            session.commit()
+
+
+def search(
+    session: Session,
+    backend: Backend,
+    index: Site,
+    items: dict[str, str],
+    vector: list[float],
+    center: list[float] | None,
+) -> list[int]:
+    from app.domain.site_knowledge.native_media import _rank_media
+
+    if (_grant(session, index).metadata_json or {}).get(STATE) != "ready":
+        raise _invalid()
+    rows = _rows(session, index, items, vectors=False)
+    queries = [vector]
+    if center:
+        queries.append([x - y for x, y in zip(vector, center, strict=True)])
+    if any(len(q) != VL_DIMENSIONS or not 0 < math.hypot(*q) < math.inf for q in queries):
+        raise _invalid()
+    try:
+        result = backend.client.search(
+            collection_name=backend.collection,
+            filter=_filter(index.site_id),
+            data=queries,
+            limit=LIMIT + 1,
+            output_fields=FIELDS,
+            consistency_level="Strong",
+        )
+    except Exception:
+        raise _invalid() from None
+    if not isinstance(result, list) or len(result) != len(queries):
+        raise _invalid()
+    scores: list[list[tuple[float, int]]] = [[], []]
+    for batch, hits in enumerate(result):
+        if not isinstance(hits, list) or len(hits) != len(rows):
+            raise _invalid()
+        ids = _check([_extract_hit_entity(h) for h in hits], index.site_id, rows)
+        for aid, hit in zip(ids, hits, strict=True):
+            score = hit.get("distance") if callable(getattr(hit, "get", None)) else None
+            if score is None or type(score) not in (float, int) or not -1.00001 <= score <= 1.00001:
+                raise _invalid()
+            scores[batch].append((score, aid))
+    return _rank_media(*scores)

@@ -356,6 +356,11 @@ def seed_media(url, settings, monkeypatch):
             )
         )
         db.commit()
+    from app.domain.site_knowledge.media_projection import rebuild
+    from tests.domain.media_projection_fake import install
+
+    options["flat"] = install(monkeypatch, INDEX)
+    rebuild(settings, SITE)
     return sent, options
 
 
@@ -455,6 +460,9 @@ def test_center_single_query_with_granted_images_only(pilot):
                 )
             )
         configure_center(s, dict(space=VL_SPACE_ID, prefix=PREFIX, mean=[0.0, 0.2] + [0.0] * 4094))
+    from app.domain.site_knowledge.media_projection import rebuild
+
+    rebuild(settings, SITE)
     assert execute_media(settings, service, "query", query=QUERY) == [7, 8]
     assert len(sent) == 2 and sent[1] == PREFIX + QUERY
     with get_session(settings.database_url) as s:
@@ -464,12 +472,18 @@ def test_center_single_query_with_granted_images_only(pilot):
 
 
 def test_host_reconcile(pilot):
-    from app.domain.site_knowledge.media_host import reconcile
+    from app.domain.site_knowledge.media_host import prior_digest, reconcile
 
     settings, _, send, sent, _ = pilot
     assert send() == [7]
     scope = "a" * 64
-    snap = {"site": SITE, "scope": scope, "generation": "g1", "items": {"7": DIGEST, "8": "b" * 64}}
+    snap = dict(
+        site=SITE,
+        scope=scope,
+        generation="g1",
+        prior_digest=prior_digest({"7": DIGEST}),
+        items={"7": DIGEST, "8": "b" * 64},
+    )
     with pytest.raises(ProviderExecutionError):
         reconcile(settings, snap)
     with get_session(settings.database_url) as s:
@@ -488,7 +502,13 @@ def test_host_reconcile(pilot):
     out = reconcile(settings, snap)
     gen = out["generation"]
     assert gen != "g1" and out["missing"] == {"8": f"auto_{gen}_8"}
-    assert reconcile(settings, dict(snap, items={})) == {"refresh": gen}
+    proof = prior_digest(snap["items"])
+    assert reconcile(settings, dict(snap, items={})) == {
+        "refresh": gen,
+        "prior_digest": proof,
+        "prior_ids": ["7", "8"],
+    }
+    snap["prior_digest"] = proof
     assert reconcile(settings, dict(snap, generation=gen)) == out
     with get_session(settings.database_url) as s:
         s.get(RunRecord, "query").idempotency_key = f"pixels_index_auto_{gen}_8"
@@ -502,7 +522,9 @@ def test_host_reconcile(pilot):
     assert list(out["missing"]) == ["7"]
     with get_session(settings.database_url) as s:
         assert not s.query(SiteKnowledgeChunk).count()
+    snap["prior_digest"] = prior_digest({"7": "c" * 64})
     empty = reconcile(settings, dict(snap, generation=out["generation"], items={}))
+    snap["prior_digest"] = prior_digest({})
     assert not empty["missing"]
     assert list(reconcile(settings, dict(snap, generation=empty["generation"]))["missing"]) == [
         "7",
@@ -515,12 +537,14 @@ def test_host_reconcile(pilot):
 
 
 def test_withdraw_fences_late_host_snapshot(pilot):
-    from app.domain.site_knowledge.media_host import reconcile
+    from app.domain.site_knowledge.media_host import prior_digest, reconcile
 
     settings, *_ = pilot
     scope = "a" * 64
     items = {"7": DIGEST, "8": DIGEST}
-    snap = dict(site=SITE, scope=scope, generation="g1", items=items)
+    snap = dict(
+        site=SITE, scope=scope, generation="g1", items=items, prior_digest=prior_digest(items)
+    )
     with get_session(settings.database_url) as s:
         grant = s.get(ServiceSetting, INDEX)
         grant.config_json = dict(grant.config_json, host_sync_v1=scope, items=items)
@@ -530,7 +554,15 @@ def test_withdraw_fences_late_host_snapshot(pilot):
     withdraw_media(settings, SITE, {"7": DIGEST}, "g1")
     refresh = reconcile(settings, snap)
     gen = refresh["refresh"]
-    assert gen != "g1" and refresh == {"refresh": gen}
+    assert gen != "g1"
+    assert refresh == {
+        "refresh": gen,
+        "prior_digest": prior_digest({"8": DIGEST}),
+        "prior_ids": ["8"],
+    }
+    with pytest.raises(ProviderExecutionError):
+        reconcile(settings, dict(snap, generation=gen))
+    snap["prior_digest"] = refresh["prior_digest"]
     with get_session(settings.database_url) as s:
         cfg = s.get(ServiceSetting, INDEX).config_json
         assert cfg["items"] == {"8": DIGEST} and cfg["host_epochs"] == {"8": "g1"}

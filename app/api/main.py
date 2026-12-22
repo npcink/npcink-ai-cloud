@@ -65,6 +65,10 @@ def create_app(
 
     configure_logging(settings.log_level)
     configure_tracing(settings)
+    if settings.environment == "development":
+        from app.domain.site_knowledge.media_projection import warm_native_sdk
+
+        warm_native_sdk()
 
     app = FastAPI(
         # Custom HTTP tracing owns propagation and redaction.
