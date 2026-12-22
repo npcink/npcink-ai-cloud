@@ -36,6 +36,7 @@ from app.core.models import (
     RUN_CALLBACK_STATUS_PENDING,
     SITE_STATUS_ACTIVE,
     MediaArtifact,
+    PlanVersion,
     ProviderCallRecord,
     RunRecord,
     ServiceSetting,
@@ -59,6 +60,7 @@ from app.domain.commercial.credits import (
     classify_provider_credit_component,
     estimate_runtime_request_ai_credits,
 )
+from app.domain.commercial.plan_catalog import STANDARD_PLANS
 from app.domain.commercial.provider_cost import CNY_COST_METER, cny_cost_from_calls
 from app.domain.commercial.service import CommercialService, ServiceAuditContext
 from app.domain.connector_runtime.contracts import (
@@ -230,6 +232,7 @@ from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_SYNC_ABILITY,
     SiteKnowledgeContractViolation,
 )
+from app.domain.site_knowledge.index_budget import INDEX_INTENT
 from app.domain.site_knowledge.metrics import (
     record_site_knowledge_failure_metric,
     record_site_knowledge_run_metric,
@@ -786,6 +789,15 @@ class RuntimeService:
                 merged_policy["article_revision"] = [
                     request.input_payload["post_ids"][0], request.input_payload["source_revision"]
                 ]
+            if request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY:
+                # Only after contract, signature and isolated grant checks. Never take a bucket
+                # or an amount from request.policy. Unmarked imports are initial-only.
+                source = request.input_payload.get("operation_source")
+                if change or (not media and ARTICLE_SPACE not in merged_policy
+                              and source == "change_bridge"):
+                    merged_policy[INDEX_INTENT] = "incremental"
+                elif source == "admin_continue":
+                    merged_policy[INDEX_INTENT] = "manual"
             if existing is not None:
                 previous = existing.policy_json or {}
                 if media and previous.get(native_media.MEDIA) != merged_policy[native_media.MEDIA]:
@@ -3038,6 +3050,22 @@ class RuntimeService:
         policy.clear()
         policy.update(updated_policy)
 
+    def _index_settings(self, repository: RuntimeRepository, run: RunRecord) -> Settings:
+        # Cap standard plans without weakening a tighter deployment bound or overriding
+        # existing custom contracts. Use the admitted plan, never a request tier label.
+        version = (repository.session.get(PlanVersion, run.plan_version_id)
+                   if run.plan_version_id else None)
+        if not version or version.plan_id not in STANDARD_PLANS:
+            return self.settings
+        return self.settings.model_copy(update={
+            "site_knowledge_max_indexed_documents_per_site": min(
+                self.settings.site_knowledge_max_indexed_documents_per_site, 5_000,
+            ),
+            "site_knowledge_max_indexed_chunks_per_site": min(
+                self.settings.site_knowledge_max_indexed_chunks_per_site, 10_000,
+            ),
+        })
+
     def _execute_native_media(
         self, run: RunRecord, repository: RuntimeRepository, payload: dict[str, Any],
     ) -> None:
@@ -3048,9 +3076,10 @@ class RuntimeService:
                 _, _, limit = self._resolve_site_knowledge_account_limit(
                     repository=repository, site_id=run.site_id,
                 )
-                repository.session.commit()
+            settings = self._index_settings(repository, run)
+            repository.session.commit()
             ids = native_media.dispatch_media(
-                self.settings, self.provider_execution_service, self.artifact_store,
+                settings, self.provider_execution_service, self.artifact_store,
                 run, payload, limit,
             )
             begin_sqlite_write(repository.session)
@@ -3248,7 +3277,7 @@ class RuntimeService:
             )
 
         account_id, vector_document_limit, media_image_limit = account_limits
-        settings = self.settings
+        settings = self._index_settings(repository, run)
         if ARTICLE_SPACE in (run.policy_json or {}):
             settings = settings.model_copy(update={
                 "site_knowledge_embedding_provider": SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
@@ -4059,6 +4088,7 @@ class RuntimeService:
             try:
                 payload = self._admit_background_media_image_capacity(
                     repository=repository,
+                    settings=self._index_settings(repository, run),
                     site_id=run.site_id,
                     input_payload=payload,
                 )
@@ -4212,6 +4242,7 @@ class RuntimeService:
         self,
         *,
         repository: RuntimeRepository,
+        settings: Settings,
         site_id: str,
         input_payload: dict[str, Any],
     ) -> dict[str, Any]:
@@ -4219,15 +4250,20 @@ class RuntimeService:
             repository=repository,
             site_id=site_id,
         )
-        if not account_id or media_image_limit is None or media_image_limit <= 0:
-            return input_payload
-
         knowledge_repository = SiteKnowledgeRepository(repository.session)
-        current_count = knowledge_repository.lock_account_and_count_documents(
-            account_id,
-            source_type="media",
+        account_remaining = None
+        if account_id and media_image_limit and media_image_limit > 0:
+            count = knowledge_repository.lock_account_and_count_documents(
+                account_id, source_type="media",
+            )
+            account_remaining = media_image_limit - count
+        documents, chunks = knowledge_repository.site_storage(site_id, lock=True)
+        remaining_capacity = min(
+            settings.site_knowledge_max_indexed_documents_per_site - documents,
+            settings.site_knowledge_max_indexed_chunks_per_site - chunks,
         )
-        remaining_capacity = max(0, int(media_image_limit) - current_count)
+        if account_remaining is not None:
+            remaining_capacity = min(remaining_capacity, account_remaining)
         request = extract_image_context_evidence_request(input_payload)
         raw_items = request.get("items")
         items = raw_items if isinstance(raw_items, list) else []
@@ -4252,7 +4288,7 @@ class RuntimeService:
         if not admitted_items:
             raise SiteKnowledgeContractViolation(
                 "media_recognition.media_capacity_exhausted",
-                "the account image recognition capacity has been reached",
+                "the available image indexing capacity has been reached",
             )
         if len(admitted_items) == len(items):
             return input_payload
@@ -5125,6 +5161,7 @@ class RuntimeService:
 
     def _build_site_knowledge_policy(self, request: RuntimeRequest) -> dict[str, object]:
         policy = self._apply_runtime_controls(request.policy, request)
+        policy.pop(INDEX_INTENT, None)
         policy.pop(ARTICLE_SPACE, None)
         policy.pop("rerank_price_cny", None)
         policy.pop(

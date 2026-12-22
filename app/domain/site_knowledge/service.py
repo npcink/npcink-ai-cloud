@@ -477,7 +477,8 @@ class SiteKnowledgeService:
         skipped_due_to_quota = 0
         unchanged_documents = 0
         processed_documents = 0
-        site_document_count = self.repository.count_documents(site_id)
+        source_site = self.budget_run.site_id if article_change and self.budget_run else site_id
+        site_document_count, site_chunk_count = self.repository.site_storage(source_site)
         account_document_count = (
             self.repository.count_documents_for_account(
                 self.account_id,
@@ -496,13 +497,14 @@ class SiteKnowledgeService:
             else None
         )
         account_media_image_limit = int(self.account_media_image_limit or 0)
-        site_chunk_count = self.repository.count_chunks(site_id)
         remaining_run_documents = int(self.settings.site_knowledge_max_sync_documents_per_run)
         remaining_run_chunks = int(self.settings.site_knowledge_max_sync_chunks_per_run)
         if pending is not None:
             # Bound in-memory staging and reject oversized refreshes instead of publishing a prefix.
             remaining_run_chunks = min(remaining_run_chunks, MAX_CHUNKS_PER_DOCUMENT)
         quota_limited = False
+        starting_chunks = site_chunk_count
+        staged_sources: set[tuple[str, int]] = set()
 
         for raw_document in [*documents, *comments, *media_items]:
             document = raw_document if isinstance(raw_document, dict) else {}
@@ -540,20 +542,22 @@ class SiteKnowledgeService:
                 continue
             source_type = str(normalized["source_type"])
             source_id = _coerce_int(normalized.get("source_id"), default=0)
-            existing_document = self.repository.document_exists(
+            existing_document, counted = self.repository.document_occupancy(
                 site_id=site_id,
                 source_type=source_type,
                 source_id=source_id,
             )
             existing_chunks = self.repository.count_chunks_for_source(
+                include_stale=True,
                 site_id=site_id,
                 source_type=source_type,
                 source_id=source_id,
             )
             if (
-                ((incremental_media_refresh and source_type == "media")
+                pending is None
+                and ((incremental_media_refresh and source_type == "media")
                  or (article_change and source_type == "post"))
-                and existing_document
+                and counted
                 and self.repository.document_content_hash(
                     site_id=site_id,
                     source_type=source_type,
@@ -569,6 +573,13 @@ class SiteKnowledgeService:
                 unchanged_documents += 1
                 processed_documents += 1
                 continue
+            if pending is not None:
+                # A replacement can credit its prior chunks only once per atomic batch.
+                if (source_type, source_id) in staged_sources:
+                    raise SiteKnowledgeBackendError(
+                        "site_knowledge.refresh_incomplete", "duplicate source in remote refresh"
+                    )
+                staged_sources.add((source_type, source_id))
             if remaining_run_documents <= 0:
                 skipped_documents += 1
                 skipped_due_to_quota += 1
@@ -578,13 +589,17 @@ class SiteKnowledgeService:
             if not existing_document and site_document_count >= int(
                 self.settings.site_knowledge_max_indexed_documents_per_site
             ):
+                if pending is not None:
+                    raise SiteKnowledgeBackendError(
+                        "site_knowledge.capacity_exhausted", "Site document capacity reached"
+                    )
                 skipped_documents += 1
                 skipped_due_to_quota += 1
                 quota_limited = True
                 processed_documents += 1
                 continue
             if (
-                not existing_document
+                not counted
                 and source_type != "media"
                 and account_document_count is not None
                 and account_document_limit > 0
@@ -594,13 +609,17 @@ class SiteKnowledgeService:
                         self.account_id, exclude_source_type="media",
                     )
                 if account_document_count >= account_document_limit:
+                    if pending is not None:
+                        raise SiteKnowledgeBackendError(
+                            "site_knowledge.capacity_exhausted", "Account document capacity reached"
+                        )
                     skipped_documents += 1
                     skipped_due_to_quota += 1
                     quota_limited = True
                     processed_documents += 1
                     continue
             if (
-                not existing_document
+                not counted
                 and source_type == "media"
                 and account_media_image_count is not None
                 and account_media_image_limit > 0
@@ -618,11 +637,10 @@ class SiteKnowledgeService:
             available_site_chunks = int(
                 self.settings.site_knowledge_max_indexed_chunks_per_site
             ) - max(0, site_chunk_count - existing_chunks)
-            allowed_chunks = min(
-                MAX_CHUNKS_PER_DOCUMENT,
-                remaining_run_chunks,
-                max(0, available_site_chunks),
-            )
+            allowed_chunks = min(MAX_CHUNKS_PER_DOCUMENT, remaining_run_chunks)
+            # Remote refresh checks the net size after staging all replacements.
+            if pending is None:
+                allowed_chunks = min(allowed_chunks, max(existing_chunks, available_site_chunks))
             if allowed_chunks <= 0:
                 skipped_documents += 1
                 skipped_due_to_quota += 1
@@ -636,6 +654,7 @@ class SiteKnowledgeService:
                 run_id=run_id,
                 ability_name=SITE_KNOWLEDGE_SYNC_ABILITY,
                 max_chunks=allowed_chunks,
+                defer_embedding=pending is not None,
             )
             if not chunks:
                 failed_documents += 1
@@ -645,6 +664,13 @@ class SiteKnowledgeService:
                 chunks
             ):
                 quota_limited = True
+                if existing_document:
+                    # Never replace a complete source with a prefix just to fit the quota.
+                    accepted_documents -= 1
+                    skipped_documents += 1
+                    skipped_due_to_quota += 1
+                    processed_documents += 1
+                    continue
             document_truncated = (
                 bool(normalized.get("content_truncated"))
                 or bool(normalized.get("delivery_truncated"))
@@ -667,38 +693,60 @@ class SiteKnowledgeService:
                 skipped_due_to_quota=skipped_due_to_quota,
                 deleted_entries=deleted_entries,
             )
-            if pending is None and not existing_document and source_type != "media" and (
+            if pending is None and not counted and source_type != "media" and (
                 account_document_count is not None and account_document_limit > 0
             ):
                 account_document_count = self.repository.lock_account_and_count_documents(
                     self.account_id,
                     exclude_source_type="media",
                 )
-                existing_document = self.repository.document_exists(
+                existing_document, counted = self.repository.document_occupancy(
                     site_id=site_id,
                     source_type=source_type,
                     source_id=source_id,
                 )
-                if not existing_document and account_document_count >= account_document_limit:
+                if not counted and account_document_count >= account_document_limit:
                     accepted_documents -= 1
                     skipped_documents += 1
                     skipped_due_to_quota += 1
                     quota_limited = True
                     processed_documents += 1
                     continue
-            if not existing_document and source_type == "media" and (
+            if not counted and source_type == "media" and (
                 account_media_image_count is not None and account_media_image_limit > 0
             ):
                 account_media_image_count = self.repository.lock_account_and_count_documents(
                     self.account_id,
                     source_type="media",
                 )
-                existing_document = self.repository.document_exists(
+                existing_document, counted = self.repository.document_occupancy(
                     site_id=site_id,
                     source_type=source_type,
                     source_id=source_id,
                 )
-                if not existing_document and account_media_image_count >= account_media_image_limit:
+                if not counted and account_media_image_count >= account_media_image_limit:
+                    accepted_documents -= 1
+                    skipped_documents += 1
+                    skipped_due_to_quota += 1
+                    quota_limited = True
+                    processed_documents += 1
+                    continue
+            if pending is None:
+                # A progress callback may have committed since admission. Recheck before
+                # either backend is changed, serializing with the isolated media writer.
+                live_docs, live_chunks = self.repository.site_storage(source_site, lock=True)
+                live_existing = self.repository.document_exists(
+                    site_id=site_id, source_type=source_type, source_id=source_id,
+                )
+                live_size = self.repository.count_chunks_for_source(
+                    include_stale=True,
+                    site_id=site_id, source_type=source_type, source_id=source_id,
+                )
+                doc_limit = self.settings.site_knowledge_max_indexed_documents_per_site
+                if (not live_existing and live_docs >= doc_limit
+                        or live_chunks + len(chunks) - live_size > max(
+                            live_chunks, self.settings.site_knowledge_max_indexed_chunks_per_site
+                        )):
                     accepted_documents -= 1
                     skipped_documents += 1
                     skipped_due_to_quota += 1
@@ -783,6 +831,7 @@ class SiteKnowledgeService:
             remaining_run_chunks = max(0, remaining_run_chunks - len(chunks))
             if not existing_document:
                 site_document_count += 1
+            if not counted:
                 if source_type != "media" and account_document_count is not None:
                     account_document_count += 1
                 if source_type == "media" and account_media_image_count is not None:
@@ -806,10 +855,17 @@ class SiteKnowledgeService:
             )
 
         if pending is not None:
+            if site_chunk_count > max(
+                starting_chunks, self.settings.site_knowledge_max_indexed_chunks_per_site
+            ):
+                raise SiteKnowledgeBackendError(
+                    "site_knowledge.capacity_exhausted", "Site chunk capacity reached"
+                )
             if failed_documents or skipped_documents or quota_limited:
                 raise SiteKnowledgeBackendError(
                     "site_knowledge.refresh_incomplete", "incomplete remote refresh"
                 )
+            self._embed_remote_refresh(site_id, source_site, run_id, pending)
             self._publish_remote_refresh(site_id, pending)
         if article_change and self.budget_run is not None:
             article_projection.on_change(
@@ -840,6 +896,7 @@ class SiteKnowledgeService:
         )
         self._emit_sync_progress(**progress)
 
+        stored_docs, stored_chunks = self.repository.site_storage(source_site)
         return self._sync_response(
             status="completed",
             run_id=run_id,
@@ -855,8 +912,8 @@ class SiteKnowledgeService:
             deleted_entries=deleted_entries,
             progress=progress,
             quota=self._quota_snapshot(
-                indexed_posts=self.repository.count_documents(site_id),
-                indexed_chunks=self.repository.count_chunks(site_id),
+                indexed_posts=stored_docs,
+                indexed_chunks=stored_chunks,
                 skipped_documents=skipped_documents,
                 skipped_due_to_quota=skipped_due_to_quota,
             ),
@@ -908,9 +965,10 @@ class SiteKnowledgeService:
             "source_type_coverage": {},
             "comments_enabled": bool(self.settings.site_knowledge_comments_enabled),
         }
+        stored_docs, stored_chunks = self.repository.site_storage(site_id)
         coverage["quota"] = self._quota_snapshot(
-            indexed_posts=indexed_posts,
-            indexed_chunks=indexed_chunks,
+            indexed_posts=stored_docs,
+            indexed_chunks=stored_chunks,
         )
         if include_coverage:
             # A ratio needs the WordPress-side total as denominator.  Returning
@@ -1236,6 +1294,7 @@ class SiteKnowledgeService:
         run_id: str,
         ability_name: str,
         max_chunks: int | None = None,
+        defer_embedding: bool = False,
     ) -> list[dict[str, object]]:
         if max_chunks is not None and max_chunks <= 0:
             return []
@@ -1288,7 +1347,7 @@ class SiteKnowledgeService:
                     {
                         "chunk_index": len(chunks),
                         "chunk_text": text,
-                        "embedding": self._embed_text(
+                        "embedding": None if defer_embedding else self._embed_text(
                             text,
                             site_id=site_id,
                             run_id=run_id,
@@ -1394,6 +1453,36 @@ class SiteKnowledgeService:
             return route
         return None
 
+    def _embed_remote_refresh(
+        self, site_id: str, source_site: str, run_id: str, pending: list[dict[str, Any]]
+    ) -> None:
+        # Reuse only exact inputs in the same published revision and model space.
+        # A metadata-only edit still publishes the new URL, taxonomy and chunk metadata.
+        for document in pending:
+            if document["source_type"] != "post":
+                continue
+            previous = self.repository.article_segments(
+                site_id, document["source_id"], self.embedding_space_id, MAX_CHUNKS_PER_DOCUMENT
+            )
+            for vector in previous.values():
+                if not (
+                    isinstance(vector, list) and len(vector) == VL_DIMENSIONS
+                    and all(type(x) in (int, float) and math.isfinite(x) for x in vector)
+                    and 0 < math.hypot(*vector) < math.inf
+                ):
+                    raise SiteKnowledgeBackendError(
+                        "site_knowledge.index_not_ready", "Invalid stored article vector"
+                    )
+            for chunk in document["chunks"]:
+                chunk["embedding"] = previous.get((chunk["chunk_index"], chunk["chunk_text"]))
+        for document in pending:
+            for chunk in document["chunks"]:
+                if chunk["embedding"] is None:
+                    chunk["embedding"] = self._embed_text(
+                        chunk["chunk_text"], site_id=source_site, run_id=run_id,
+                        ability_name=SITE_KNOWLEDGE_SYNC_ABILITY,
+                    )
+
     def _publish_remote_refresh(self, site_id: str, pending: list[dict[str, Any]]) -> None:
         session = self.repository.session
         begin_sqlite_write(session)
@@ -1415,29 +1504,34 @@ class SiteKnowledgeService:
             raise SiteKnowledgeBackendError(
                 "site_knowledge.site_changed", "site assignment changed"
             )
-        self.repository.lock_account_and_count_documents(
+        before_account_docs = self.repository.lock_account_and_count_documents(
             self.account_id, exclude_source_type="media"
         )
         self._require_sql_authority()
         self._require_embedding_pricing()
+        source = run.site_id
+        before_docs, before_chunks = self.repository.site_storage(source, lock=True)
         for document in pending:
             self.repository.upsert_document_with_chunks(**document)
+        after_docs, after_chunks = self.repository.site_storage(source)
         if (
-            self.repository.count_documents(site_id)
-            > self.settings.site_knowledge_max_indexed_documents_per_site
-            or self.repository.count_chunks(site_id)
-            > self.settings.site_knowledge_max_indexed_chunks_per_site
+            after_docs > max(
+                before_docs, self.settings.site_knowledge_max_indexed_documents_per_site
+            )
+            or after_chunks > max(
+                before_chunks, self.settings.site_knowledge_max_indexed_chunks_per_site
+            )
             or (
                 self.account_vector_document_limit
                 and self.repository.count_documents_for_account(
                     self.account_id,
                     exclude_source_type="media",
                 )
-                > self.account_vector_document_limit
+                > max(before_account_docs, self.account_vector_document_limit)
             )
         ):
             raise SiteKnowledgeBackendError(
-                "site_knowledge.refresh_incomplete", "index quota changed"
+                "site_knowledge.capacity_exhausted", "index quota changed"
             )
 
     def _require_sql_authority(self) -> None:

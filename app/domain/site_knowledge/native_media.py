@@ -22,7 +22,7 @@ from app.adapters.providers.registry import (
     execution_connections_by_provider,
 )
 from app.adapters.providers.route_identity import provider_connection_route
-from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
+from app.adapters.providers.siliconflow import MediaEmbeddingUsage, SiliconFlowProviderAdapter
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.config import Settings
 from app.core.db import begin_sqlite_write, get_session
@@ -43,6 +43,7 @@ from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_SEARCH_ABILITY,
     SITE_KNOWLEDGE_SYNC_ABILITY,
 )
+from app.domain.site_knowledge.index_budget import INDEX_INTENT
 from app.domain.site_knowledge.repository import SiteKnowledgeRepository
 from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_VECTOR_BASE_URL,
@@ -247,7 +248,7 @@ def execute_media(
                 is not None
             ):
                 return [attachment_id]
-            _capacity(repo, index, attachment_id, media_limit)
+            _capacity(repo, index, attachment_id, media_limit, settings)
         providers = execution_connections_by_provider(
             session.scalars(select(ProviderConnection).where(ProviderConnection.enabled.is_(True)))
         ).get("siliconflow", [])
@@ -260,14 +261,6 @@ def execute_media(
             and row.status == "ready"
             and row.secret_ciphertext
             and cfg.get("account_revision") == account_revision(row)
-        )
-        rate = cfg.get(kind + "_price")
-        _require(
-            isinstance(rate, (int, float))
-            and not isinstance(rate, bool)
-            and 0 <= rate <= 1000000
-            and isinstance(cfg.get("revision"), str)
-            and cfg["revision"].strip()
         )
         adapter = build_provider_adapter_from_connection(settings, row)
         if (
@@ -286,13 +279,16 @@ def execute_media(
             model_id=VL_MODEL,
             unit="per_million_tokens_cny",
             source="operator_media_" + kind,
-            revision=cfg["revision"],
-            price_input=rate,
+            revision=cfg.get("revision"),
+            price_input=cfg.get("query_price"),
             max_input_tokens=32768,
             route=provider_connection_route(row).identity,
         )
         if sync:
+            quote["price_visual"] = cfg.get("image_price")
             _claim_image(session, index, cfg, attachment_id)
+            if str(attachment_id) in cfg.get("incremental_items", []):
+                run.policy_json = {**(run.policy_json or {}), INDEX_INTENT: "incremental"}
         guard = service.native_guard()
         settle = guard.claim_media_input(session, run, quote, digest)
         session.commit()
@@ -309,6 +305,13 @@ def execute_media(
                 repository=RuntimeRepository(session),
                 run=run,
                 native_settlement=proof,
+                usage_context={
+                    "prompt_tokens": usage.prompt_tokens,
+                    "image_tokens": usage.image_tokens,
+                    "text_cny_per_million": quote["price_input"],
+                    "visual_cny_per_million": quote.get("price_visual"),
+                    "media_price_revision": quote["revision"],
+                } if isinstance(usage, MediaEmbeddingUsage) else None,
                 command=ProviderCallEvidenceCommand(
                     "siliconflow",
                     VL_MODEL,
@@ -343,7 +346,7 @@ def execute_media(
         repo = SiteKnowledgeRepository(session)
 
         if sync:
-            _capacity(repo, index, attachment_id, media_limit)
+            _capacity(repo, index, attachment_id, media_limit, settings)
             repo.upsert_document_with_chunks(
                 site_id=index.site_id,
                 post_id=attachment_id,
@@ -437,6 +440,12 @@ def host_revision(cfg: dict[str, Any], items: dict[str, str]) -> dict[str, Any]:
         **cfg,
         "items": items,
         "previous_generation": previous,
+        # Only a trusted host diff can mark an update, not the artifact request itself.
+        "incremental_items": sorted(
+            k for k, digest in items.items()
+            if k in cfg.get("incremental_items", [])
+            or ((cfg["items"] or "previous_generation" in cfg) and cfg["items"].get(k) != digest)
+        ),
         "generation": generation,
         "host_epochs": {
             k: epochs.get(k, previous) if cfg["items"].get(k) == v else generation
@@ -495,15 +504,28 @@ def _matches(run: RunRecord, policy: dict[str, Any]) -> bool:
     ) == json.dumps(policy[MEDIA], sort_keys=True)
 
 
-def _capacity(repo: SiteKnowledgeRepository, index: Site, aid: int, limit: int | None) -> None:
+def _capacity(
+    repo: SiteKnowledgeRepository, index: Site, aid: int, limit: int | None, settings: Settings,
+) -> None:
+    source = (index.metadata_json or {})["media_source_site"]
+    media_count = (repo.lock_account_and_count_documents(
+        index.account_id or "", source_type="media"
+    ) if limit and limit > 0 else 0)
+    documents, chunks = repo.site_storage(source, lock=True)
+    exists, counted = repo.document_occupancy(
+        site_id=index.site_id, source_type="media", source_id=aid,
+    )
     if (
-        limit
-        and limit > 0
-        and not repo.document_exists(site_id=index.site_id, source_type="media", source_id=aid)
+        (not exists and documents >= settings.site_knowledge_max_indexed_documents_per_site)
+        or (chunks >= settings.site_knowledge_max_indexed_chunks_per_site
+            and not repo.count_chunks_for_source(
+                site_id=index.site_id, source_type="media", source_id=aid, include_stale=True,
+            ))
+        or (not counted and limit and limit > 0
+            and media_count >= limit)
     ):
-        _require(
-            repo.lock_account_and_count_documents(index.account_id or "", source_type="media")
-            < limit
+        raise ProviderExecutionError(
+            "site_knowledge.capacity_exhausted", "Site index capacity reached", retryable=False
         )
 
 
@@ -530,6 +552,8 @@ def validate_media(request: RuntimeRequest) -> None:
     elif action == "index":
         fields.update({"attachment_id", "sha256"})
         fields.add("source_artifact_id")
+        if data.get("operation_source") == "admin_continue":
+            fields.add("operation_source")
         aid = data.get("attachment_id")
         digest = data.get("sha256")
         ref = data.get("source_artifact_id", "")

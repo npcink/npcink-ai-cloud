@@ -15,6 +15,10 @@ Status: active documentation sole source of truth for recommended Cloud ↔ Addo
 - **完善时机**：有真实痛再补；避免提前设计。
 - **Phase 2–3 backlog（Cloud）**：master e2e 债 / orphan running 清理 / Portal 502·busy 文案；生产仍需人类授权。见 [phase-2-3-follow-on-v1.md](engineering/phase-2-3-follow-on-v1.md)。
 
+## 119 知识库预算联调（2026-12-22，非发布下限）
+
+Cloud 0097、API `a5da123c`、前端 `710a4b40` ↔ Addon `4268660`（运行文件同 `e289f3c`）。标准会员媒体容量的 `limit_source=per_site` 表示按站点保护，不能将账户限额 0 显示为无限；合同原值保留。只在预算暂停时允许管理员明确 `admin_continue`，容量暂停不放行。Toolbox 无新增要求。见[验证与回退](engineering/site-knowledge-budget-plan.md)。
+
 ## 规则（必读）
 
 1. **内测阶段仅文档。** 本表记录推荐最低配与发版顺序备注；不实现、也不授权实现运行时硬拒、双阶段门禁或 `minimum_supported_connector_version`。

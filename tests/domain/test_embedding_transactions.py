@@ -527,7 +527,7 @@ def test_sql_refresh_is_published_only_after_all_segments(vector_db, fault, monk
             2
             if fault in ("none", "second", "publish", "cancel")
             else 1
-            if fault in ("drift", "search", "bound")
+            if fault in ("drift", "search")
             else 0
         )
         assert len(delivered) == expected
@@ -546,6 +546,19 @@ def test_sql_refresh_is_published_only_after_all_segments(vector_db, fault, monk
             worker._execute_site_knowledge_run(
                 run, repository=RuntimeRepository(db), input_payload=payload
             )
+            if fault == "none":
+                # Matching published text and embedding space need no new dispatch.
+                assert run.status == "succeeded"
+                assert db.query(ProviderCallRecord).count() == expected
+                assert db.query(ProviderBudgetClaim).count() == 2 * expected
+                assert len(delivered) == expected
+                # A changed document must still hit the same-run replay fence.
+                payload["documents"][0]["title"] = "Changed embedding input"
+                run.status = "running"
+                db.commit()
+                worker._execute_site_knowledge_run(
+                    run, repository=RuntimeRepository(db), input_payload=payload
+                )
             assert run.status == "failed" and len(delivered) == expected
 
 

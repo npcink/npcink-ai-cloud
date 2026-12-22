@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy import case, delete, func, select, tuple_, update
 from sqlalchemy.orm import Session, defer
 
+from app.core.db import begin_sqlite_write
 from app.core.models import Account, RunRecord, Site, SiteKnowledgeChunk, SiteKnowledgeDocument
 from app.domain.site_knowledge.contracts import SITE_KNOWLEDGE_STALE_POST_STATUS
 
@@ -362,6 +363,24 @@ class SiteKnowledgeRepository:
             )
         self.session.flush()
 
+    def site_storage(self, source: str, *, lock: bool = False) -> tuple[int, int]:
+        """Count physical rows, not search results. Never use these IDs to widen reads."""
+        if lock:
+            begin_sqlite_write(self.session)
+        owner = select(Site.account_id).where(Site.site_id == source)
+        account = self.session.scalar(owner.with_for_update() if lock else owner)
+        ids = [source]
+        if account:
+            ids.extend(self.session.scalars(select(Site.site_id).where(
+                Site.account_id == account,
+                (Site.metadata_json["article_source_site"].as_string() == source)
+                | (Site.metadata_json["media_source_site"].as_string() == source),
+            )))
+        docs = select(func.count()).where(SiteKnowledgeDocument.site_id.in_(ids))
+        chunks = select(func.count()).where(SiteKnowledgeChunk.site_id.in_(ids))
+        statement = select(docs.scalar_subquery(), chunks.scalar_subquery())
+        return self.session.execute(statement).one()._tuple()
+
     def count_documents(self, site_id: str) -> int:
         return int(
             self.session.scalar(
@@ -529,17 +548,41 @@ class SiteKnowledgeRepository:
             if str(model or "").strip()
         ]
 
-    def document_exists(self, *, site_id: str, source_type: str, source_id: int) -> bool:
-        count = self.session.scalar(
-            select(func.count())
-            .select_from(SiteKnowledgeDocument)
-            .where(
+    def document_occupancy(
+        self, *, site_id: str, source_type: str, source_id: int,
+    ) -> tuple[bool, bool]:
+        """Physical row and active contract slot. Neither grants read or reuse permission."""
+        status = self.session.scalar(
+            select(SiteKnowledgeDocument.post_status).where(
                 SiteKnowledgeDocument.site_id == site_id,
                 SiteKnowledgeDocument.source_type == source_type,
                 SiteKnowledgeDocument.source_id == source_id,
             )
         )
-        return int(count or 0) > 0
+        return status is not None, status not in (None, SITE_KNOWLEDGE_STALE_POST_STATUS)
+
+    def document_exists(self, *, site_id: str, source_type: str, source_id: int) -> bool:
+        return self.document_occupancy(
+            site_id=site_id, source_type=source_type, source_id=source_id,
+        )[0]
+
+    def article_segments(
+        self, site_id: str, post_id: int, model: str, limit: int,
+    ) -> dict[tuple[int, str], list[float]]:
+        """Only the previous published revision of this post in this index."""
+        c, d = SiteKnowledgeChunk, SiteKnowledgeDocument
+        rows = self.session.execute(
+            select(c.chunk_index, c.chunk_text, c.embedding_json)
+            .join(d, (d.site_id == c.site_id) & (d.source_type == c.source_type)
+                  & (d.source_id == c.source_id) & (d.content_hash == c.content_hash))
+            .where(
+                c.site_id == site_id, c.source_type == "post", c.source_id == post_id,
+                c.post_id == post_id, c.post_type == "post", c.post_status == "publish",
+                d.post_id == post_id, d.post_type == "post", d.post_status == "publish",
+                c.embedding_model == model, c.chunk_index >= 0, c.chunk_index < limit,
+            )
+        )
+        return {(position, text): vector for position, text, vector in rows}
 
     def document_content_hash(
         self,
@@ -581,20 +624,19 @@ class SiteKnowledgeRepository:
             )
         )
 
-    def count_chunks_for_source(self, *, site_id: str, source_type: str, source_id: int) -> int:
-        return int(
-            self.session.scalar(
-                select(func.count())
-                .select_from(SiteKnowledgeChunk)
-                .where(
-                    SiteKnowledgeChunk.site_id == site_id,
-                    SiteKnowledgeChunk.source_type == source_type,
-                    SiteKnowledgeChunk.source_id == source_id,
-                    SiteKnowledgeChunk.post_status != SITE_KNOWLEDGE_STALE_POST_STATUS,
-                )
-            )
-            or 0
+    def count_chunks_for_source(
+        self, *, site_id: str, source_type: str, source_id: int, include_stale: bool = False,
+    ) -> int:
+        statement = select(func.count()).select_from(SiteKnowledgeChunk).where(
+            SiteKnowledgeChunk.site_id == site_id,
+            SiteKnowledgeChunk.source_type == source_type,
+            SiteKnowledgeChunk.source_id == source_id,
         )
+        if not include_stale:
+            statement = statement.where(
+                SiteKnowledgeChunk.post_status != SITE_KNOWLEDGE_STALE_POST_STATUS
+            )
+        return int(self.session.scalar(statement) or 0)
 
     def count_truncated_documents(self, site_id: str) -> int:
         documents: Iterable[Any] = self.session.scalars(

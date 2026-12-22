@@ -5,13 +5,13 @@
 
 from __future__ import annotations
 
-
 # Operational defaults for public plans, not purchasable membership benefits.
+STANDARD_PLANS = frozenset(("free", "plus", "pro"))
+
+
 def public_runtime_limits() -> dict[str, object]:
     return {
         "concurrency_template": {"max_active_runs": 2},
-        "max_vector_documents": 800,
-        "max_media_images": 1_000,
         "max_batch_items": 15,
     }
 

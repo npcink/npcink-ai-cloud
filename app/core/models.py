@@ -1858,6 +1858,10 @@ class ProviderBudgetClaim(Base):
     account_class: Mapped[str] = mapped_column(String(32), index=True)
     period_kind: Mapped[str] = mapped_column(String(16), index=True)
     unit: Mapped[str] = mapped_column(String(3))
+    # Only the day side of a paired index claim carries attribution, never a second balance.
+    index_site_id: Mapped[str | None] = mapped_column(String(191), index=True)
+    index_bucket: Mapped[str | None] = mapped_column(String(16))
+    index_reserved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     reserved_cost: Mapped[float] = mapped_column(Float, default=0.0)
     actual_cost: Mapped[float | None] = mapped_column(Float)
     status: Mapped[str] = mapped_column(String(32), default="claimed", index=True)

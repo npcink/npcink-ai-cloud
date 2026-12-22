@@ -82,3 +82,7 @@ admin platform_admin ^(?:service-settings|site-compliance)$
 admin platform_admin ^cli-tokens$
 service can_review_diagnostics ^audit-events(?:/summary)?$
 ```
+
+### 2026-12-22｜知识库账户指标范围
+
+`/admin/accounts/[accountId]` 的现有 `quota-summary.resource_limits` 对标准套餐的 `vector_documents`、`media_images`、`vector_chunks` 增加 `limit_source=per_site`，表示当前账户用量没有账户共享上限，非单站无限。套餐模板和账户明细仍属商业隔离，运行诊断 CLI 不开放账户或套餐 GET，不引入新权限或单独命令。

@@ -16,7 +16,7 @@ type Model = {
   targetName: string;
   credits: 'ok' | 'limited' | 'near_limit' | 'unlimited';
   free: boolean;
-  resources: Array<{ key: string; used: number; limit: number; status: string; unlimited?: boolean }>;
+  resources: Array<{ key: string; used: number; limit: number; status: string; unlimited?: boolean; limit_source?: string }>;
   trial: 'active' | 'used';
   failQuota: boolean;
   holdQuota: Promise<void> | null;
@@ -136,6 +136,9 @@ const test = base.extend<{ model: Model; language: string }>({
         });
         return ok(route, entitlements(model));
       }
+      if (path === '/api/portal/account/site-knowledge-usage') return ok(route, {
+        source_type: 'media', total_used: 2000, items: [{ site_id: site.site_id, site_name: site.name, used: 2000 }],
+      });
       if (path === '/api/portal/account/plan-offers') return ok(route, {
         commercial_available: true, items: [], comparison_tiers: [],
         trial: {
@@ -434,5 +437,27 @@ for (const language of ['en', 'zh-CN']) {
       await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);
     });
+  });
+}
+
+for (const width of [1056, 1440]) {
+  test(`per-site knowledge storage retains site breakdown at ${width}`, async ({ page, model }, info) => {
+    await page.setViewportSize({ width, height: 980 });
+    model.resources = ['vector_documents', 'media_images'].map((key, n) => ({
+      key, used: n ? 2000 : 500, limit: 0, unlimited: true, limit_source: 'per_site', status: 'ok',
+    }));
+    await page.goto('/portal/billing');
+    const tile = page.locator('[data-portal-quota-resource="media_images"]');
+    await expect(tile).toContainText('按站点限制');
+    await expect(tile).toContainText('2,000');
+    await expect(tile).not.toContainText(/无限|不限/);
+    await tile.scrollIntoViewIfNeeded();
+    await capture(page, info, `site-usage-${width}`);
+    await tile.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('按站点限制');
+    await expect(dialog).toContainText(site.name);
+    await expect(dialog).not.toContainText(/无限|不限|套餐上限/);
+    await capture(page, info, `site-breakdown-${width}`);
   });
 }

@@ -31,8 +31,8 @@ def test_public_plans_share_runtime_access_but_keep_usage_limits(tmp_path: Path)
             assert metadata["site_limit"] == sites
             assert version.budgets_json["max_ai_credits_per_period"] == credits
             assert version.concurrency_json["max_active_runs"] == concurrency
-            assert metadata["max_vector_documents"] == 800
-            assert metadata["max_media_images"] == 1000
+            assert "max_vector_documents" not in metadata
+            assert "max_media_images" not in metadata
             assert metadata["max_batch_items"] == 15
             for flag in ("api_enabled", "automation_enabled", "openclaw_enabled"):
                 assert metadata[flag] is True

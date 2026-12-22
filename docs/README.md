@@ -341,6 +341,7 @@ deleting the old decision history.
 - [Current Text model configuration](wordpress-ai-standard-text-connector-contract-v1.md#unified-text-model-configuration) · [Historical `text.ai` tier routing](text-ai-hosted-routing-profile-v1.md)
 - [Source Extraction Preview](source-extraction-preview-v1.md)
 - [Site Knowledge Runtime Contract](site-knowledge-runtime-contract-v1.md)
+- [知识库向量预算与单站容量实施计划](engineering/site-knowledge-budget-plan.md)
 - [Site Knowledge Search Architecture Standard](site-knowledge-search-architecture-standard-v1.md) — lexical, vector, and hybrid retrieval selection, Meilisearch admission gate, evaluation, and Cloud ownership rules
 - [Site Operations Cloud Analysis Runtime](site-ops-cloud-analysis-runtime-v1.md)
 - [Commercial Repository Decomposition Plan](commercial-repository-decomposition-plan-v1.md)

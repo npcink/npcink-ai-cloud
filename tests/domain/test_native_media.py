@@ -114,7 +114,19 @@ def test_image_search_withdraw(pilot):
             s.scalars(
                 select(UsageMeterEvent.quantity).where(UsageMeterEvent.meter_key == "cost_cny")
             )
-        ) == pytest.approx([0.000009, 0.0000826])
+        ) == [0.0000126, 0.0001926]
+        for rid, visual, upper, cost in (
+            (RUN_ID, 100, 0.0589824, 0.0001926),
+            ("query", 0, 0.0229376, 0.0000126),
+        ):
+            claims = s.query(ProviderBudgetClaim).filter_by(run_id=rid).all()
+            assert len(claims) == 2
+            assert all(c.reserved_cost == upper and c.actual_cost == cost for c in claims)
+            event = s.query(UsageMeterEvent).filter_by(run_id=rid, meter_key="cost_cny").one()
+            assert event.payload_json["prompt_tokens"] == 18
+            assert event.payload_json["image_tokens"] == visual
+            assert event.payload_json["text_cny_per_million"] == 0.7
+            assert event.payload_json.get("visual_cny_per_million") == (1.8 if visual else None)
     withdraw_media(settings, SITE, {"7": DIGEST}, "g1")
     with get_session(settings.database_url) as s:
         assert not s.query(SiteKnowledgeChunk).count()
@@ -126,6 +138,8 @@ def test_image_search_withdraw(pilot):
         "site",
         "digest",
         "price",
+        "missing_text",
+        "precision",
         "article",
         "disabled",
         "production",
@@ -147,8 +161,13 @@ def test_fail_closed(pilot, bad):
             g.enabled = False
         if bad == "rotation":
             s.get(ProviderConnection, "sf").secret_ciphertext = "changed"
-        if bad == "price":
-            g.config_json = {**g.config_json, "image_price": None}
+        if bad in ("price", "missing_text", "precision"):
+            changes = {
+                "price": {"image_price": None},
+                "missing_text": {"query_price": None},
+                "precision": {"image_price": 1.8001},
+            }
+            g.config_json = {**g.config_json, **changes[bad]}
             run.policy_json = media_policy(g.config_json, DIGEST, 7)
         if bad == "article":
             run.policy_json = {"native_article_embedding_space": {}}
@@ -185,7 +204,40 @@ def test_invalid_usage_or_vector(pilot, options):
         assert not s.query(SiteKnowledgeChunk).count()
         claims = s.query(ProviderBudgetClaim).filter_by(status="reconciled").all()
         assert len(claims) == 2
-        assert all((c.actual_cost is not None) == ("dim" in options) for c in claims)
+        assert all(c.reserved_cost == 0.0589824 for c in claims)
+        assert all(c.actual_cost == (0.0001926 if "dim" in options else None) for c in claims)
+
+
+@pytest.mark.parametrize(
+    "text,visual,upper,cost",
+    [(0.7, 1.8, 0.0589824, 0.00018), (2, 0, 0.065536, 0), (0, 0, 0, 0)],
+)
+def test_image_only_rates(pilot, text, visual, upper, cost):
+    settings, _, send, _, options = pilot
+    options["usage"] = {"prompt_tokens": 0, "total_tokens": 100}
+    with get_session(settings.database_url) as s:
+        g = s.get(ServiceSetting, INDEX)
+        g.config_json = {**g.config_json, "query_price": text, "image_price": visual}
+        s.get(RunRecord, RUN_ID).policy_json = media_policy(g.config_json, DIGEST, 7)
+        s.commit()
+    assert send() == [7]
+    with get_session(settings.database_url) as s:
+        claims = s.query(ProviderBudgetClaim).all()
+        assert len(claims) == 2
+        assert all(c.reserved_cost == upper and c.actual_cost == cost for c in claims)
+
+
+def test_query_without_visual_price(pilot):
+    settings, service, send, _, _ = pilot
+    assert send() == [7]
+    with get_session(settings.database_url) as s:
+        g = s.get(ServiceSetting, INDEX)
+        g.config_json = {**g.config_json, "image_price": None}
+        s.get(RunRecord, "query").policy_json = media_policy(
+            g.config_json, sha256(QUERY.encode()).hexdigest(), 0
+        )
+        s.commit()
+    assert execute_media(settings, service, "query", query=QUERY) == [7]
 
 
 def test_failed_attempt_cannot_be_charged_twice(pilot):
@@ -276,8 +328,8 @@ def seed_media(url, settings, monkeypatch):
             generation="g1",
             probe="vl8b-pixels-4096.v1",
             items={"7": DIGEST},
-            image_price=0.7,
-            query_price=0.5,
+            image_price=1.8,
+            query_price=0.7,
             revision="test",
             account_revision=account_revision(row),
         )
