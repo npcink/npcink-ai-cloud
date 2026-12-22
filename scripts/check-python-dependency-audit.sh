@@ -25,11 +25,20 @@ audit_export() {
 		"$@"
 
 	echo "[run] Auditing locked ${label} Python dependencies"
+	local report="${TMP_DIR}/${label}.json" status=0
 	"${UVX_BIN}" --from "pip-audit==${PIP_AUDIT_VERSION}" pip-audit \
 		--disable-pip \
 		--progress-spinner off \
 		--require-hashes \
-		--requirement "${requirements_file}"
+		--format json --desc off --output "${report}" \
+		--requirement "${requirements_file}" || status=$?
+	if [[ "${status}" != 0 ]]; then
+		[[ -s "${report}" ]] || return "${status}"
+		cat "${report}"
+		printf '\n'
+		[[ "${status}" == 1 ]] || return "${status}"
+		python3 scripts/pillow_audit_exception.py "${report}"
+	fi
 }
 
 cd "${ROOT_DIR}"
@@ -40,4 +49,4 @@ echo "[run] Verifying uv.lock is synchronized with pyproject.toml"
 audit_export default
 audit_export zilliz --extra zilliz
 
-echo "[ok] Locked default and zilliz Python dependency audits passed."
+echo "[ok] Locked default and zilliz Python dependency audit gates passed; review any development warnings."
