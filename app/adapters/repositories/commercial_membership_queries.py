@@ -3,6 +3,7 @@ from __future__ import annotations
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
+from app.adapters.repositories.commercial_site_queries import commercial_site
 from app.core.models import (
     ACCOUNT_USER_MEMBERSHIP_STATUS_ACTIVE,
     PRINCIPAL_SITE_BINDING_STATUS_ACTIVE,
@@ -64,6 +65,7 @@ class CommercialMembershipQueries:
 
     def count_active_account_sites(self, *, account_id: str) -> int:
         statement = select(func.count(Site.site_id)).where(
+            commercial_site(),
             Site.account_id == account_id,
             Site.status == SITE_STATUS_ACTIVE,
         )

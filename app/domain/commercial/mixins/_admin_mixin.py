@@ -2235,7 +2235,7 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
                 execution_patterns=("step_offload", "whole_run_offload"),
             )
             knowledge_counts = runtime_knowledge_queries.summarize_site_knowledge_current_counts(
-                site_ids=site_ids
+                site_ids=account_site_repository.knowledge_storage_ids(account_id)
             )
             knowledge_index_usage = runtime_knowledge_queries.summarize_site_knowledge_index_usage(
                 account_id=account_id,
