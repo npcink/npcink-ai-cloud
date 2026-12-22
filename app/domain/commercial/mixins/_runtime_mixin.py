@@ -61,6 +61,7 @@ from app.domain.commercial.notifications import (
     build_commercial_notification_id,
     notify_unique_account_owner,
 )
+from app.domain.commercial.site_write import lock_member_site
 from app.domain.runtime.errors import (
     RuntimeConcurrencyExceededError,
     RuntimeEntitlementDeniedError,
@@ -130,6 +131,7 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
                     policy_json=DEFAULT_RUNTIME_COMMERCIAL_POLICY,
                     metadata_json={"source": "seed_runtime"},
                 )
+            lock_member_site(repository, site_id)
             site = repository.upsert_site(
                 site_id=site_id,
                 account_id=resolved_account_id,

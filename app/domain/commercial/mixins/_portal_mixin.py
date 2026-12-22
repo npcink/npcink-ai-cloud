@@ -73,6 +73,7 @@ from app.domain.commercial.membership_policy import (
     assert_single_account_membership_available,
 )
 from app.domain.commercial.mixins._audit_mixin import CommercialServiceAuditMixin
+from app.domain.commercial.site_write import lock_member_site
 from app.domain.portal_registration import require_registration_allowed
 from app.domain.portal_sessions.return_target import sanitize_portal_return_to
 from app.domain.portal_sessions.service import (
@@ -2190,7 +2191,7 @@ class CommercialServicePortalMixin(CommercialServiceAuditMixin):
                 },
             )
             if normalized_site_id and normalized_status == PRINCIPAL_STATUS_ACTIVE:
-                site = repository.get_site_for_update(normalized_site_id)
+                site = lock_member_site(repository, normalized_site_id)
                 if site is None or str(site.account_id or "") != account_id:
                     raise CommercialNotFoundError(
                         "service.site_not_found",

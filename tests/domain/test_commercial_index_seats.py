@@ -106,6 +106,34 @@ def test_free_index_seats(tmp_path, request, backend):
     metrics = {m["key"]: m["used"] for m in summary["resource_limits"]}
     assert metrics["active_sites"] == metrics["bound_sites"] == 1
     assert metrics["vector_documents"] == metrics["media_images"] == 1
+    for target in (media, "derived"):
+        with pytest.raises(CommercialPermissionError, match="Site unavailable"):
+            service.provision_site(
+                account_id=account, site_id=target, name="Wrong", status="active"
+            )
+        with pytest.raises(CommercialPermissionError, match="Site unavailable"):
+            service.activate_site(target)
+        with pytest.raises(CommercialPermissionError, match="Site unavailable"):
+            service.issue_site_key(
+                site_id=target,
+                key_id=None,
+                secret=None,
+                scopes=["runtime:read"],
+                label="test",
+                expires_at=None,
+            )
+    service.provision_site(account_id=account, site_id="main", name="WP", status="active")
+    with get_session(url) as db:
+        assert db.get(Site, media).metadata_json == {"media_source_site": "main"}
+        assert db.get(Site, "derived").metadata_json == {
+            "article_source_site": "main",
+            "digest": "digest",
+        }
+        assert db.get(ServiceSetting, media).enabled
+        assert not db.get(ServiceSetting, reader_key("main")).enabled
+        for model in (SiteApiKey, SiteAccountBinding):
+            assert not db.query(model).filter(model.site_id.in_([media, "derived"])).count()
+        assert CommercialSiteQueries(db).count_sites() == 1
     with pytest.raises(CommercialPermissionError) as exc:
         service.provision_site(
             account_id=account,
