@@ -407,6 +407,7 @@ export interface PortalAccountEntitlements {
     };
     resource_limits?: Array<{
       key?: string;
+      limit_source?: string;
       used?: number;
       limit?: number;
       remaining?: number;

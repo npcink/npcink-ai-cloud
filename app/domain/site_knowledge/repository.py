@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy import case, delete, func, select, tuple_, update
 from sqlalchemy.orm import Session, defer
 
+from app.core.db import begin_sqlite_write
 from app.core.models import Account, RunRecord, Site, SiteKnowledgeChunk, SiteKnowledgeDocument
 from app.domain.site_knowledge.contracts import SITE_KNOWLEDGE_STALE_POST_STATUS
 
@@ -361,6 +362,24 @@ class SiteKnowledgeRepository:
                 )
             )
         self.session.flush()
+
+    def site_storage(self, source: str, *, lock: bool = False) -> tuple[int, int]:
+        """Count physical rows, not search results. Never use these IDs to widen reads."""
+        if lock:
+            begin_sqlite_write(self.session)
+        owner = select(Site.account_id).where(Site.site_id == source)
+        account = self.session.scalar(owner.with_for_update() if lock else owner)
+        ids = [source]
+        if account:
+            ids.extend(self.session.scalars(select(Site.site_id).where(
+                Site.account_id == account,
+                (Site.metadata_json["article_source_site"].as_string() == source)
+                | (Site.metadata_json["media_source_site"].as_string() == source),
+            )))
+        docs = select(func.count()).where(SiteKnowledgeDocument.site_id.in_(ids))
+        chunks = select(func.count()).where(SiteKnowledgeChunk.site_id.in_(ids))
+        statement = select(docs.scalar_subquery(), chunks.scalar_subquery())
+        return self.session.execute(statement).one()._tuple()
 
     def count_documents(self, site_id: str) -> int:
         return int(

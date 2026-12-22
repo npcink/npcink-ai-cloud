@@ -63,6 +63,7 @@ from app.domain.commercial.plan_catalog import (
     DEFAULT_FREE_PLAN_VERSION_ID,
     DEFAULT_PLAN_TIER_ID,
     PLAN_TIER_REGISTRY,
+    STANDARD_PLANS,
     public_runtime_limits,
 )
 from app.domain.commercial.provider_cost import (
@@ -336,10 +337,12 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                     f"on plan version '{label_conflict.plan_version_id}'"
                 ),
             )
-        if plan_id in {"free", "plus", "pro"}:
+        if plan_id in STANDARD_PLANS:
             limits = public_runtime_limits()
             concurrency_json = cast(dict[str, object], limits.pop("concurrency_template"))
             metadata_json = {**(metadata_json or {}), **limits}
+            metadata_json.pop("max_vector_documents", None)
+            metadata_json.pop("max_media_images", None)
         plan_version = repository.upsert_plan_version(
             plan_version_id=plan_version_id,
             plan_id=plan_id,
@@ -1563,8 +1566,6 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                 "package_alias": str(baseline.get("package_alias") or "Free"),
                 "plan_kind": DEFAULT_FREE_PLAN_KIND,
                 "site_limit": self._coerce_int(baseline.get("site_limit")),
-                "max_vector_documents": self._coerce_int(baseline.get("max_vector_documents")),
-                "max_media_images": self._coerce_int(baseline.get("max_media_images")),
                 "monthly_included_points": self._coerce_int(
                     baseline.get("monthly_included_points")
                 ),
@@ -1654,8 +1655,8 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                     baseline.get("monthly_included_points")
                 ),
                 "site_limit": self._coerce_int(baseline.get("site_limit")),
-                "max_vector_documents": self._coerce_int(baseline.get("max_vector_documents")),
-                "max_media_images": self._coerce_int(baseline.get("max_media_images")),
+                **{key: baseline[key] for key in ("max_vector_documents", "max_media_images")
+                   if key in baseline},
                 "max_batch_items": self._coerce_int(baseline.get("max_batch_items")),
                 "nightly_inspection_runs_per_period": self._coerce_int(
                     baseline.get("nightly_inspection_runs_per_period")
@@ -2514,6 +2515,8 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
         snapshot: object | None,
         plan_version: object | None,
     ) -> int:
+        if getattr(plan_version, "plan_id", None) in STANDARD_PLANS:
+            return 0  # Historical standard versions keep their raw metadata, not a live cap.
         metadata: dict[str, object] = {}
         plan_metadata = getattr(plan_version, "metadata_json", None)
         if isinstance(plan_metadata, dict):
@@ -2529,6 +2532,8 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
         snapshot: object | None,
         plan_version: object | None,
     ) -> int | None:
+        if getattr(plan_version, "plan_id", None) in STANDARD_PLANS:
+            return 0  # Historical standard versions keep their raw metadata, not a live cap.
         metadata: dict[str, object] = {}
         plan_metadata = getattr(plan_version, "metadata_json", None)
         if isinstance(plan_metadata, dict):

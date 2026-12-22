@@ -16,6 +16,7 @@ type TranslateFn = (key: string, params?: Record<string, string>, fallback?: str
 type QuotaSummary = NonNullable<Entitlements['quota_summary']>;
 type QuotaResource = NonNullable<QuotaSummary['resource_limits']>[number];
 type EntitlementMetric = {
+  limit_source?: string;
   key?: string;
   used?: number;
   limit?: number;
@@ -165,7 +166,9 @@ export function PortalEntitlementUsage({
   }, [siteKnowledgeUsageByType, t]);
   const unlimitedLabel = t('common.unlimited', {}, 'Unlimited');
   const metrics = normalizeMetrics(quotaSummary);
-  const knowledgeCapacityDetail = t(
+  const siteScoped = metrics.some((metric) => metric.limit_source === 'per_site');
+  const perSiteLabel = t('knowledge.per_site');
+  const knowledgeCapacityDetail = siteScoped ? t('knowledge.maintenance') : t(
     'portal.usage.knowledge_capacity_detail',
     {},
     'Saved text and images have separate capacities that do not reset monthly. AI work uses execution allowances separately.',
@@ -177,7 +180,7 @@ export function PortalEntitlementUsage({
     'These are the main rights included in the current package.'
   );
 
-  const sharedQuotaNote = t(
+  const sharedQuotaNote = siteScoped ? t('knowledge.separate') : t(
     'portal.billing.account_shared_quota_note',
     {},
     'Site and knowledge limits are shared by every site on this account.'
@@ -313,7 +316,8 @@ export function PortalEntitlementUsage({
                   const creditDenomLabel = formatQuotaValue(creditDenom, { unlimited: false, unlimitedLabel });
                   const creditAvailableLabel = formatQuotaValue(creditAvailable, { unlimited: false, unlimitedLabel });
                   const remainingPrefix = t('portal.usage.remaining_ai_credits', {}, 'Remaining');
-                  const secondaryStat = exceeded > 0
+                  const perSite = isKnowledge && metric.limit_source === 'per_site';
+                  const secondaryStat = perSite ? perSiteLabel : exceeded > 0
                     ? t(
                         'portal.usage.exceeded_label',
                         { count: formatNumber(Math.round(exceeded)) },
@@ -322,7 +326,9 @@ export function PortalEntitlementUsage({
                     : (isCredit
                       ? `${remainingPrefix}: ${creditAvailableLabel}`
                       : `${remainingPrefix}: ${remainingLabel}`);
-                  const tileLabel = resourceLabel(key, t);
+                  const tileLabel = perSite
+                    ? t(key === 'media_images' ? 'knowledge.images' : 'knowledge.documents')
+                    : resourceLabel(key, t);
                   const barRatio = isCredit ? creditPeriodRatio : ratio;
                   const showProgressBar = isCredit || !unlimited;
 
@@ -415,7 +421,7 @@ export function PortalEntitlementUsage({
                         ) : (
                           <p className="text-xl font-semibold tracking-tight text-slate-950 dark:text-white">
                             {usedLabel}
-                            <span className="text-base font-normal text-slate-500"> / {limitLabel}</span>
+                            {!perSite && <span className="text-base font-normal text-slate-500"> / {limitLabel}</span>}
                           </p>
                         )}
                         {secondaryStat ? (
@@ -497,6 +503,7 @@ export function PortalEntitlementUsage({
         const breakdownFetchable = KNOWLEDGE_SITE_BREAKDOWN_FETCHABLE.has(breakdownKey);
         const siteKnowledgeUsage = siteKnowledgeUsageByType[breakdownKey] || null;
         const breakdownMetric = metrics.find((metric) => String(metric.key || '') === breakdownKey);
+        const perSite = breakdownMetric?.limit_source === 'per_site';
         const fallbackUsed = Math.max(0, Math.round(Number(breakdownMetric?.used || 0)));
         const fallbackLimit = Math.max(0, Math.round(Number(breakdownMetric?.limit || 0)));
         // Prefer the quota flag for non-fetchable types; text payload may also carry indexed_document_limit.
@@ -575,9 +582,9 @@ export function PortalEntitlementUsage({
                       </dd>
                     </div>
                     <div className="rounded-xl bg-slate-50 px-4 py-3 dark:bg-slate-900">
-                      <dt className="text-xs text-slate-500">{t('portal.usage.site_knowledge_limit_label', {}, 'Package limit')}</dt>
+                      <dt className="text-xs text-slate-500">{perSite ? t('common.limit') : t('portal.usage.site_knowledge_limit_label', {}, 'Package limit')}</dt>
                       <dd className="mt-1 text-lg font-semibold text-slate-950 dark:text-white">
-                        {totalUnlimited
+                        {perSite ? perSiteLabel : totalUnlimited
                           ? t('common.unlimited', {}, 'Unlimited')
                           : formatNumber(totalLimit)}
                       </dd>

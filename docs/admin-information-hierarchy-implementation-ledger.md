@@ -3704,3 +3704,7 @@ PC 夹具：`admin-runtime-profiles-workspace` 默认组（1440、1056）、用�
 - 按需：分组、逐条事件、运行链接、快照翻页，统计参考可看全部上报或技术验证。旧看板书签转至全部记录，保留插件、站点和短时段，不转发外部跳转参数。
 - 技术证据：只读 `diagnostics events --dataset plugins`。没有扩大权限。删除重复：独立页、排行和趋势、错误弹窗、人工处置、两个专属接口；插件记录不再并发请求运行统计。门户不再受旧人工状态遮挡。
 - 本地模拟 PC 验证：13 项定向 Playwright 通过，含 `admin-navigation.spec.ts` 的 `records-1440.png`、`records-1056.png`（复核站点、3 天窗口与过滤范围）、历史分页快照、来源失败与重试、三项导航及旧书签。未改截图基线，不代表 119 或人工验收。
+
+### 2026-12-22｜账户额度详情：标准知识库按站限制（本地）
+
+常显：原资源短比较表内保留已用、按站点限制、状态；按需：原额度详情和 Portal 分站明细；技术证据：商业账户 `quota-summary` 的 `limit_source`，不扩大诊断 CLI；去重：账户无共享上限时不再把知识库写成「无限」或计算虚假的账户剩余。非标准旧口径保留。`admin-customer-operations-clarity.spec.ts` 和 `portal-quota-recovery.spec.ts` 的 per-site 数据夹具在 1056/1440 PC 验证，截图 `account-index-*`、`site-usage-*`、`site-breakdown-*`。局部用量展示，未扩大为全后台扫描、共享环境或人工验收。

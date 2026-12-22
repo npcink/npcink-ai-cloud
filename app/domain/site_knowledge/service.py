@@ -477,7 +477,8 @@ class SiteKnowledgeService:
         skipped_due_to_quota = 0
         unchanged_documents = 0
         processed_documents = 0
-        site_document_count = self.repository.count_documents(site_id)
+        source_site = self.budget_run.site_id if article_change and self.budget_run else site_id
+        site_document_count, site_chunk_count = self.repository.site_storage(source_site)
         account_document_count = (
             self.repository.count_documents_for_account(
                 self.account_id,
@@ -496,7 +497,6 @@ class SiteKnowledgeService:
             else None
         )
         account_media_image_limit = int(self.account_media_image_limit or 0)
-        site_chunk_count = self.repository.count_chunks(site_id)
         remaining_run_documents = int(self.settings.site_knowledge_max_sync_documents_per_run)
         remaining_run_chunks = int(self.settings.site_knowledge_max_sync_chunks_per_run)
         if pending is not None:
@@ -551,7 +551,8 @@ class SiteKnowledgeService:
                 source_id=source_id,
             )
             if (
-                ((incremental_media_refresh and source_type == "media")
+                ((pending is not None and source_type == "post")
+                 or (incremental_media_refresh and source_type == "media")
                  or (article_change and source_type == "post"))
                 and existing_document
                 and self.repository.document_content_hash(
@@ -621,7 +622,7 @@ class SiteKnowledgeService:
             allowed_chunks = min(
                 MAX_CHUNKS_PER_DOCUMENT,
                 remaining_run_chunks,
-                max(0, available_site_chunks),
+                max(existing_chunks, available_site_chunks),
             )
             if allowed_chunks <= 0:
                 skipped_documents += 1
@@ -645,6 +646,13 @@ class SiteKnowledgeService:
                 chunks
             ):
                 quota_limited = True
+                if existing_document:
+                    # Never replace a complete source with a prefix just to fit the quota.
+                    accepted_documents -= 1
+                    skipped_documents += 1
+                    skipped_due_to_quota += 1
+                    processed_documents += 1
+                    continue
             document_truncated = (
                 bool(normalized.get("content_truncated"))
                 or bool(normalized.get("delivery_truncated"))
@@ -699,6 +707,27 @@ class SiteKnowledgeService:
                     source_id=source_id,
                 )
                 if not existing_document and account_media_image_count >= account_media_image_limit:
+                    accepted_documents -= 1
+                    skipped_documents += 1
+                    skipped_due_to_quota += 1
+                    quota_limited = True
+                    processed_documents += 1
+                    continue
+            if pending is None:
+                # A progress callback may have committed since admission. Recheck before
+                # either backend is changed, serializing with the isolated media writer.
+                live_docs, live_chunks = self.repository.site_storage(source_site, lock=True)
+                live_existing = self.repository.document_exists(
+                    site_id=site_id, source_type=source_type, source_id=source_id,
+                )
+                live_size = self.repository.count_chunks_for_source(
+                    site_id=site_id, source_type=source_type, source_id=source_id,
+                )
+                doc_limit = self.settings.site_knowledge_max_indexed_documents_per_site
+                if (not live_existing and live_docs >= doc_limit
+                        or live_chunks + len(chunks) - live_size > max(
+                            live_chunks, self.settings.site_knowledge_max_indexed_chunks_per_site
+                        )):
                     accepted_documents -= 1
                     skipped_documents += 1
                     skipped_due_to_quota += 1
@@ -840,6 +869,7 @@ class SiteKnowledgeService:
         )
         self._emit_sync_progress(**progress)
 
+        stored_docs, stored_chunks = self.repository.site_storage(source_site)
         return self._sync_response(
             status="completed",
             run_id=run_id,
@@ -855,8 +885,8 @@ class SiteKnowledgeService:
             deleted_entries=deleted_entries,
             progress=progress,
             quota=self._quota_snapshot(
-                indexed_posts=self.repository.count_documents(site_id),
-                indexed_chunks=self.repository.count_chunks(site_id),
+                indexed_posts=stored_docs,
+                indexed_chunks=stored_chunks,
                 skipped_documents=skipped_documents,
                 skipped_due_to_quota=skipped_due_to_quota,
             ),
@@ -908,9 +938,10 @@ class SiteKnowledgeService:
             "source_type_coverage": {},
             "comments_enabled": bool(self.settings.site_knowledge_comments_enabled),
         }
+        stored_docs, stored_chunks = self.repository.site_storage(site_id)
         coverage["quota"] = self._quota_snapshot(
-            indexed_posts=indexed_posts,
-            indexed_chunks=indexed_chunks,
+            indexed_posts=stored_docs,
+            indexed_chunks=stored_chunks,
         )
         if include_coverage:
             # A ratio needs the WordPress-side total as denominator.  Returning
@@ -1420,13 +1451,18 @@ class SiteKnowledgeService:
         )
         self._require_sql_authority()
         self._require_embedding_pricing()
+        source = run.site_id
+        before_docs, before_chunks = self.repository.site_storage(source, lock=True)
         for document in pending:
             self.repository.upsert_document_with_chunks(**document)
+        after_docs, after_chunks = self.repository.site_storage(source)
         if (
-            self.repository.count_documents(site_id)
-            > self.settings.site_knowledge_max_indexed_documents_per_site
-            or self.repository.count_chunks(site_id)
-            > self.settings.site_knowledge_max_indexed_chunks_per_site
+            after_docs > max(
+                before_docs, self.settings.site_knowledge_max_indexed_documents_per_site
+            )
+            or after_chunks > max(
+                before_chunks, self.settings.site_knowledge_max_indexed_chunks_per_site
+            )
             or (
                 self.account_vector_document_limit
                 and self.repository.count_documents_for_account(

@@ -92,6 +92,7 @@ from app.domain.commercial.mixins._billing_mixin import (
     SHADOW_PRICING_TARIFF_REGISTRY,
     SHADOW_PRICING_TARIFF_VERSION,
 )
+from app.domain.commercial.plan_catalog import STANDARD_PLANS
 from app.domain.commercial.provider_cost import cny_cost_from_calls
 from app.domain.portal_sessions.service import lock_login_scope, lock_login_scopes
 from app.domain.runtime.provider_budget import ProviderBudgetService
@@ -2340,6 +2341,8 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
         )
         credit_status = self._quota_status(used=credit_used, limit=ai_credit_limit)
 
+        per_site = getattr(plan_version, "plan_id", None) in STANDARD_PLANS
+        scope: dict[str, object] | None = {"limit_source": "per_site"} if per_site else None
         resource_limits = [
             self._quota_metric(
                 key="bound_sites",
@@ -2382,6 +2385,7 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
                 label="Vector indexed articles",
                 used=indexed_document_count,
                 limit=vector_document_limit,
+                extra=scope,
                 unit="document",
             ),
             self._quota_metric(
@@ -2389,13 +2393,15 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
                 label="Media images",
                 used=indexed_media_image_count,
                 limit=media_image_limit,
+                extra=scope,
                 unit="image",
             ),
             self._quota_metric(
                 key="vector_chunks",
                 label="Vector indexed chunks",
                 used=indexed_chunk_count,
-                limit=site_count
+                extra=scope,
+                limit=0 if per_site else site_count
                 * max(
                     0,
                     int(self.settings.site_knowledge_max_indexed_chunks_per_site),

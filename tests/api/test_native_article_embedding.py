@@ -11,6 +11,7 @@ from app.core.models import (
     ProviderBudgetClaim,
     ProviderCallRecord,
     ProviderConnection,
+    RunRecord,
     ServiceSetting,
     UsageMeterEvent,
 )
@@ -203,6 +204,44 @@ def test_signed_article_vl(pilot, mode):
                 select(UsageMeterEvent.quantity).where(UsageMeterEvent.meter_key == "cost_cny")
             )
         ) == pytest.approx([0.0000035] * len(sent))
+
+
+@pytest.mark.parametrize(
+    "source", ["admin_start", "admin_rebuild", "change_bridge", "admin_continue"]
+)
+def test_authorized_historical_refresh_requires_explicit_continue(pilot, monkeypatch, source):
+    from decimal import Decimal
+
+    from app.adapters.providers.registry import resolve_execution_provider_adapters
+    from app.domain.site_knowledge import index_budget
+
+    url, settings, queue, client, grant, sent = pilot
+    monkeypatch.setattr(index_budget, "INITIAL", Decimal("0"))
+    payload = safe(_sync_payload())
+    payload["input"]["operation_source"] = source
+    result = _execute(client, payload, idempotency_key="source-test")
+    assert result["json"]["data"]["status"] == "queued", result
+    worker = RuntimeService(
+        url,
+        settings=settings,
+        providers=resolve_execution_provider_adapters(settings),
+        runtime_queue=queue,
+        article_embedding_grant=grant,
+    )
+    outcome = worker.process_next_queued_run(timeout_seconds=0)
+    with get_session(url) as db:
+        claims = (
+            db.query(ProviderBudgetClaim)
+            .filter(ProviderBudgetClaim.index_site_id.is_not(None))
+            .all()
+        )
+        if source == "admin_continue":
+            assert outcome["status"] == "succeeded" and sent and claims
+            assert all(c.index_bucket == "monthly" for c in claims)
+        else:
+            assert outcome["status"] == "failed" and not sent and not claims
+            run = db.get(RunRecord, result["json"]["data"]["run_id"])
+            assert run.error_code == "site_knowledge.index_budget_exhausted"
 
 
 @pytest.mark.parametrize(

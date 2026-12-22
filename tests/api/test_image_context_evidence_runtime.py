@@ -22,16 +22,13 @@ from app.api.main import create_app
 from app.core.config import Settings
 from app.core.db import get_session, init_schema
 from app.core.models import (
-    AccountSubscription,
     CatalogModel,
     CreditLedgerEntry,
     MediaArtifact,
-    PlanVersion,
     ProviderBudgetClaim,
     ProviderCallRecord,
     RunRecord,
     ServiceSetting,
-    Site,
     SiteKnowledgeDocument,
     UsageMeterEvent,
 )
@@ -337,25 +334,6 @@ def _set_media_recognition_policy(
         session.commit()
 
 
-def _set_media_image_limit(database_url: str, limit: int) -> None:
-    with get_session(database_url) as session:
-        site = session.get(Site, "site_alpha")
-        assert site is not None
-        subscription = session.scalar(
-            select(AccountSubscription)
-            .where(AccountSubscription.account_id == site.account_id)
-            .order_by(AccountSubscription.created_at.desc())
-        )
-        assert subscription is not None
-        plan_version = session.get(PlanVersion, subscription.plan_version_id)
-        assert plan_version is not None
-        plan_version.metadata_json = {
-            **(plan_version.metadata_json or {}),
-            "max_media_images": limit,
-        }
-        session.commit()
-
-
 def _seed_media_document(
     database_url: str,
     *,
@@ -387,7 +365,6 @@ def _seed_media_document(
 @pytest.mark.usefixtures("background_clock")
 def test_background_media_capacity_blocks_provider_call_and_usage(tmp_path: Path) -> None:
     database_url, client, provider = _build_client(tmp_path)
-    _set_media_image_limit(database_url, 1)
     _seed_media_document(database_url, attachment_id=999)
     _set_media_recognition_policy(
         database_url,
@@ -406,7 +383,9 @@ def test_background_media_capacity_blocks_provider_call_and_usage(tmp_path: Path
     run_id = response.json()["data"]["run_id"]
     worker = RuntimeService(
         database_url,
-        settings=_settings(tmp_path, database_url),
+        settings=_settings(tmp_path, database_url).model_copy(
+            update={"site_knowledge_max_indexed_documents_per_site": 1}
+        ),
         providers={provider.provider_id: provider},
     )
 
@@ -432,7 +411,6 @@ def test_background_media_capacity_blocks_provider_call_and_usage(tmp_path: Path
 @pytest.mark.usefixtures("background_clock")
 def test_background_media_capacity_allows_existing_image_refresh(tmp_path: Path) -> None:
     database_url, client, provider = _build_client(tmp_path)
-    _set_media_image_limit(database_url, 1)
     _seed_media_document(database_url, attachment_id=101)
     _set_media_recognition_policy(
         database_url,
@@ -450,7 +428,9 @@ def test_background_media_capacity_allows_existing_image_refresh(tmp_path: Path)
     run_id = response.json()["data"]["run_id"]
     worker = RuntimeService(
         database_url,
-        settings=_settings(tmp_path, database_url),
+        settings=_settings(tmp_path, database_url).model_copy(
+            update={"site_knowledge_max_indexed_documents_per_site": 1}
+        ),
         providers={provider.provider_id: provider},
     )
 
@@ -469,7 +449,6 @@ def test_background_media_capacity_allows_existing_image_refresh(tmp_path: Path)
 @pytest.mark.usefixtures("background_clock")
 def test_background_media_capacity_filters_batch_before_provider(tmp_path: Path) -> None:
     database_url, client, provider = _build_client(tmp_path)
-    _set_media_image_limit(database_url, 2)
     _seed_media_document(database_url, attachment_id=999)
     _set_media_recognition_policy(
         database_url,
@@ -499,7 +478,9 @@ def test_background_media_capacity_filters_batch_before_provider(tmp_path: Path)
     assert response.status_code == 200, response.json()
     worker = RuntimeService(
         database_url,
-        settings=_settings(tmp_path, database_url),
+        settings=_settings(tmp_path, database_url).model_copy(
+            update={"site_knowledge_max_indexed_documents_per_site": 2}
+        ),
         providers={provider.provider_id: provider},
     )
 

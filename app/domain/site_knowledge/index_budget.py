@@ -5,6 +5,7 @@ from decimal import Decimal
 
 from sqlalchemy import BigInteger, cast, func, select
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.adapters.providers.base import ProviderExecutionError
 from app.core.models import AccountSubscription, PlanVersion, ProviderBudgetClaim, RunRecord, Site
@@ -57,13 +58,13 @@ def attribute_index_claim(
         raise ProviderExecutionError(
             "site_knowledge.scope_invalid", "Index plan changed", retryable=False
         )
-    seats = {"free": 1, "plus": 3, "pro": 5}.get((version.metadata_json or {}).get("tier_id"), 0)
+    seats = {"free": 1, "plus": 3, "pro": 5}.get(version.plan_id)
     # Round each existing CNY value on the native grid before summing (SQLite uses REAL).
     units = cast(
         func.round(func.coalesce(claim.actual_cost, claim.reserved_cost) * SCALE), BigInteger
     )
 
-    def spent(*filters):
+    def spent(*filters: ColumnElement[bool]) -> Decimal:
         total = session.scalar(
             select(func.sum(units)).where(claim.index_site_id.is_not(None), *filters)
         )
@@ -90,7 +91,10 @@ def attribute_index_claim(
         )
     intent = (run.policy_json or {}).get(INDEX_INTENT, "initial")
     bucket = "monthly"
-    if intent in ("initial", "manual"):
+    if seats is None:
+        # Preserve negotiated limits without granting standard seats.
+        bucket = "contract"
+    elif intent in ("initial", "manual"):
         owner = session.scalar(select(claim.account_id).where(same_site, initial).limit(1))
         eligible = owner == run.account_id
         if not owner:

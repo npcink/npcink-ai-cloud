@@ -1115,6 +1115,7 @@ function AccountDetailContent() {
     return formatInteger(Math.round(Number(metric.used || 0)));
   };
   const formatQuotaMetricLimit = (metric: AccountQuotaMetric): string => {
+    if (metric.limit_source === 'per_site') return t('knowledge.per_site');
     if (metric.unlimited) {
       return unlimitedLabel;
     }
@@ -2507,7 +2508,7 @@ function AccountDetailContent() {
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   {resourceRows.map((metric) => {
                     const metricStatus = isFullSiteCapacity(metric) ? 'full' : quotaMetricDisplayStatus(metric);
-                    const remaining = metric.unlimited
+                    const remaining = metric.limit_source === 'per_site' ? '—' : metric.unlimited
                       ? unlimitedLabel
                       : metric.unit === 'cny'
                         ? formatAdminCurrency(Math.max(0, Number(metric.limit || 0) - Number(metric.used || 0)))

@@ -248,7 +248,7 @@ def execute_media(
                 is not None
             ):
                 return [attachment_id]
-            _capacity(repo, index, attachment_id, media_limit)
+            _capacity(repo, index, attachment_id, media_limit, settings)
         providers = execution_connections_by_provider(
             session.scalars(select(ProviderConnection).where(ProviderConnection.enabled.is_(True)))
         ).get("siliconflow", [])
@@ -346,7 +346,7 @@ def execute_media(
         repo = SiteKnowledgeRepository(session)
 
         if sync:
-            _capacity(repo, index, attachment_id, media_limit)
+            _capacity(repo, index, attachment_id, media_limit, settings)
             repo.upsert_document_with_chunks(
                 site_id=index.site_id,
                 post_id=attachment_id,
@@ -504,15 +504,26 @@ def _matches(run: RunRecord, policy: dict[str, Any]) -> bool:
     ) == json.dumps(policy[MEDIA], sort_keys=True)
 
 
-def _capacity(repo: SiteKnowledgeRepository, index: Site, aid: int, limit: int | None) -> None:
+def _capacity(
+    repo: SiteKnowledgeRepository, index: Site, aid: int, limit: int | None, settings: Settings,
+) -> None:
+    source = (index.metadata_json or {})["media_source_site"]
+    media_count = (repo.lock_account_and_count_documents(
+        index.account_id or "", source_type="media"
+    ) if limit and limit > 0 else 0)
+    documents, chunks = repo.site_storage(source, lock=True)
+    new = not repo.document_exists(site_id=index.site_id, source_type="media", source_id=aid)
     if (
-        limit
-        and limit > 0
-        and not repo.document_exists(site_id=index.site_id, source_type="media", source_id=aid)
+        (new and documents >= settings.site_knowledge_max_indexed_documents_per_site)
+        or (chunks >= settings.site_knowledge_max_indexed_chunks_per_site
+            and not repo.count_chunks_for_source(
+                site_id=index.site_id, source_type="media", source_id=aid,
+            ))
+        or (new and limit and limit > 0
+            and media_count >= limit)
     ):
-        _require(
-            repo.lock_account_and_count_documents(index.account_id or "", source_type="media")
-            < limit
+        raise ProviderExecutionError(
+            "site_knowledge.capacity_exhausted", "Site index capacity reached", retryable=False
         )
 
 

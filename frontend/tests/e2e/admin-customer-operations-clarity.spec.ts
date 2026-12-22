@@ -377,3 +377,18 @@ test('missing identity offers bounded refresh and a return to service status wit
   await expect(page.getByRole('link', { name: /Recheck Service status|返回服务状态复核/i })).toHaveAttribute('href', '/admin/coverage');
   expect(mutations).toEqual([]);
 });
+
+for (const width of [1056, 1440]) {
+  test(`per-site knowledge storage avoids unlimited account labels at ${width}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 980 });
+    await openQuotaScenario(page, ['vector_documents', 'media_images', 'vector_chunks'].map(key => ({
+      ...quotaResource(key, 500, 0), limit_source: 'per_site',
+    })));
+    await page.getByRole('button', { name: /View quota details|查看额度详情/i }).click();
+    const row = page.locator('[data-quota-key="media_images"]');
+    await expect(row).toContainText(/Per site|按站点限制/);
+    await expect(row).not.toContainText(/Unlimited|无限|不限/);
+    await row.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath(`account-index-${width}.png`) });
+  });
+}
