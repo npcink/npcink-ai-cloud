@@ -56,6 +56,10 @@ def reconcile(settings: Settings, snapshot: dict[str, Any]) -> dict[str, Any]:
             isinstance(snapshot.get("target_digest"), str)
             and re.fullmatch("[a-f0-9]{64}", snapshot["target_digest"])
         )
+    renew = "renew_fence" in snapshot
+    if renew:
+        fields.add("renew_fence")
+        _require(snapshot["renew_fence"] is True)
     page = snapshot.get("discovery")
     if "discovery" in snapshot:
         fields.add("discovery")
@@ -115,18 +119,38 @@ def reconcile(settings: Settings, snapshot: dict[str, Any]) -> dict[str, Any]:
         # Only a continuous first descending scan can discover older initial items.
         # Never reclassify edits, new uploads, later sweeps, or legacy populated grants.
         history: set[str] = set()
+        meta = setting.metadata_json or {}
+        cursor = meta.get("initial_scan_before")
+        first = cursor is None and not previous and "previous_generation" not in cfg
         if page is not None:
             before, after = page
-            meta = setting.metadata_json or {}
-            cursor = meta.get("initial_scan_before")
-            if cursor is None and not previous and "previous_generation" not in cfg and not before:
-                setting.metadata_json = {**meta, "initial_scan_before": after}
-            elif cursor and before == cursor:
-                history = {k for k in items.keys() - previous.keys() if after <= int(k) < before}
-                setting.metadata_json = {**meta, "initial_scan_before": after}
+            if (first and not before) or (cursor and before == cursor):
+                if cursor:
+                    history = {
+                        k for k in items.keys() - previous.keys() if after <= int(k) < before
+                    }
+                setting.metadata_json = {
+                    **meta,
+                    "initial_scan_before": after,
+                    # Only a no-op page can lose its reply without a generation proof.
+                    "initial_scan_retry": page
+                    if items == previous and after and not renew
+                    else None,
+                }
+            elif cursor or first:
+                if items != previous or renew or meta.get("initial_scan_retry") != page:
+                    setting.metadata_json = {
+                        **meta,
+                        "initial_scan_before": 0,
+                        "initial_scan_retry": None,
+                    }
+        elif cursor and items != previous:
+            setting.metadata_json = {**meta, "initial_scan_before": 0, "initial_scan_retry": None}
+        if renew:
+            _require(bool(previous) and items == previous)
         epochs = cfg.get("host_epochs", {})
         changed: set[int] = set()
-        if items != previous:
+        if items != previous or renew:
             for key, old in previous.items():
                 if items.get(key) != old:
                     changed.add(int(key))
@@ -134,8 +158,13 @@ def reconcile(settings: Settings, snapshot: dict[str, Any]) -> dict[str, Any]:
                         site_id=index.site_id, source_type="media", source_id=int(key)
                     )
             revised = host_revision(cfg, items)
-            if history:
-                revised["incremental_items"] = sorted(set(revised["incremental_items"]) - history)
+            if cursor is not None or (first and page and page[0]):
+                # Even an empty first discovery window starts the scan. Only proven
+                # older additions on its continuous tail can still be initial.
+                additions = items.keys() - previous.keys()
+                revised["incremental_items"] = sorted(
+                    (set(revised["incremental_items"]) | additions) - history
+                )
             setting.config_json = revised
             generation = setting.config_json["generation"]
             epochs = setting.config_json["host_epochs"]
