@@ -163,6 +163,26 @@ def _rank_media(scores: list[tuple[float, int]], adjusted: list[tuple[float, int
     return [i for i in ranked if i in selected]
 
 
+MEDIA_INPUT_CAP = 32768
+
+
+def image_attempt_key(cfg: dict[str, Any], key: str) -> str:
+    epoch = cfg.get("host_epochs", {}).get(key, cfg["generation"])
+    return sha256(f"{key}:{epoch}:{cfg['items'][key]}".encode()).hexdigest()
+
+
+RECOVERY_PROOF = "native_image_recovery_v1"
+
+
+def image_recovery_proof(cfg: dict[str, Any], key: str, incremental: bool) -> str:
+    # Bind all configuration except manifest-wide churn. Revocation/regrant changes
+    # the individual epoch even if the replacement JPEG is byte-identical.
+    page_fields = {"generation", "previous_generation", "host_epochs", "items", "incremental_items"}
+    stable = {k: v for k, v in cfg.items() if k not in page_fields}
+    bound = [stable, image_attempt_key(cfg, key), incremental]
+    return sha256(json.dumps(bound, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
 def _claim_image(session: Session, index: Site, cfg: dict[str, Any], aid: int) -> None:
     # Under the index/grant lock. Keep attempts outside the signed policy and
     # commit with the budget claim. An uncertain dispatch must not be retried.
@@ -170,11 +190,7 @@ def _claim_image(session: Session, index: Site, cfg: dict[str, Any], aid: int) -
     if grant is None:
         raise ProviderExecutionError("provider.invalid_request", "Missing grant", retryable=False)
     metadata = grant.metadata_json or {}
-    epochs = cfg.get("host_epochs", {})
-    keys = {
-        k: sha256(f"{k}:{epochs.get(k, cfg['generation'])}:{digest}".encode()).hexdigest()
-        for k, digest in cfg["items"].items()
-    }
+    keys = {k: image_attempt_key(cfg, k) for k in cfg["items"]}
     attempts = set(metadata.get("image_attempts_v1", [])) & set(keys.values())
     key = keys[str(aid)]
     _require(key not in attempts)
@@ -283,7 +299,7 @@ def execute_media(
             source="operator_media_" + kind,
             revision=cfg.get("revision"),
             price_input=cfg.get("query_price"),
-            max_input_tokens=32768,
+            max_input_tokens=MEDIA_INPUT_CAP,
             route=provider_connection_route(row).identity,
         )
         if sync:
@@ -595,7 +611,12 @@ def admit_media(session: Session, settings: Settings, request: RuntimeRequest) -
         aid = d.get("attachment_id", 0)
         digest = d["sha256"] if aid else sha256(d["query"].encode()).hexdigest()
         _require(not aid or cfg["items"].get(str(aid)) == digest)
-        return dict(media_policy(cfg, digest, aid)[MEDIA])
+        pin = dict(media_policy(cfg, digest, aid)[MEDIA])
+        if aid and cfg.get("host_sync_v1"):
+            pin[RECOVERY_PROOF] = image_recovery_proof(
+                cfg, str(aid), str(aid) in cfg.get("incremental_items", [])
+            )
+        return pin
     except ProviderExecutionError:
         raise RuntimeErrorBase(
             403, "site_knowledge.scope_invalid", "Media not authorized"

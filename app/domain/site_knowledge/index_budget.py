@@ -31,6 +31,15 @@ def attribute_index_claim(
     session: Session, run: RunRecord, day: ProviderBudgetClaim, amount: Decimal, now: datetime
 ) -> None:
     """Called in the dispatch savepoint under the shared index lock, before any network IO."""
+    day.index_bucket = check_index_budget(session, run, amount, now)
+    day.index_site_id = run.site_id
+    day.index_reserved_at = now
+
+
+def check_index_budget(
+    session: Session, run: RunRecord, amount: Decimal, now: datetime, *, intent: str | None = None
+) -> str:
+    """Read-only preview. Only the locked dispatch can allocate a budget bucket."""
     claim = ProviderBudgetClaim
     site = session.get(Site, run.site_id, populate_existing=True)
     sub = (
@@ -89,7 +98,8 @@ def attribute_index_claim(
         raise ProviderExecutionError(
             "site_knowledge.index_busy", "Index already running", retryable=False
         )
-    intent = (run.policy_json or {}).get(INDEX_INTENT, "initial")
+    if intent is None:
+        intent = (run.policy_json or {}).get(INDEX_INTENT, "initial")
     bucket = "monthly"
     if seats is None:
         # Preserve negotiated limits without granting standard seats.
@@ -121,6 +131,4 @@ def attribute_index_claim(
         > MONTHLY
     ):
         _deny("Monthly index budget exhausted")
-    day.index_site_id = run.site_id
-    day.index_bucket = bucket
-    day.index_reserved_at = now
+    return bucket

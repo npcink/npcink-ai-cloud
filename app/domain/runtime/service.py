@@ -744,9 +744,13 @@ class RuntimeService:
             )
             media = "media_surface" in request.input_payload
             if media:
-                merged_policy[native_media.MEDIA] = native_media.admit_media(
+                media_pin = native_media.admit_media(
                     session, self.settings, request,
                 )
+                proof = media_pin.pop(native_media.RECOVERY_PROOF, None)
+                if proof:
+                    merged_policy[native_media.RECOVERY_PROOF] = proof
+                merged_policy[native_media.MEDIA] = media_pin
             # Scope a verified shared account to one isolated site, not global Settings.
             vl = None if media else self.article_embedding_grant
             change = "index_surface" in request.input_payload
@@ -5162,6 +5166,7 @@ class RuntimeService:
     def _build_site_knowledge_policy(self, request: RuntimeRequest) -> dict[str, object]:
         policy = self._apply_runtime_controls(request.policy, request)
         policy.pop(INDEX_INTENT, None)
+        policy.pop(native_media.RECOVERY_PROOF, None)
         policy.pop(ARTICLE_SPACE, None)
         policy.pop("rerank_price_cny", None)
         policy.pop(
