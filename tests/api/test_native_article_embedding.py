@@ -72,6 +72,8 @@ def pilot(tmp_path, monkeypatch):
         data = json.loads(request.content)
         assert data["model"] == VL_MODEL
         sent.append(data["input"])
+        if data["input"].endswith(" fail-tail-fixture"):
+            raise httpx.ReadTimeout("tail fixture")
         return httpx.Response(
             200,
             json={
@@ -638,13 +640,26 @@ def test_managed_article_top_three(pilot, mode, projection, monkeypatch):
 
 @pytest.mark.parametrize("projection", [False, True])
 def test_automatic_article_lifecycle(pilot, monkeypatch, projection):
+    _article_lifecycle(pilot, monkeypatch, projection)
+
+
+@pytest.mark.parametrize("projection", [False, True])
+def test_article_segment_reuse(pilot, monkeypatch, projection):
+    _article_lifecycle(pilot, monkeypatch, projection, reuse=True)
+
+
+def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False):
     from app.domain.site_knowledge import article_projection as az
 
     projected = {}
 
     class Store:
         def upsert_chunks(self, *, site_id, chunks):
-            assert site_id == "site_beta" and len(chunks) == 1
+            assert site_id == "site_beta" and len(chunks) == (2 if reuse else 1)
+            if reuse:
+                assert all(not c["chunk_text"] and not c["title"] for c in chunks)
+                projected[123] = [c["embedding"] for c in chunks]
+                return
             row = chunks[0]
             assert len(row["embedding"]) == 4096 and not row["chunk_text"] and not row["title"]
             projected[row["post_id"]] = row["content_hash"]
@@ -751,6 +766,88 @@ def test_automatic_article_lifecycle(pilot, monkeypatch, projection):
             )
         )
         session.commit()
+    if reuse:
+        from app.domain.site_knowledge.repository import SiteKnowledgeRepository
+
+        def run(key, content, expected="succeeded"):
+            enqueue(key, content)
+            outcome = worker.process_next_queued_run(timeout_seconds=0)
+            assert outcome["status"] == expected, outcome
+            return outcome["run_id"]
+
+        prefix = "p" * 1100
+        run("first-long", prefix + " old")
+        assert len(sent) == 2
+        first = [0.0] * 4095 + [1.0]
+        with get_session(url) as session:
+            row = session.query(SiteKnowledgeChunk).filter_by(chunk_index=0).one()
+            row.embedding_json = first
+            session.commit()
+        rid = run("tail-only", prefix + " new")
+        assert len(sent) == 3 and sent[-1].endswith(" new")
+        with get_session(url) as session:
+            rows = session.query(SiteKnowledgeChunk).order_by(SiteKnowledgeChunk.chunk_index).all()
+            assert [row.chunk_text for row in rows] == [sent[0], sent[-1]]
+            assert rows[0].content_hash == rows[1].content_hash
+            vectors = [r.embedding_json for r in rows]
+            assert vectors[0] == first and vectors[1] != first
+            if projection:
+                assert projected[123] == vectors
+            assert session.query(ProviderCallRecord).filter_by(run_id=rid).count() == 1
+            assert session.query(ProviderBudgetClaim).filter_by(run_id=rid).count() == 2
+            assert session.query(UsageMeterEvent).filter_by(
+                run_id=rid, meter_key="cost_cny"
+            ).count() == 1
+            lookup = SiteKnowledgeRepository(session).article_segments
+            model = rows[0].embedding_model
+            assert not lookup("site_alpha", 123, model, 2)
+            assert not lookup("site_beta", 124, model, 2)
+            assert not lookup("site_beta", 123, "other", 2)
+            assert (1, sent[0]) not in lookup("site_beta", 123, model, 2)
+            rows[0].post_status = "private"
+            rows[1].content_hash = "wrong"
+            session.flush()
+            assert not lookup("site_beta", 123, model, 2)
+            session.rollback()
+            # A re-import can have a different legacy hash but identical chunks.
+            session.query(SiteKnowledgeDocument).update({"content_hash": "legacy"})
+            session.query(SiteKnowledgeChunk).update({"content_hash": "legacy"})
+            session.commit()
+        hit = run("all-cached", prefix + " new")
+        with get_session(url) as session:
+            assert session.query(SiteKnowledgeDocument).one().last_sync_run_id == hit
+            assert not session.query(ProviderCallRecord).filter_by(run_id=hit).count()
+            assert not session.query(ProviderBudgetClaim).filter_by(run_id=hit).count()
+            assert not session.query(UsageMeterEvent).filter_by(
+                run_id=hit, meter_key="cost_cny"
+            ).count()
+        # A bad second row must fail before paying for the changed first row.
+        for i, bad in enumerate((None, [1], ["x"] * 4096, [0.0] * 4096)):
+            with get_session(url) as session:
+                row = session.query(SiteKnowledgeChunk).filter_by(chunk_index=1).one()
+                row.embedding_json = bad
+                session.commit()
+            run(f"corrupt-{i}", "x" + prefix[1:] + " new", "failed")
+            assert len(sent) == 3
+        with get_session(url) as session:
+            row = session.query(SiteKnowledgeChunk).filter_by(chunk_index=1).one()
+            row.embedding_json = vectors[1]
+            session.commit()
+        with monkeypatch.context() as patch:
+            patch.setattr("app.domain.runtime.provider_budget.article_fence", lambda *a, **k: False)
+            run("revoked-tail", prefix + " blocked", "failed")
+        with get_session(url) as session:
+            rows = session.query(SiteKnowledgeChunk).order_by(SiteKnowledgeChunk.chunk_index).all()
+            assert [r.embedding_json for r in rows] == vectors and len(sent) == 3
+            assert rows[1].chunk_text.endswith(" new")
+        run("failed-tail", prefix + " fail-tail-fixture", "failed")
+        with get_session(url) as session:
+            assert session.query(SiteKnowledgeDocument).one().last_sync_run_id == hit
+            rows = session.query(SiteKnowledgeChunk).order_by(SiteKnowledgeChunk.chunk_index).all()
+            assert [r.embedding_json for r in rows] == vectors and len(sent) == 4
+        enqueue("remove-long")
+        process(False, 4)
+        return
     enqueue("invalid-revision", status=400, source_revision=True)
     enqueue("legacy", "test", status=400, contract_version="site_knowledge_sync.v1")
     enqueue("mismatch", status=400, withdrawn_post_ids=[124])

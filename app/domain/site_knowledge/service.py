@@ -636,6 +636,12 @@ class SiteKnowledgeService:
                 run_id=run_id,
                 ability_name=SITE_KNOWLEDGE_SYNC_ABILITY,
                 max_chunks=allowed_chunks,
+                previous=(
+                    self.repository.article_segments(
+                        site_id, source_id, VL_SPACE_ID, allowed_chunks,
+                    )
+                    if article_change and pending is not None and existing_document else None
+                ),
             )
             if not chunks:
                 failed_documents += 1
@@ -1236,6 +1242,7 @@ class SiteKnowledgeService:
         run_id: str,
         ability_name: str,
         max_chunks: int | None = None,
+        previous: dict[tuple[int, str], list[float]] | None = None,
     ) -> list[dict[str, object]]:
         if max_chunks is not None and max_chunks <= 0:
             return []
@@ -1278,17 +1285,30 @@ class SiteKnowledgeService:
             chunk_limit = max(0, min(MAX_CHUNKS_PER_DOCUMENT, int(max_chunks)))
         if chunk_limit <= 0:
             return []
+        # Check the bounded prior revision before the first paid segment. A JSON
+        # null is a damaged row, never a cache miss that authorizes another call.
+        if previous:
+            for vector in previous.values():
+                if not (
+                    isinstance(vector, list) and len(vector) == VL_DIMENSIONS
+                    and all(type(x) in (int, float) and math.isfinite(x) for x in vector)
+                    and 0 < math.hypot(*vector) < math.inf
+                ):
+                    raise SiteKnowledgeBackendError(
+                        "site_knowledge.index_not_ready", "Invalid stored article vector"
+                    )
         start = 0
         while start < len(source_text):
             if len(chunks) >= chunk_limit:
                 break
             text = source_text[start : start + MAX_CHUNK_CHARS].strip()
             if text:
+                cached = previous.get((len(chunks), text)) if previous else None
                 chunks.append(
                     {
                         "chunk_index": len(chunks),
                         "chunk_text": text,
-                        "embedding": self._embed_text(
+                        "embedding": cached if cached is not None else self._embed_text(
                             text,
                             site_id=site_id,
                             run_id=run_id,
