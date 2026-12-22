@@ -109,6 +109,8 @@ def test_signed_search(media):
     with get_session(url) as s:
         assert not s.query(SiteKnowledgeChunk).count()
         assert s.query(ProviderBudgetClaim).filter_by(status="reconciled").count() == 4
+        attributed = s.query(ProviderBudgetClaim).filter_by(index_site_id=SITE).one()
+        assert attributed.index_bucket == "initial" and attributed.period_kind == "day"
 
 
 @pytest.mark.parametrize(
@@ -273,3 +275,25 @@ def test_withdraw_serializes_with_terminal_publication(media, monkeypatch, withd
             assert run.status == "failed" and not run.result_json and not data.get("result")
         else:
             assert run.status == "succeeded" and run.result_json == data["result"]
+
+
+def test_manual_index_only_uses_remaining_month_when_requested(media, monkeypatch):
+    from decimal import Decimal
+
+    from app.domain.site_knowledge import index_budget
+
+    client, url, sent, _ = media
+    monkeypatch.setattr(index_budget, "INITIAL", Decimal("0"))
+    request = body("index")
+    attempt = _execute(client, request, idempotency_key="initial")
+    assert attempt["json"]["data"]["status"] == "failed"
+    assert not sent
+    with get_session(url) as db:
+        assert not db.query(ProviderBudgetClaim).count()
+    request["input"]["operation_source"] = "admin_continue"
+    attempt = _execute(client, request, idempotency_key="continue", nonce="manual")
+    assert attempt["json"]["data"]["status"] == "succeeded", attempt
+    assert len(sent) == 1
+    with get_session(url) as db:
+        charged = db.query(ProviderBudgetClaim).filter_by(index_site_id=SITE).one()
+        assert charged.index_bucket == "monthly" and charged.actual_cost > 0

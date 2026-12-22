@@ -230,6 +230,7 @@ from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_SYNC_ABILITY,
     SiteKnowledgeContractViolation,
 )
+from app.domain.site_knowledge.index_budget import INDEX_INTENT
 from app.domain.site_knowledge.metrics import (
     record_site_knowledge_failure_metric,
     record_site_knowledge_run_metric,
@@ -786,6 +787,14 @@ class RuntimeService:
                 merged_policy["article_revision"] = [
                     request.input_payload["post_ids"][0], request.input_payload["source_revision"]
                 ]
+            if request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY:
+                # Only after contract, signature and isolated grant checks. Never take a bucket
+                # or an amount from request.policy. Unmarked imports are initial-only.
+                source = request.input_payload.get("operation_source")
+                if change or (not media and source == "change_bridge"):
+                    merged_policy[INDEX_INTENT] = "incremental"
+                elif source in ("admin_start", "admin_rebuild", "admin_continue"):
+                    merged_policy[INDEX_INTENT] = "manual"
             if existing is not None:
                 previous = existing.policy_json or {}
                 if media and previous.get(native_media.MEDIA) != merged_policy[native_media.MEDIA]:
@@ -5125,6 +5134,7 @@ class RuntimeService:
 
     def _build_site_knowledge_policy(self, request: RuntimeRequest) -> dict[str, object]:
         policy = self._apply_runtime_controls(request.policy, request)
+        policy.pop(INDEX_INTENT, None)
         policy.pop(ARTICLE_SPACE, None)
         policy.pop("rerank_price_cny", None)
         policy.pop(

@@ -97,6 +97,7 @@ from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_SEARCH_ABILITY,
     SITE_KNOWLEDGE_SYNC_ABILITY,
 )
+from app.domain.site_knowledge.index_budget import attribute_index_claim
 from app.domain.site_knowledge.vector_profile_contract import (
     RERANK_MODEL,
     SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
@@ -796,6 +797,10 @@ class ProviderBudgetService:
         now = self.now_factory().astimezone(UTC)
         periods = self._periods(now)
         account_provider_id = budget_account_provider_id(provider_id)
+        indexing = (provider_id == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
+                    and run.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY)
+        if indexing:
+            self._lock_dispatch(session, "site-knowledge-index-budget.v1")
 
         proposed: list[tuple[ProviderBudgetCounter, Decimal, Decimal]] = []
         for (period_kind, period_start, period_end), limit in zip(
@@ -881,6 +886,11 @@ class ProviderBudgetService:
                 account_class,
             )
         session.flush()
+        if indexing:
+            day = session.get(ProviderBudgetClaim, self._claim_id(dispatch_key, "day", quote_tag))
+            if day is None:
+                raise self._native_budget_error("missing index reservation")
+            attribute_index_claim(session, run, day, estimated_cost, now)
         return tuple(claim_ids), warning
 
     @contextmanager

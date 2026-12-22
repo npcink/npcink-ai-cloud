@@ -999,3 +999,7 @@ Qwen Token Plan、SiliconFlow 付费向量/重排本轮均未接入；重排序�
 ### 原生媒体像素（内部候选）
 
 复用唯一已启用的硅基流动执行账户与日月限额，不新增凭据。图片输入和描述查询分别核价；图片仅发送派生 JPEG。图片响应的 `prompt_tokens` 不含 `image_tokens`，故验证两项之和等于总量后只按总量计一次。文本路径不接受图片参数，未用文章报价或探测替代图片授权。离线合同 `tests/domain/test_native_media.py`，仅开发环境显式授权的签名请求可用。
+
+### 2026-12-22｜索引维护共用人民币预占（本地候选）
+
+[实施计划](site-knowledge-budget-plan.md)的站点与全平台上限是现有预占的附加条件，不修改连接、日月总额或报价。迁移 0097 为日侧记录增加可空归属列；先升级 schema 再运行新代码，已有记录不猜用途。回退先停新增索引派发，保留已标记预占历史，禁止有归属数据时降级或清理相关记录。核对 `tests/domain/test_site_index_budget.py` 和 `tests/contract/test_index_claim_scope_migration.py`；模拟结果不授权付费、并行旧实例或切库。

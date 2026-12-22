@@ -197,6 +197,7 @@ def test_signed_article_vl(pilot, mode):
         assert len(list(session.scalars(select(ProviderCallRecord)))) == len(sent)
         claims = list(session.scalars(select(ProviderBudgetClaim)))
         assert len(claims) == 2 * len(sent) and all(c.status == "reconciled" for c in claims)
+        assert [c.index_bucket for c in claims if c.index_site_id] == ["initial"] * before
         assert list(
             session.scalars(
                 select(UsageMeterEvent.quantity).where(UsageMeterEvent.meter_key == "cost_cny")
@@ -876,6 +877,7 @@ def test_automatic_article_lifecycle(pilot, monkeypatch, projection):
         assert len(calls) == len(runs) == 4 and all(r.site_id == "site_alpha" for r in runs)
         claims = session.query(ProviderBudgetClaim).all()
         assert len(claims) == 8 and all(c.status == "reconciled" for c in claims)
+        assert [c.index_bucket for c in claims if c.index_site_id] == ["monthly"] * 4
 
 
 def test_title_candidate_is_bounded_and_ordered():

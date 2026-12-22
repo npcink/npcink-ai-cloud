@@ -43,6 +43,7 @@ from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_SEARCH_ABILITY,
     SITE_KNOWLEDGE_SYNC_ABILITY,
 )
+from app.domain.site_knowledge.index_budget import INDEX_INTENT
 from app.domain.site_knowledge.repository import SiteKnowledgeRepository
 from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_VECTOR_BASE_URL,
@@ -293,6 +294,8 @@ def execute_media(
         )
         if sync:
             _claim_image(session, index, cfg, attachment_id)
+            if str(attachment_id) in cfg.get("incremental_items", []):
+                run.policy_json = {**(run.policy_json or {}), INDEX_INTENT: "incremental"}
         guard = service.native_guard()
         settle = guard.claim_media_input(session, run, quote, digest)
         session.commit()
@@ -437,6 +440,12 @@ def host_revision(cfg: dict[str, Any], items: dict[str, str]) -> dict[str, Any]:
         **cfg,
         "items": items,
         "previous_generation": previous,
+        # Only a trusted host diff can mark an update, not the artifact request itself.
+        "incremental_items": sorted(
+            k for k, digest in items.items()
+            if k in cfg.get("incremental_items", [])
+            or ((cfg["items"] or "previous_generation" in cfg) and cfg["items"].get(k) != digest)
+        ),
         "generation": generation,
         "host_epochs": {
             k: epochs.get(k, previous) if cfg["items"].get(k) == v else generation
@@ -530,6 +539,8 @@ def validate_media(request: RuntimeRequest) -> None:
     elif action == "index":
         fields.update({"attachment_id", "sha256"})
         fields.add("source_artifact_id")
+        if data.get("operation_source") == "admin_continue":
+            fields.add("operation_source")
         aid = data.get("attachment_id")
         digest = data.get("sha256")
         ref = data.get("source_artifact_id", "")
