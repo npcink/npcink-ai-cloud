@@ -84,7 +84,7 @@ from app.domain.commercial.plan_catalog import (
     DEFAULT_PLAN_TIER_ID,
     PLAN_TIER_REGISTRY,
 )
-from app.domain.commercial.site_write import lock_member_site
+from app.domain.commercial.site_write import lock_activation_site, lock_member_site
 from app.domain.service_settings import resolve_site_relink_policy
 
 WORDPRESS_ADDON_CONNECTION_PROVIDER = "wordpress_addon_connection"
@@ -791,7 +791,7 @@ class CommercialServiceSiteMixin(CommercialServiceAuditMixin):
         now = self.now_factory()
         with get_session(self.database_url) as session:
             repository = CommercialRepository(session)
-            site = lock_member_site(repository, site_id)
+            site = lock_activation_site(repository, site_id)
             if site is None:
                 raise CommercialNotFoundError(
                     "service.site_not_found",
@@ -1502,7 +1502,7 @@ class CommercialServiceSiteMixin(CommercialServiceAuditMixin):
 
         with get_session(self.database_url) as session:
             repository = CommercialRepository(session)
-            site = lock_member_site(repository, site_id)
+            site = lock_activation_site(repository, site_id)
             if site is None:
                 raise CommercialNotFoundError(
                     "service.site_not_found",

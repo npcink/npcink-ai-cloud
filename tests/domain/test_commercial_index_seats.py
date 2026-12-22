@@ -155,3 +155,38 @@ def test_free_index_seats(tmp_path, request, backend):
         )
         db.flush()
         assert CommercialSiteQueries(db).count_sites() == 3
+
+
+def test_activation_and_reprovision_share_account_lock_order(disposable_pg_schema, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from app.adapters.repositories.commercial_repository import CommercialRepository
+
+    url = disposable_pg_schema
+    init_schema(url)
+    service = CommercialService(url)
+    service.upsert_account(account_id="owner", name="Owner", bind_default_free=True)
+    site = dict(account_id="owner", site_id="main", name="WordPress")
+    service.provision_site(**site, status="provisioning")
+    locked, activation_entered = Event(), Event()
+    acquire = CommercialRepository.get_account_for_update
+
+    def interleave(repo, account_id):
+        if locked.is_set():
+            activation_entered.set()
+            return acquire(repo, account_id)
+        account = acquire(repo, account_id)
+        locked.set()
+        assert activation_entered.wait(10)
+        return account
+
+    monkeypatch.setattr(CommercialRepository, "get_account_for_update", interleave)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        provision = pool.submit(service.provision_site, **site, status="active")
+        assert locked.wait(10)
+        activation = pool.submit(service.activate_site, "main")
+        provision.result(timeout=15)
+        activation.result(timeout=15)
+    with get_session(url) as db:
+        assert CommercialSiteQueries(db).count_sites(status="active") == 1

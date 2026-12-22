@@ -68,6 +68,9 @@ class CommercialAccountSiteRepository(
         self.session.flush()
         return account
 
+    def site_owner_id(self, site_id: str) -> str | None:
+        return self.session.scalar(select(Site.account_id).where(Site.site_id == site_id))
+
     def get_site_for_update(self, site_id: str) -> Site | None:
         return self.session.scalar(select(Site).where(Site.site_id == site_id).with_for_update())
 
