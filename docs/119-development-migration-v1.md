@@ -4,6 +4,7 @@
 
 **已切换：M5 `http://127.0.0.1:18010` → 119。** M5 负责代码与 Git，119 跑 Cloud 和[隔离 Ollama](119-model-retirement.md)，M4 已退役。开发数据以 119 为准，不重启旧 M4 Cloud，不复跑旧演练脚本。Cloudflare 已放弃。
 
+- [119 重建与数据恢复](119-recovery.md) — 空环境、快照覆盖、旧模型配置风险及验证顺序
 - 切换时前后端均为 `88dbfc0d`（基线 `3a8a5449`）。实时版本用 `pnpm run dev119:status`，不是工作区实时挂载。仅使用指向 `scripts/cloud119.py` 的新命令；缺少此脚本的旧工作树不能同步，勿改用 M4 或旧演练命令。
 - M5：`curl --noproxy '*' -fsS http://127.0.0.1:18010/api/health`。核对前后端 revision 和状态；隧道为 `com.npcink.cloud-119-dev-tunnel`。WordPress 使用 119 的本机转发入口 `http://127.0.0.1:18020`，先用 `wp119 option get home` 核对。Cloud 同步不接管 WordPress 调度或索引。
 - 119：按[共享机限制](119-rootless-development-pilot-v1.md)使用专用身份，`cd ~/npcink/dev119 && docker --context rootless compose -f model.yml -f cloud.json ps`。只查状态，勿打印 `cloud.json`、完整 config 或环境。正式项目 `npcink-cloud-119-dev` 共 9 个服务，无发布端口；`egress` 是普通出站网络，不是域名白名单。`model` 已替换为断网小模型，旧代理健康检查不再适用。

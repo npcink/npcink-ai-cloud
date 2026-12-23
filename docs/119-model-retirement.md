@@ -28,3 +28,9 @@ docker --context rootless exec npcink-cloud-119-dev-model-1 /usr/bin/timeout 60 
 ```
 
 要验证 Cloud 连接器的成功与失败路径，另开会话按[隔离测试手册](119-ollama-smoke.md)执行，不要持有外层锁。正常开发无需每次跑两套测试。
+
+## 旧连接复核：保留，不可当作在线供应商
+
+119 开发库只读检查：`ollama_m4_embedding` 仍 enabled/ready；`embed.default` 保存的候选数为 **1**，指向旧 M4 8B 多模态向量实例。管理预检虽为 warning、无未覆盖 profile，但同类能力不等于候选已绑定，更不等于向量空间兼容。[专用校验](../app/domain/site_knowledge/vector_profile_contract.py)和[运行投影](../app/domain/provider_connections/runtime_settings.py)还会读取此配置。合规设置命中的是第三方说明草稿，不是另一个路由。未改数据库、报价或调用记录。旧地址不可达，无法据此认定其他检索路径也停用。
+
+只有确认该 profile 无消费者并另获授权退役绑定，或完成同空间替代验证后，再通过连接管理的更新保护停用，重查实际候选、失败路径与历史记录。禁止直接删行、拿 0.5B 文本模型代替向量、自动转付费或借恢复重建索引。配置恢复时先查[重建顺序](119-recovery.md)，旧快照可能带回代理。
