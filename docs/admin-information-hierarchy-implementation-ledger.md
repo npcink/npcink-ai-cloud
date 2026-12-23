@@ -3708,3 +3708,7 @@ PC 夹具：`admin-runtime-profiles-workspace` 默认组（1440、1056）、用�
 ### 2026-12-22｜账户额度详情：标准知识库按站限制（本地）
 
 常显：原资源短比较表内保留已用、按站点限制、状态；按需：原额度详情和 Portal 分站明细；技术证据：商业账户 `quota-summary` 的 `limit_source`，不扩大诊断 CLI；去重：账户无共享上限时不再把知识库写成「无限」或计算虚假的账户剩余。非标准旧口径保留。`admin-customer-operations-clarity.spec.ts` 和 `portal-quota-recovery.spec.ts` 的 per-site 数据夹具在 1056/1440 PC 验证，截图 `account-index-*`、`site-usage-*`、`site-breakdown-*`。局部用量展示，未扩大为全后台扫描、共享环境或人工验收。
+
+### 2026-12-23 · `/admin/plans` 退役巡检额度（独立审查 F1）
+
+主线候选 `3c16bd42` 和 119 Web `710a4b40`：标准套餐卡片调用 `localizeUsageBand`，`admin-plan-copy.ts` 的默认值及 `i18n.ts` 英中翻译覆盖正确的后端 `usage_band`，仍宣传 Pro 30 / Agency 150 次夜间巡检。无对应可执行权益，会误导配置。常显：原套餐目录不变；按需：保留原标准套餐入口和月积分 10,000 / 150,000；技术证据：真实用量与账本仍在原处；删除重复：撤销三处来源的过期次数说明，不新增入口。计划验证两语言、无翻译回退和 PC 展开。不修改价格或计费。异常时回退配套 Web；只有新商业权益与执行路径均获批准才重开，不从旧译文恢复。
