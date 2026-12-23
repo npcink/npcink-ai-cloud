@@ -1,0 +1,234 @@
+// No network or live grants. Exercise the actual routing module with a private directory.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'edge-'));
+const source = fs.readFileSync(new URL('../../deploy/wp119/articles.js', import.meta.url), 'utf8');
+const code = source
+  .replace('/run/wp119-selector/', dir + '/')
+  .replace("from 'fs'", "from 'node:fs'")
+  .replace("from 'crypto'", "from 'node:crypto'");
+const edge = (await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))).default;
+const uuid = 'aaaaaaa1-0000-4000-8000-bbbbbbbbbbbb',
+  sha = 'a'.repeat(64);
+const site = {
+  'X-Npcink-Site-Id': 'site_127-0-0-1_p18020',
+  'X-Npcink-Key-Id': 'fixture',
+  'X-Npcink-Timestamp': '1',
+  'X-Npcink-Signature': 'fixture'
+};
+const headers = {
+  ...site,
+  'Content-Type': 'application/json',
+  'X-Npcink-Nonce': 'nonce',
+  'Idempotency-Key': 'article_' + uuid
+};
+const posture = { write_posture: 'suggestion_only', direct_wordpress_write: false };
+const base = {
+  ability_name: 'npcink-cloud/site-knowledge-search',
+  contract_version: 'site_knowledge_search.v1',
+  execution_pattern: 'inline',
+  data_classification: 'public_site_content',
+  storage_mode: 'result_only',
+  retention_ttl: 86400,
+  timeout_seconds: 20,
+  retry_max: 0,
+  policy: { allow_fallback: false }
+};
+const search = {
+  ...base,
+  input: {
+    ...posture,
+    contract_version: base.contract_version,
+    search_surface: 'wordpress_native_articles_v1',
+    query: 'test',
+    intent: 'site_search',
+    result_granularity: 'document',
+    max_results: 5,
+    filters: { post_types: ['post'], source_types: ['post'], status: ['publish'] }
+  }
+};
+const sync = {
+  ...base,
+  ability_name: 'npcink-cloud/site-knowledge-sync',
+  contract_version: 'site_knowledge_sync.v1',
+  execution_pattern: 'whole_run_offload',
+  timeout_seconds: 60
+};
+const change = {
+  ...sync,
+  input: {
+    ...posture,
+    contract_version: 'native_article_change.v1',
+    index_surface: search.input.search_surface,
+    source_revision: 1,
+    sync_mode: 'refresh',
+    post_ids: [2],
+    documents: [],
+    withdrawn_post_ids: [2]
+  }
+};
+const media = {
+  ...base,
+  data_classification: 'internal',
+  input: { ...posture, media_surface: 'wordpress_native_media_v1', action: 'search', query: 'test' }
+};
+const cleanup = {
+  ...sync,
+  policy: { allow_fallback: true },
+  input: {
+    ...posture,
+    contract_version: sync.contract_version,
+    source_items: [{ source_id: 1, source_type: 'media' }],
+    sync_mode: 'delete'
+  }
+};
+const status = {
+  ...base,
+  ability_name: 'npcink-cloud/site-knowledge-status',
+  contract_version: 'site_knowledge_status.v1',
+  input: {
+    ...posture,
+    contract_version: 'site_knowledge_status.v1',
+    source_items: cleanup.input.source_items
+  }
+};
+delete status.policy;
+delete status.retention_ttl;
+const selector = {
+  ...base,
+  ability_name: 'npcink-toolbox/ai-content-support',
+  contract_version: 'hosted_ai_content_support.v1',
+  profile_id: 'text.ai',
+  execution_kind: 'text',
+  storage_mode: 'no_store',
+  retention_ttl: 0,
+  data_classification: 'pii',
+  timeout_seconds: 15,
+  input: {
+    params: { temperature: 0, max_tokens: 600 },
+    messages: [
+      { role: 'system', content: 'fixture' },
+      {
+        role: 'user',
+        content: JSON.stringify({ question: '检查', observation: { reference: 'article_' + uuid } })
+      }
+    ]
+  }
+};
+let checks = 0;
+function check(p, expected, key = headers['Idempotency-Key'], extra = {}, overrides = {}) {
+  const requestText = JSON.stringify(p);
+  const r = {
+    method: 'POST',
+    variables: { request_uri: '/v1/runtime/execute' },
+    headersIn: { ...headers, 'Idempotency-Key': key, ...extra },
+    requestText,
+    requestBuffer: Buffer.from(requestText),
+    return: (v) => v,
+    internalRedirect: (v) => v,
+    ...overrides
+  };
+  assert.equal(edge.gate(r), expected ? '@native_article_checked' : 403);
+  assert.equal(r.requestText, requestText);
+  checks++;
+}
+try {
+  for (const [p, k] of [
+    [search],
+    [change],
+    [
+      {
+        ...change,
+        input: {
+          ...change.input,
+          withdrawn_post_ids: [],
+          documents: [
+            { post_id: 2, post_type: 'post', post_status: 'publish', title: 'test', content_excerpt: 'test' }
+          ]
+        }
+      }
+    ],
+    [cleanup, 'site_knowledge_source_' + sha],
+    [status, 'site_knowledge_site_knowledge_status_v1_' + uuid],
+    [media, 'pixels_search_12345678'],
+    ...['index', 'withdraw'].map((action) => [
+      {
+        ...media,
+        ability_name: sync.ability_name,
+        contract_version: sync.contract_version,
+        input: {
+          ...posture,
+          media_surface: media.input.media_surface,
+          action,
+          ...(action === 'index'
+            ? { attachment_id: 1, sha256: sha, source_artifact_id: 'art_' + sha.slice(0, 32) }
+            : { generation: 'one', items: { 1: sha } })
+        }
+      },
+      'pixels_' + action + '_12345678'
+    ])
+  ]) {
+    check(p, true, k);
+    check({ ...p, timeout_seconds: 10 }, true, k);
+    for (const timeout_seconds of [0, -1, 1.5, '10', p.timeout_seconds + 1])
+      check({ ...p, timeout_seconds }, false, k);
+    check({ ...p, input: { ...p.input, direct_wordpress_write: true } }, false, k);
+    check({ ...p, retry_max: 1 }, false, k);
+    check({ ...p, extra: 'x' }, false, k);
+  }
+  for (const name in headers) check(search, false, undefined, { [name]: '' });
+  check(search, false, undefined, { 'Content-Encoding': 'gzip' });
+  check(search, false, undefined, {}, { method: 'GET' });
+  check(search, false, undefined, {}, { variables: { request_uri: '/v1/runtime/execute?x' } });
+  check(
+    { ...search, input: { ...search.input, filters: { ...search.input.filters, status: ['draft'] } } },
+    false
+  );
+  for (const key of ['article_' + uuid, 'site_knowledge_source_' + sha]) {
+    const r = {
+      method: 'GET',
+      variables: { request_uri: '/v1/runs/by-idempotency/' + key },
+      headersIn: site,
+      return: (v) => v,
+      internalRedirect: (v) => v
+    };
+    assert.equal(edge.receipt(r), '@native_article_checked');
+    assert.equal(edge.receipt({ ...r, headersIn: headers }), 403);
+    r.variables.request_uri += '?x';
+    assert.equal(edge.receipt(r), 403);
+    checks += 3;
+  }
+  const key = 'smart_ask_read_followup_' + uuid;
+  const file = path.join(
+    dir,
+    crypto
+      .createHash('sha256')
+      .update(JSON.stringify(selector).replace('article_' + uuid, 'article_UUID'))
+      .digest('hex')
+  );
+  check(selector, false, key);
+  fs.writeFileSync(file, '');
+  fs.utimesSync(file, 1, 1);
+  check(selector, false, key);
+  fs.utimesSync(file, new Date(), new Date());
+  for (const patch of [
+    { profile_id: 'other' },
+    { storage_mode: 'result_only' },
+    { retry_max: 1 },
+    { policy: { allow_fallback: true } },
+    { timeout_seconds: 16 }
+  ])
+    check({ ...selector, ...patch }, false, key);
+  const changed = structuredClone(selector);
+  changed.input.messages[1].content = changed.input.messages[1].content.replace('检查', '不同');
+  check(changed, false, key);
+  check(selector, false, key, {}, { requestBuffer: Buffer.alloc(3201) });
+  check(selector, true, key);
+  check(selector, false, key);
+  console.log(checks, 'edge checks passed');
+} finally {
+  fs.rmSync(dir, { recursive: true, force: true });
+}
