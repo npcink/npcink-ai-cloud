@@ -12,8 +12,6 @@ from sqlalchemy import select
 
 from app.adapters.providers.base import (
     ProviderExecutionError,
-    ProviderExecutionRequest,
-    ProviderExecutionResult,
 )
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.adapters.queue.in_memory import InMemoryRuntimeQueue
@@ -168,40 +166,6 @@ def _payload(input_overrides: dict[str, Any] | None = None) -> dict[str, Any]:
     }
 
 
-def test_image_source_prompt_plan_requires_localized_chinese_prompt() -> None:
-    base_candidate = {
-        "id": "candidate-1",
-        "label": "Editorial workspace",
-        "prompt": "Create a quiet editorial workspace.",
-    }
-
-    missing = image_source_service._normalize_llm_prompt_plan(
-        {"status": "ready", "prompt_candidates": [base_candidate]}
-    )
-    english_only = image_source_service._normalize_llm_prompt_plan(
-        {
-            "status": "ready",
-            "prompt_candidates": [
-                {**base_candidate, "localized_prompt": "Create a quiet workspace."}
-            ],
-        }
-    )
-    localized = image_source_service._normalize_llm_prompt_plan(
-        {
-            "status": "ready",
-            "prompt_candidates": [
-                {**base_candidate, "localized_prompt": "生成一张安静的编辑工作空间配图。"}
-            ],
-        }
-    )
-
-    assert missing["prompt_candidates"] == []
-    assert english_only["prompt_candidates"] == []
-    assert localized["prompt_candidates"][0]["localized_prompt"] == (
-        "生成一张安静的编辑工作空间配图。"
-    )
-
-
 def _execute(
     client: TestClient,
     payload: dict[str, Any],
@@ -223,47 +187,6 @@ def _execute(
         )
     )
     return client.post("/v1/runtime/execute", content=body, headers=headers)
-
-
-class PromptPlannerProvider(OpenAIProviderAdapter):
-    def __init__(self) -> None:
-        super().__init__()
-        self.requests: list[ProviderExecutionRequest] = []
-
-    def execute(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
-        self.requests.append(request)
-        return ProviderExecutionResult(
-            output={
-                "output_text": json.dumps(
-                    {
-                        "prompt_candidates": [
-                            {
-                                "id": "llm_editorial_scene",
-                                "label": "LLM editorial scene",
-                                "direction_type": "editorial_scene",
-                                "visual_strategy": "Use related site evidence as context.",
-                                "reason": "Fits the selected paragraph because it turns answer quality planning into a reviewable editorial scene.",
-                                "prompt": (
-                                    "Create an original editorial image about answer "
-                                    "quality planning, using a desk with research notes "
-                                    "and decision paths. No visible text, letters, "
-                                    "numbers, logos, watermarks, screenshots, UI panels, "
-                                    "or copied article wording."
-                                ),
-                                "localized_prompt": (
-                                    "生成一张关于回答质量规划的原创编辑配图，使用带有研究笔记和决策路径的书桌场景，"
-                                    "不出现可读文字、Logo、水印、截图或界面面板。"
-                                ),
-                            }
-                        ]
-                    }
-                )
-            },
-            latency_ms=31,
-            tokens_in=45,
-            tokens_out=55,
-            cost=0.0,
-        )
 
 
 def _stock_candidate(
@@ -845,7 +768,7 @@ def test_image_source_rejects_provider_keys_in_runtime_input(tmp_path: Path) -> 
     assert response.json()["error_code"] == "runtime.secret_input_detected"
 
 
-def test_image_source_runtime_enriches_prompt_candidates_with_site_knowledge(
+def test_image_source_keeps_site_evidence_without_generation_prompts(
     tmp_path: Path,
     monkeypatch: Any,
 ) -> None:
@@ -956,10 +879,10 @@ def test_image_source_runtime_enriches_prompt_candidates_with_site_knowledge(
     result = response.json()["data"]["result"]
     assert result["visual_brief"]["site_context_status"] == "ready"
     assert result["visual_brief"]["site_context"]["evidence_refs"][0]["post_id"] == 42
-    assert result["prompt_candidates"][0]["evidence_refs"][0]["title"] == (
+    assert result["visual_brief"]["site_context"]["evidence_refs"][0]["title"] == (
         "Answer engine optimization guide"
     )
-    assert "Answer engine optimization guide" in result["prompt_candidates"][0]["prompt"]
+    assert "prompt_candidates" not in result
 
 
 def test_image_source_zh_cn_returns_localized_display_fields(
@@ -1035,28 +958,13 @@ def test_image_source_zh_cn_returns_localized_display_fields(
     assert visual_brief["site_context_status"] == "insufficient_evidence"
     assert visual_brief["rerank_status"] == "disabled"
 
-    first_candidate = result["prompt_candidates"][0]
-    assert first_candidate["label"] == "Editorial scene"
-    assert first_candidate["reason"].startswith("Best when")
-    assert first_candidate["prompt"].startswith("Create an original editorial image")
-    assert first_candidate["localized_label"] == "特色图方向"
-    assert first_candidate["localized_strategy"] == "用自然的编辑场景概括文章重点。"
-    assert first_candidate["localized_reason"] == "适合需要一张可作为特色图的文章配图。"
-
+    assert "prompt_candidates" not in result
     display_payload = {
         "visual_brief": {
             "title": visual_brief["localized_title"],
             "summary": visual_brief["localized_summary"],
             "intent": visual_brief["localized_intent"],
         },
-        "prompt_candidates": [
-            {
-                "label": item["localized_label"],
-                "strategy": item["localized_strategy"],
-                "reason": item["localized_reason"],
-            }
-            for item in result["prompt_candidates"]
-        ],
     }
     display_json = json.dumps(display_payload, ensure_ascii=False)
     assert "runtime executed" not in display_json
@@ -1071,12 +979,7 @@ def test_image_source_fast_first_skips_heavy_enrichment_and_uses_short_query(
     tmp_path: Path,
     monkeypatch: Any,
 ) -> None:
-    planner_provider = PromptPlannerProvider()
-    database_url, client = _build_client(
-        tmp_path,
-        providers={"openai": planner_provider},
-    )
-    _bind_planner(database_url, planner_provider)
+    database_url, client = _build_client(tmp_path)
 
     def fail_site_knowledge_execute(
         self: SiteKnowledgeService,
@@ -1099,7 +1002,6 @@ def test_image_source_fast_first_skips_heavy_enrichment_and_uses_short_query(
     ) -> ImageSourceExecutionResult:
         assert options["latency_mode"] == "fast_first"
         assert options["site_knowledge_context"]["status"] == "deferred"
-        assert options["llm_prompt_plan"]["status"] == "deferred"
         assert "Somnia Pro是一款售价598元" not in query
         assert len(query) <= 180
         assert "search strategy workspace" in query
@@ -1164,10 +1066,8 @@ def test_image_source_fast_first_skips_heavy_enrichment_and_uses_short_query(
     assert response.status_code == 200, response.text
     result = response.json()["data"]["result"]
     assert result["visual_brief"]["site_context_status"] == "deferred"
-    assert result["visual_brief"]["llm_prompt_planner_status"] == "deferred"
     assert result["visual_brief"]["source_context"]["latency_mode"] == "fast_first"
     assert result["visual_brief"]["evidence_policy"]["use_site_knowledge_vectors"] is False
-    assert planner_provider.requests == []
 
     with get_session(database_url) as session:
         run_id = response.json()["data"]["run_id"]
@@ -1181,198 +1081,49 @@ def test_image_source_fast_first_skips_heavy_enrichment_and_uses_short_query(
     assert [call.provider_id for call in provider_calls] == ["unsplash"]
 
 
-def _bind_planner(url: str, provider: OpenAIProviderAdapter, *, case: str = "priced") -> None:
-    seed_openai_model_allowlist(url, model_ids=["gpt-4.1-mini"])
-    if case != "unverified":
-        seed_verified_text_model_evidence(url)
-    bind_fixture_provider_route(url, provider)
-    with get_session(url) as session:
-        setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
-        prices = setting.config_json["providers"]
-        if case != "missing":
-            session.delete(setting)
-            session.flush()
-            seed_text_pricing(
-                session, ["openai-us-east-text-balanced"],
-                daily_cny=0.000001 if case == "over-limit" else 1,
-            )
-            session.flush()
-            setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
-        setting.config_json = {"providers": {**prices, **setting.config_json["providers"]}}
-        session.commit()
-
-
-@pytest.mark.parametrize(
-    "case", ["priced", "missing", "over-limit", "timeout", "automatic", "unverified"],
-)
-def test_signed_native_keyword_planning_is_not_a_second_stock_query(tmp_path, monkeypatch, case):
+@pytest.mark.parametrize("legacy", [{}, {"generate_keywords": True}, {
+    "visual_context": {"query_intent": {"generate_keywords": True}},
+}])
+def test_signed_image_search_never_buys_text_planning(tmp_path, monkeypatch, legacy):
     sent = []
 
     def send(request):
         sent.append(request.method)
-        if request.method == "POST":
-            assert request.url.path == "/v1/responses"
-            if case == "timeout":
-                raise httpx.ReadTimeout("mock")
-            assert json.loads(request.content)["max_output_tokens"] == 900
-            return httpx.Response(200, json={"status": "completed", "output_text": "{}",
-                                            "usage": {"input_tokens": 100, "output_tokens": 10}})
         return httpx.Response(200, json={"results": []})
 
     provider = OpenAIProviderAdapter(transport=httpx.MockTransport(send))
     url, client = _build_client(tmp_path, providers={"openai": provider})
-    _bind_planner(url, provider, case=case)
+    seed_openai_model_allowlist(url, model_ids=["gpt-4.1-mini"])
+    seed_verified_text_model_evidence(url)
+    bind_fixture_provider_route(url, provider)
+    with get_session(url) as session:
+        setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
+        prices = setting.config_json["providers"]
+        session.delete(setting)
+        session.flush()
+        seed_text_pricing(session, ["openai-us-east-text-balanced"], daily_cny=1)
+        session.flush()
+        setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
+        setting.config_json = {"providers": {**prices, **setting.config_json["providers"]}}
+        session.commit()
     provider.allow_http_without_api_key = True
     original_client = httpx.Client
     monkeypatch.setattr(httpx, "Client", lambda **kw: original_client(**{**kw, "transport": httpx.MockTransport(send)}))
-    payload = _payload({"generate_keywords": case != "automatic", "latency_mode": "complete"})
+    payload = _payload({**legacy, "latency_mode": "complete"})
     data = _execute(client, payload).json()["data"]
     assert data["status"] == "succeeded", data
     assert _execute(client, payload, nonce="planner-repeat").json()["data"]["idempotent_replay"]
-    dispatched = case in ("priced", "timeout")
-    assert sent == (["POST", "GET"] if dispatched else ["GET"])
+    assert sent == ["GET"]
+    assert "prompt_candidates" not in data["result"]
+    assert "llm_prompt_planner" not in data["result"]["visual_brief"]
     with get_session(url) as session:
         claims = list(session.scalars(select(ProviderBudgetClaim)))
-        assert len(claims) == 2 * len(sent) and all(c.run_id == data["run_id"] and c.unit == "CNY" for c in claims)
-        assert [c.actual_cost for c in claims if c.provider_id == "openai"] == (
-            [None if case == "timeout" else 0.00028] * (2 if dispatched else 0)
-        )
-        assert len(list(session.scalars(select(ProviderCallRecord)))) == len(sent)
+        assert len(claims) == 2 and all(c.run_id == data["run_id"] and c.unit == "CNY" and c.provider_id == "unsplash" for c in claims)
+        assert len(list(session.scalars(select(ProviderCallRecord)))) == 1
         assert [e.quantity for e in session.scalars(select(UsageMeterEvent).where(
             UsageMeterEvent.meter_key.in_(["cost", "cost_cny"]),
-        ).order_by(UsageMeterEvent.id))] == ([0.00028] if case == "priced" else []) + [_PRICES["unsplash"]]
+        ))] == [_PRICES["unsplash"]]
         assert [e.source_type for e in session.scalars(select(CreditLedgerEntry))].count("image_recommendation") == 1
-
-
-def test_image_source_runtime_uses_llm_prompt_planner_when_text_profile_is_available(
-    tmp_path: Path,
-    monkeypatch: Any,
-) -> None:
-    planner_provider = PromptPlannerProvider()
-    database_url, client = _build_client(
-        tmp_path,
-        providers={"openai": planner_provider},
-    )
-    _bind_planner(database_url, planner_provider)
-
-    def fake_site_knowledge_execute(
-        self: SiteKnowledgeService,
-        *,
-        site_id: str,
-        ability_name: str,
-        contract_version: str,
-        input_payload: dict[str, Any],
-        run_id: str,
-    ) -> dict[str, Any]:
-        return {
-            "artifact_type": "site_knowledge_results",
-            "composition_role": "site_knowledge_context",
-            "status": "ready",
-            "intent": "image_context",
-            "evidence_gate": {"status": "passed", "min_score": 0.2},
-            "rerank": {"status": "disabled"},
-            "results": [
-                {
-                    "post_id": 42,
-                    "source_type": "post",
-                    "title": "Answer quality planning",
-                    "url": "https://example.test/answer-quality",
-                    "score": 0.91,
-                    "match_context": "Answer quality planning uses context, limits, and steps.",
-                }
-            ],
-            "write_posture": "suggestion_only",
-            "direct_wordpress_write": False,
-        }
-
-    def fake_search(
-        self: UnsplashImageSourceProvider,
-        *,
-        query: str,
-        options: dict[str, Any],
-        site_id: str,
-        run_id: str,
-    ) -> ImageSourceExecutionResult:
-        assert options["llm_prompt_plan"]["status"] == "ready"
-        return image_source_service._build_result(
-            provider_id="unsplash",
-            query=query,
-            options=options,
-            candidates=[
-                {
-                    "contract_version": "image_candidate.v1",
-                    "id": "unsplash-photo-llm",
-                    "provider": "unsplash",
-                    "provider_origin": "cloud",
-                    "source_type": "stock",
-                    "download_url": "https://images.unsplash.com/photo-llm",
-                    "thumbnail_url": "https://images.unsplash.com/photo-llm-thumb",
-                    "source_url": "https://unsplash.com/photos/photo-llm",
-                    "write_posture": "suggestion_only",
-                    "direct_wordpress_write": False,
-                }
-            ],
-            usage=ImageSourceProviderUsage(
-                provider_id="unsplash",
-                model_id="image-source-search",
-                instance_id="cloud-managed",
-                region="unspecified",
-                latency_ms=5,
-            ),
-        )
-
-    monkeypatch.setattr(SiteKnowledgeService, "execute", fake_site_knowledge_execute)
-    monkeypatch.setattr(UnsplashImageSourceProvider, "search", fake_search)
-
-    response = _execute(
-        client,
-        _payload(
-            {
-                "locale": "zh_CN",
-                    "visual_context": {
-                        "contract_version": "image_visual_brief_request.v1",
-                        "post_id": 99,
-                        "image_use": "paragraph_image",
-                        "selected_text": "AEO focuses on answer quality planning.",
-                        "title": "SEO, AEO, and GEO for AI search",
-                        "query_intent": {"generate_keywords": True},
-                    },
-            }
-        ),
-        idempotency_key="image-source-llm-planner",
-    )
-
-    assert response.status_code == 200, response.text
-    envelope = response.json()
-    assert envelope["message"] == "运行完成"
-    result = envelope["data"]["result"]
-    assert result["visual_brief"]["llm_prompt_planner"]["status"] == "ready"
-    assert result["visual_brief"]["localized_title"] == "可选配图方向"
-    assert result["prompt_candidates"][0]["source"] == "cloud_llm_prompt_planner"
-    assert result["prompt_candidates"][0]["planner_profile_id"] == "text.ai"
-    assert result["prompt_candidates"][0]["direction_type"] == "editorial_scene"
-    assert "selected paragraph" in result["prompt_candidates"][0]["reason"]
-    assert "answer quality planning" in result["prompt_candidates"][0]["prompt"]
-    assert "回答质量规划" in result["prompt_candidates"][0]["localized_prompt"]
-    assert result["prompt_candidates"][0]["localized_label"] == "特色图方向"
-    assert result["prompt_candidates"][0]["localized_reason"] == (
-        "适合需要一张可作为特色图的文章配图。"
-    )
-    assert planner_provider.requests
-    assert planner_provider.requests[0].profile_id == "text.ai"
-    assert planner_provider.requests[0].execution_kind == "text"
-
-    with get_session(database_url) as session:
-        run_id = response.json()["data"]["run_id"]
-        provider_calls = list(
-            session.scalars(
-                select(ProviderCallRecord)
-                .where(ProviderCallRecord.run_id == run_id)
-                .order_by(ProviderCallRecord.id.asc())
-            )
-        )
-        assert [call.provider_id for call in provider_calls] == ["openai", "unsplash"]
-        assert provider_calls[0].model_id == "gpt-4.1-mini"
 
 
 def test_image_source_query_suggestions_turn_abstract_topic_into_distinct_bilingual_angles() -> None:
@@ -1393,7 +1144,7 @@ def test_image_source_query_suggestions_turn_abstract_topic_into_distinct_biling
     suggestions = brief["query_suggestions"]
     assert len(suggestions) == 4
     assert all(set(item) == {"display_label", "search_query"} for item in suggestions)
-    assert all(image_source_service._contains_cjk(item["display_label"]) for item in suggestions)
+    assert all(any("\u3400" <= c <= "\u9fff" for c in item["display_label"]) for item in suggestions)
     assert len({item["search_query"] for item in suggestions}) == 4
     assert suggestions[0]["search_query"] == "social commerce community shopping"
 
@@ -1467,8 +1218,7 @@ def test_image_source_candidate_suggested_filename_is_safe(monkeypatch: Any) -> 
     assert handoff["prompt_prefill_plan"]["mode"] == "local_context_prefill"
     assert handoff["prompt_prefill_plan"]["owner"] == "local_plugin_ui"
     assert handoff["prompt_prefill_plan"]["requires_user_review"] is True
-    assert handoff["local_prompt_sources"][0] == "cloud_llm_prompt_planner.prompt_candidates"
-    assert handoff["local_prompt_sources"][1] == "cloud_visual_brief.prompt_candidates"
+    assert handoff["local_prompt_sources"][0] == "image_source_runtime_input.query"
     assert (
         execution.result_json["visual_brief"]["artifact_type"] == "paragraph_image_visual_brief.v1"
     )
@@ -1476,8 +1226,7 @@ def test_image_source_candidate_suggested_filename_is_safe(monkeypatch: Any) -> 
         execution.result_json["visual_brief"]["evidence_policy"]["use_site_knowledge_vectors"]
         is True
     )
-    assert execution.result_json["prompt_candidates"][0]["requires_operator_review"] is True
-    assert handoff["prompt_candidates"][0]["source"] == "cloud_visual_brief"
+    assert "prompt_candidates" not in execution.result_json and "prompt_candidates" not in handoff
     assert handoff["prompt_prefill_plan"]["safety"]["do_not_autorun"] is True
     assert handoff["batch_generation_plan"]["mode"] == "local_reviewed_batch_plan"
     assert handoff["batch_generation_plan"]["owner"] == "local_plugin_control_plane"
@@ -1621,14 +1370,13 @@ def test_image_source_ai_generation_handoff_uses_orientation_defaults() -> None:
     assert handoff["source_context"]["query_hash"]
     prefill_plan = handoff["prompt_prefill_plan"]
     assert prefill_plan["source_priority"][0] == "user_edited_prompt"
-    assert prefill_plan["local_prompt_fields"][2]["field"] == "composition"
-    assert "Portrait composition" in prefill_plan["local_prompt_fields"][2]["default"]
+    assert "local_prompt_fields" not in prefill_plan
     assert prefill_plan["safety"]["must_review_before_execute"] is True
     assert prefill_plan["safety"]["direct_wordpress_write"] is False
     assert "private product prompt" not in json.dumps(result.result_json)
 
 
-def test_image_source_ai_generation_prefill_plan_tracks_product_purpose() -> None:
+def test_image_source_keeps_product_purpose_without_prompt_assembly() -> None:
     result = image_source_service._build_result(
         provider_id="unsplash",
         query="product lifestyle image",
@@ -1651,14 +1399,8 @@ def test_image_source_ai_generation_prefill_plan_tracks_product_purpose() -> Non
     handoff = result.result_json["ai_generation_handoff"]
     prefill_plan = handoff["prompt_prefill_plan"]
     assert handoff["input_defaults"]["aspect_ratio"] == "1:1"
-    assert "Professional product photography" in prefill_plan["local_prompt_fields"][3]["default"]
-    assert prefill_plan["assembly"]["section_order"] == [
-        "subject",
-        "context",
-        "composition",
-        "style",
-        "constraints",
-    ]
+    assert "assembly" not in prefill_plan and "local_prompt_fields" not in prefill_plan
+    assert handoff["source_context"]["purpose"] == "product_gallery_image"
     assert "product lifestyle image" not in json.dumps(result.result_json)
 
 

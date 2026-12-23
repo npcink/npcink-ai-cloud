@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from collections import defaultdict
 from collections.abc import Callable
 from copy import deepcopy
@@ -2726,7 +2725,7 @@ class RuntimeService:
 
         try:
             candidate, provider, profile_id, timeout_ms = (
-                self._resolve_image_prompt_planner_candidate(run, repository)
+                self._resolve_image_translation_candidate(run, repository)
             )
         except RoutingError:
             provider = None
@@ -3444,10 +3443,6 @@ class RuntimeService:
                 )
 
             merged_policy.pop(IMAGE_PROMPT_ROUTE, None)
-            if (request.ability_name in IMAGE_SOURCE_ABILITIES
-                    and not self._image_source_fast_first(request.input_payload)
-                    and self._image_source_manual_keyword_generation(request.input_payload)):
-                merged_policy[IMAGE_PROMPT_ROUTE] = self._image_prompt_snapshot()
 
             commercial_decision = self.commercial_service.authorize_runtime_request(
                 session=session,
@@ -4598,28 +4593,12 @@ class RuntimeService:
             site_knowledge_context = self._skipped_image_source_site_knowledge_context(
                 reason="fast_first_deferred"
             )
-            llm_prompt_plan = self._skipped_image_source_llm_prompt_plan(
-                reason="fast_first_deferred"
-            )
         else:
             site_knowledge_context = self._build_image_source_site_knowledge_context(
                 run,
                 repository=repository,
                 input_payload=payload,
             )
-            # Ordinary image-source searches use deterministic query angles.
-            # The paid text planner is reserved for an explicit user action.
-            if self._image_source_manual_keyword_generation(payload):
-                llm_prompt_plan = self._build_image_source_llm_prompt_plan(
-                    run,
-                    repository=repository,
-                    input_payload=payload,
-                    site_knowledge_context=site_knowledge_context,
-                )
-            else:
-                llm_prompt_plan = self._skipped_image_source_llm_prompt_plan(
-                    reason="manual_keyword_generation_required"
-                )
         try:
             execution = ImageSourceService(self.settings).execute(
                 repository=repository,
@@ -4627,7 +4606,6 @@ class RuntimeService:
                 execution=self.provider_execution_service,
                 input_payload=payload,
                 site_knowledge_context=site_knowledge_context,
-                llm_prompt_plan=llm_prompt_plan,
             )
         except ImageSourceContractViolation as error:
             self.run_lifecycle_service.fail_run(
@@ -4686,15 +4664,6 @@ class RuntimeService:
             )
         return False
 
-    def _image_source_manual_keyword_generation(self, input_payload: dict[str, Any]) -> bool:
-        visual_context = self._dict_or_empty(input_payload.get("visual_context"))
-        query_intent = self._dict_or_empty(visual_context.get("query_intent"))
-        return bool(
-            input_payload.get("generate_keywords")
-            or visual_context.get("generate_keywords")
-            or query_intent.get("generate_keywords")
-        )
-
     def _skipped_image_source_site_knowledge_context(self, *, reason: str) -> dict[str, Any]:
         return {
             "status": "deferred",
@@ -4703,14 +4672,6 @@ class RuntimeService:
             "results": [],
             "write_posture": "suggestion_only",
             "direct_wordpress_write": False,
-        }
-
-    def _skipped_image_source_llm_prompt_plan(self, *, reason: str) -> dict[str, Any]:
-        return {
-            "status": "deferred",
-            "reason": reason,
-            "fallback": "rule_prompt_candidates",
-            "prompt_candidates": [],
         }
 
     def _build_image_source_site_knowledge_context(
@@ -4795,93 +4756,6 @@ class RuntimeService:
             "direct_wordpress_write": False,
         }
 
-    def _build_image_source_llm_prompt_plan(
-        self,
-        run: RunRecord,
-        *,
-        repository: RuntimeRepository,
-        input_payload: dict[str, Any],
-        site_knowledge_context: dict[str, Any],
-    ) -> dict[str, Any]:
-        query = self._image_source_site_knowledge_query(input_payload)
-        if not query:
-            return {
-                "status": "skipped",
-                "fallback": "rule_prompt_candidates",
-                "prompt_candidates": [],
-            }
-
-        try:
-            candidate, provider, profile_id, timeout_ms = (
-                self._resolve_image_prompt_planner_candidate(run, repository)
-            )
-        except RoutingError as error:
-            return {
-                "status": "unavailable",
-                "error_code": error.error_code,
-                "fallback": "rule_prompt_candidates",
-                "prompt_candidates": [],
-            }
-
-        if provider is None:
-            return {
-                "status": "unavailable",
-                "error_code": "runtime.provider_not_configured",
-                "profile_id": profile_id,
-                "provider_id": candidate.provider_id,
-                "model_id": candidate.model_id,
-                "fallback": "rule_prompt_candidates",
-                "prompt_candidates": [],
-            }
-
-        request = self._image_prompt_text_request(
-            run, candidate, profile_id, timeout_ms,
-            ability_name="npcink-cloud/image-prompt-planner",
-            input_payload=self._build_image_prompt_planner_input(
-                input_payload=input_payload,
-                site_knowledge_context=site_knowledge_context,
-            ),
-        )
-        try:
-            provider_result = self.provider_execution_service.execute_image_prompt(
-                repository=repository,
-                run=run,
-                candidate=candidate,
-                provider=provider,
-                request=request,
-            )
-        except ProviderExecutionError as error:
-            return {
-                "status": "failed",
-                "error_code": error.error_code,
-                "profile_id": profile_id,
-                "provider_id": candidate.provider_id,
-                "model_id": candidate.model_id,
-                "fallback": "rule_prompt_candidates",
-                "prompt_candidates": [],
-            }
-
-        prompt_candidates = self._parse_image_prompt_planner_output(
-            provider_result.output.get("output_text"),
-        )
-        if not prompt_candidates:
-            return {
-                "status": "failed",
-                "error_code": "image_prompt_planner.invalid_output",
-                "profile_id": profile_id,
-                "provider_id": candidate.provider_id,
-                "model_id": candidate.model_id,
-                "fallback": "rule_prompt_candidates",
-                "prompt_candidates": [],
-            }
-        return {
-            "status": "ready",
-            "profile_id": profile_id,
-            "provider_id": candidate.provider_id,
-            "model_id": candidate.model_id,
-            "prompt_candidates": prompt_candidates,
-        }
-
     def _image_prompt_snapshot(self) -> dict[str, object]:
         try:
             route = self.routing_service.resolve(
@@ -4897,7 +4771,7 @@ class RuntimeService:
             "timeout_ms": model_timeout_ms(route.default_policy, default=12_000),
         }
 
-    def _resolve_image_prompt_planner_candidate(
+    def _resolve_image_translation_candidate(
         self, run: RunRecord, repository: RuntimeRepository,
     ) -> tuple[RoutingCandidate, ProviderAdapter | None, str, int]:
         snapshot = self._dict_or_empty((run.policy_json or {}).get(IMAGE_PROMPT_ROUTE))
@@ -4942,124 +4816,6 @@ class RuntimeService:
             price_cache_read=candidate.price_cache_read,
             price_cache_write=candidate.price_cache_write,
         )
-
-    def _build_image_prompt_planner_input(
-        self,
-        *,
-        input_payload: dict[str, Any],
-        site_knowledge_context: dict[str, Any],
-    ) -> dict[str, Any]:
-        visual_context = self._dict_or_empty(input_payload.get("visual_context"))
-        evidence = []
-        for item in site_knowledge_context.get("results", []):
-            if not isinstance(item, dict):
-                continue
-            evidence.append(
-                {
-                    "title": str(item.get("title") or "")[:160],
-                    "match_context": str(item.get("match_context") or item.get("chunk_text") or "")[
-                        :320
-                    ],
-                    "score": item.get("score", 0),
-                }
-            )
-        planner_context = {
-            "query": str(input_payload.get("query") or "")[:300],
-            "image_mode": str(
-                visual_context.get("image_mode") or visual_context.get("image_use") or ""
-            )[:40],
-            "title": str(visual_context.get("title") or "")[:160],
-            "excerpt": str(visual_context.get("excerpt") or "")[:240],
-            "selected_text": str(
-                visual_context.get("selected_text")
-                or visual_context.get("selected_block_text")
-                or ""
-            )[:600],
-            "site_evidence": evidence[:4],
-        }
-        return {
-            "messages": [
-                {
-                    "role": "system",
-                    "content": (
-                        "You are an editorial image prompt planner. Return only JSON. "
-                        "Plan original image-generation prompts from the selected article "
-                        "context and site evidence. Do not copy article wording as visible "
-                        "image text. Do not include logos, watermarks, UI screenshots, "
-                        "credentials, or WordPress write instructions."
-                    ),
-                },
-                {
-                    "role": "user",
-                    "content": (
-                        "Return JSON with key prompt_candidates, an array of 1 to 3 "
-                        "objects. Each object must include id, label, direction_type, "
-                        "visual_strategy, reason, localized_prompt, and prompt. "
-                        "localized_prompt must be concise Simplified Chinese for operator "
-                        "review; prompt must be the faithful English image-model version. "
-                        "Use direction_type values "
-                        "like editorial_scene, conceptual_metaphor, workflow_detail, "
-                        "or article_cover so the editor can show distinct visual choices. "
-                        "reason must briefly explain why the direction fits the selected "
-                        "paragraph and nearby article context. Prompts must be "
-                        "publication-safe, concrete, and "
-                        "must explicitly forbid visible text, letters, numbers, logos, "
-                        "watermarks, screenshots, and copied article wording.\n\n"
-                        f"Context:\n{json.dumps(planner_context, ensure_ascii=False)}"
-                    ),
-                },
-            ],
-            "params": {
-                "temperature": 0.3,
-                "max_tokens": 900,
-                "max_output_tokens": 900,
-            },
-        }
-
-    def _parse_image_prompt_planner_output(self, output_text: object) -> list[dict[str, object]]:
-        text = str(output_text or "").strip()
-        if not text:
-            return []
-        payload: object
-        try:
-            payload = json.loads(text)
-        except json.JSONDecodeError:
-            start = text.find("{")
-            end = text.rfind("}")
-            if start < 0 or end <= start:
-                return []
-            try:
-                payload = json.loads(text[start : end + 1])
-            except json.JSONDecodeError:
-                return []
-        if not isinstance(payload, dict):
-            return []
-        raw_candidates = payload.get("prompt_candidates")
-        if not isinstance(raw_candidates, list):
-            return []
-        candidates: list[dict[str, object]] = []
-        for index, item in enumerate(raw_candidates[:3], start=1):
-            if not isinstance(item, dict):
-                continue
-            prompt = " ".join(str(item.get("prompt") or "").split())[:1200]
-            localized_prompt = " ".join(
-                str(item.get("localized_prompt") or "").split()
-            )[:1200]
-            if not prompt or not self._contains_cjk(localized_prompt):
-                continue
-            candidates.append(
-                {
-                    "id": str(item.get("id") or f"llm_prompt_{index}")[:80],
-                    "label": str(item.get("label") or f"LLM prompt {index}")[:80],
-                    "direction_type": str(item.get("direction_type") or "")[:80],
-                    "visual_strategy": str(item.get("visual_strategy") or "")[:160],
-                    "reason": str(item.get("reason") or "")[:220],
-                    "image_use": str(item.get("image_use") or "")[:80],
-                    "prompt": prompt,
-                    "localized_prompt": localized_prompt,
-                }
-            )
-        return candidates
 
     def _image_source_site_knowledge_query(self, input_payload: dict[str, Any]) -> str:
         visual_context = self._dict_or_empty(input_payload.get("visual_context"))
