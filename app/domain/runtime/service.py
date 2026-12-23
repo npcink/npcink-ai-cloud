@@ -383,7 +383,7 @@ class RuntimeService:
             failure_recorder=self.commercial_service.record_runtime_failure,
             media_derivative_site_running_limit=(self.settings.media_derivative_site_running_limit),
         )
-        self.media_derivative_batch = MediaDerivativeBatchRuntime(self)
+        self.media_derivative_batch: MediaDerivativeBatchRuntime = MediaDerivativeBatchRuntime(self)
         self.artifact_coordination_service = RuntimeArtifactCoordinationService(
             config=RuntimeArtifactCoordinationConfig(
                 media_batch_pilot_enabled=self.media_batch_pilot_enabled,

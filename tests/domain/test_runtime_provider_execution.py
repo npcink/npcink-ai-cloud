@@ -1093,9 +1093,17 @@ def test_provider_execution_module_and_service_keep_the_extraction_boundary() ->
     assert direct_commercial_calls == 0
     # Search, knowledge embedding, and both outcomes of image context evidence.
     assert extracted_calls == 4
-    # Translation and keyword planning delegate both outcome branches to one metered call.
-    assert sum(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
-               and n.func.attr == "execute_image_prompt" for n in ast.walk(service_tree)) == 2
+    # Only reviewed translation may delegate to the metered image-prompt helper.
+    (prompt_call,) = [
+        node for node in ast.walk(service_tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "execute_image_prompt"
+    ]
+    translation = next(
+        node for node in ast.walk(service_tree) if isinstance(node, ast.FunctionDef)
+        and node.name == "_translate_reviewed_image_prompt"
+    )
+    assert prompt_call in ast.walk(translation)
     search = next(node for node in ast.walk(service_tree) if isinstance(node, ast.FunctionDef)
                   and node.name == "_execute_managed_web_search")
     (search_call,) = [
