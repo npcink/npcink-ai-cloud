@@ -1607,6 +1607,11 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             baseline.get("package_alias") or baseline.get("label") or tier_id.title()
         )
 
+        index_limits: dict[str, object] = {
+            key: baseline[key]
+            for key in ("max_vector_documents", "max_media_images")
+            if key in baseline
+        }
         repository.upsert_plan(
             plan_id=plan_id,
             name=package_alias,
@@ -1639,8 +1644,7 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                     baseline.get("monthly_included_points")
                 ),
                 "site_limit": self._coerce_int(baseline.get("site_limit")),
-                **{key: baseline[key] for key in ("max_vector_documents", "max_media_images")
-                   if key in baseline},
+                **index_limits,
                 "max_batch_items": self._coerce_int(baseline.get("max_batch_items")),
                 "automation_enabled": bool(baseline.get("automation_enabled")),
                 "api_enabled": bool(baseline.get("api_enabled")),
