@@ -10,7 +10,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Barrier
-from time import sleep
+from time import monotonic, sleep
 from uuid import uuid4
 
 import pytest
@@ -628,3 +628,169 @@ def test_native_budget_sources_agree_with_admission_on_postgres(
         else:
             assert not list(session.scalars(select(ProviderBudgetCounter)))
             assert not list(session.scalars(select(ProviderBudgetClaim)))
+
+
+def test_inline_admission_and_prior_settlement_lock_account_first(disposable_pg: str) -> None:
+    from queue import Queue
+
+    from app.core.models import ProviderCallRecord, RunRecord
+    from app.domain.commercial.service import CommercialService
+    from tests.domain.test_native_call_metering import (
+        RUN_ID,
+        assert_single_native_write,
+        finish_bound,
+        reserve_bound,
+        seed_metering_run,
+    )
+    from tests.domain.test_native_provider_budget import seed_native_budget
+
+    seed_metering_run(disposable_pg)
+    budget = ProviderBudgetService()
+    commercial = CommercialService(disposable_pg)
+    with get_session(disposable_pg) as session:
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        command, receipt = reserve_bound(session, budget)
+        session.commit()
+    pid: Queue[int] = Queue()
+
+    def settle() -> int:
+        with get_session(disposable_pg) as session:
+            session.execute(text("SET LOCAL lock_timeout = '8s'"))
+            pid.put(session.scalar(text("SELECT pg_backend_pid()")))
+            call = finish_bound(session, commercial, budget, command, receipt)
+            session.commit()
+            return call.id
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with get_session(disposable_pg) as session:
+            session.execute(text("SET LOCAL lock_timeout = '8s'"))
+            commercial.authorize_runtime_request(
+                session=session,
+                site_id="site_alpha",
+                ability_family="text",
+                channel="openapi",
+                execution_kind="text",
+                execution_tier="cloud",
+                data_classification="public",
+                request_kind="execute",
+                run_id="next-inline",
+                estimated_ai_credits=1,
+            )
+            pending = pool.submit(settle)
+            other = pid.get(timeout=5)
+            _wait_for_account_contention(session, other, pending)
+            run, request = _cny_run("next-inline")
+            run.account_id = session.get_one(RunRecord, RUN_ID).account_id
+            run.site_id = "site_alpha"
+            budget.claim_native_text(
+                session=session,
+                run=run,
+                provider_id="openai",
+                request=replace(request, site_id=run.site_id),
+            )
+            session.commit()
+        call_id = pending.result(timeout=10)
+    with get_session(disposable_pg) as session:
+        assert_single_native_write(session, session.get_one(ProviderCallRecord, call_id))
+        statuses = sorted(session.scalars(select(ProviderBudgetClaim.status)))
+        assert statuses == ["claimed", "claimed", "reconciled", "reconciled"]
+        assert len(_counter_state(session)) == 2
+
+
+def _wait_for_account_contention(session, other, pending):
+    deadline = monotonic() + 5
+    while not session.scalar(
+        text("SELECT pg_backend_pid() = ANY(pg_blocking_pids(:pid))"), {"pid": other}
+    ):
+        assert monotonic() < deadline and not pending.done()
+        sleep(0.01)
+
+
+def test_prior_article_segment_waits_before_index_fence(disposable_pg, monkeypatch):
+    from queue import Queue
+
+    from app.adapters.repositories.commercial_credit_repository import CommercialCreditRepository
+    from app.core.models import Site
+    from app.domain.runtime import provider_budget as native
+    from app.domain.site_knowledge.article_embedding import ArticleEmbeddingGrant, article_fence
+    from tests.conftest import seed_site_auth
+
+    seed_site_auth(disposable_pg, site_id="site_alpha")
+    grant = ArticleEmbeddingGrant(
+        "site_alpha",
+        "a",
+        "p",
+        "v",
+        1,
+        100,
+        read_index="idx",
+        manifest="m",
+        managed=True,
+        incremental=True,
+    )
+    quote = dict(
+        model_id=native.VL_MODEL,
+        route="fixture",
+        unit="CNY",
+        revision="v",
+        source="operator_embedding_price_cny",
+        price_input=1,
+        max_input_tokens=100,
+    )
+    monkeypatch.setattr(ArticleEmbeddingGrant, "quote", lambda *a, **kw: quote)
+    with get_session(disposable_pg) as session:
+        account = session.get_one(Site, grant.site_id).account_id
+        session.add(
+            Site(
+                site_id="idx",
+                account_id=account,
+                name="index",
+                metadata_json={
+                    "digest": "m",
+                    "article_source_site": grant.site_id,
+                    "article_revisions": {"7": 1},
+                },
+            )
+        )
+        session.commit()
+    pid = Queue()
+
+    def segment():
+        run, request = _cny_run("prior-article")
+        run.account_id, run.site_id, run.status = account, grant.site_id, "running"
+        run.ability_name = native.SITE_KNOWLEDGE_SYNC_ABILITY
+        run.policy_json = {
+            native.ARTICLE_SPACE: grant.binding,
+            "article_revision": [7, 1],
+            "embedding_price_cny": quote,
+        }
+        request = replace(
+            request,
+            site_id=run.site_id,
+            ability_name=run.ability_name,
+            execution_kind="embedding",
+            endpoint_variant="embeddings",
+            model_id=native.VL_MODEL,
+            input_payload={"text": "fixture"},
+            instance_id=f"{native.SITE_KNOWLEDGE_VECTOR_PROVIDER_ID}-site-knowledge-embedding",
+        )
+        with get_session(disposable_pg) as session:
+            session.execute(text("SET LOCAL lock_timeout = '8s'"))
+            pid.put(session.scalar(text("SELECT pg_backend_pid()")))
+            with pytest.raises(ProviderExecutionError, match="superseded article segment"):
+                ProviderBudgetService(article_grant=grant).claim_embedding_segment(
+                    session=session, run=run, request=request, provider=None
+                )
+            session.commit()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with get_session(disposable_pg) as session:
+            CommercialCreditRepository(session).lock_runtime_credit_account(account)
+            pending = pool.submit(segment)
+            _wait_for_account_contention(session, pid.get(timeout=5), pending)
+            assert article_fence(session, grant, 7, 2, admit=True)
+            session.commit()
+        pending.result(timeout=10)
+    with get_session(disposable_pg) as session:
+        assert article_fence(session, grant, 7, 2)
+        assert not _counter_state(session) and not session.scalar(select(ProviderBudgetClaim))

@@ -16,6 +16,7 @@ from app.core.models import (
     CREDIT_LEDGER_EVENT_REFUND,
     PAYMENT_REFUND_STATUS_REQUESTED,
     PAYMENT_REFUND_STATUS_UNKNOWN,
+    Account,
     CreditLedgerEntry,
     FirstConnectionBonus,
     PaidCreditGrant,
@@ -27,6 +28,15 @@ from app.core.models import (
 
 
 class CommercialCreditRepository(CommercialCreditLedgerQueries):
+    def lock_runtime_credit_account(self, account_id: str) -> None:
+        if self.session.get_bind().dialect.name == "postgresql":
+            # NO KEY UPDATE serializes debits without blocking FK key-share locks.
+            self.session.execute(
+                select(Account.account_id)
+                .where(Account.account_id == account_id)
+                .with_for_update(key_share=True)
+            )
+
     def record_credit_ledger_entry(
         self,
         *,

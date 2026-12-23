@@ -126,6 +126,7 @@ class Settings(BaseSettings):
         ge=1,
         le=51 * 1024 * 1024,
     )
+    media_preview_batch_enabled: bool = Field(default=False)
     media_derivative_site_queued_limit: int = Field(default=100)
     media_derivative_site_running_limit: int = Field(default=2)
     artifact_cleanup_interval_seconds: int = Field(default=3600)

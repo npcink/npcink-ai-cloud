@@ -24,8 +24,9 @@ and review APIs. See [archived design](docs/paused-capabilities/operations-advis
 Cloud nightly inspection and site-operations execution have been removed.
 The [inspection history list](docs/paused-capabilities/nightly-inspection-site-operations.md) and dedicated audio probes are removed. Generic reads by run ID remain.
 See the [analytics caller inventory](docs/paused-capabilities/analytics-read-paths.md) for removed and retained statistics endpoints.
-Article narration, media batch planning, processing and governance execution
+Article narration, legacy media batch planning, processing and governance execution
 have also been removed. See the [technical archive](docs/paused-capabilities/README.md).
+A separate [signed WebP preview pilot](docs/engineering/runtime-simplification.md#开发主线整合2026-12-23) accepts 1–5 ordered images in development only and is off by default.
 Single-image save-as-new, authenticated media delivery and lifecycle cleanup remain.
 Other advanced image transformations and WordPress image editing remain paused.
 The local candidate uses `/internal/admin/v1/*` for Admin APIs and `/v1/catalog/models`
