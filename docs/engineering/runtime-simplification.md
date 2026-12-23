@@ -394,3 +394,9 @@ FastAPI TestClient 有既有的 Starlette 弃用提示。没有付费调用、�
 ### 单站容量（2026-12-22）
 
 按[独立决策归档及回填](site-index-limits-and-thumbnails.md)移除 `_index_settings` 的标准套餐额外文档截断，保留部署文档和实际向量双重保护。沿用原授权与加锁净增检查。回退只恢复准入，不删除超限存量。预算恢复另见[逐图证明](media-budget-recovery.md)。
+
+### 2026-12-23｜事实问答复用文章分块前的来源核验
+
+基线 `c96c4f2a`。`WordPressOperationRuntime._apply_factual_evidence` 将命中段落与 `SiteKnowledgeRepository.grounding_metadata_for_post_ids` 二次读回的正文核对，再调用 `build_evidence_pack`。离线模拟旧召回结果时，已转私密的分块或错误 source_id 在标题记录仍公开、版本哈希相同的条件下可以通过旧核验。未证明线上存在此类数据。拟收紧最终读取：文档与分块均为当前站点、公开、同一篇 post/page、同版本；不从文档扩展字段继承 chunks。正常文章与页面保留；读取失败拒绝引用，不改预算或扩权。
+
+范围：仅核对现有事实问答链。原生管理员的文章授权不能替代事实问答用途授权；不把普通站点请求直接改发给后台向量索引，不新建索引、不复制正文。验证签名调用、错误身份、过期或私密来源、伪造引文、页面和 no_store。若合法内容被拒，先核对规范化后的来源身份；回退实现提交不得放开跨站读取。只有服务端用途授权、匿名可见性、计费、页面与撤回均有证据才接入第二消费者或退役旧调度。
