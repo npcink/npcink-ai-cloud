@@ -367,9 +367,9 @@ def valid_projected_text(doc: dict[str, Any]) -> bool:
         and len(doc["title"]) <= 500
         and isinstance(doc.get("content_excerpt"), str)
         and len(doc["content_excerpt"]) <= 49500
-        and not re.search(
-            r"(?i)\[/?(?:content_hide|hide|vip|zrz_file|b2_file)\b|</?[a-z][^>]*>",
-            doc["title"] + " " + doc["content_excerpt"],
+        and not any(
+            re.search(r"(?i)\[/?(?:content_hide|hide|vip|zrz_file|b2_file)\b|</?[a-z][^>]*>", field)
+            for field in (doc["title"], doc["content_excerpt"])
         )
         and bool((doc["title"] + doc["content_excerpt"]).strip())
     )

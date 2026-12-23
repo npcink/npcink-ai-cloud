@@ -2297,6 +2297,9 @@ def _normalize_public_document(
             )
         title = " ".join(document["title"].split())[:500]
         content = " ".join(document["content_excerpt"].split())
+        # Joining separate comparison expressions must not synthesize an HTML tag.
+        if ">" in content:
+            title = re.sub(r"<(?=/?[a-z][^>]*$)", "&lt;", title, flags=re.I)
     else:
         title = _normalize_site_knowledge_text(document.get("title"), max_chars=500)
         content = _normalize_site_knowledge_text(

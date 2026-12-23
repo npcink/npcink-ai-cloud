@@ -429,3 +429,29 @@ def test_matching_prefix_cannot_upgrade_partial_projection_to_complete(seeded):
         evidence.update(source_bytes=48000, source_chars=16000, truncated=False)
         with pytest.raises(ValueError, match="fresh delivery"):
             reconcile_source_evidence(session, settings=settings, snapshot=snapshot, apply=True)
+
+
+@pytest.mark.parametrize("kind,native", [("page", False), ("post", False), ("post", True)])
+def test_comparisons_in_separate_fields_are_not_markup(kind, native):
+    text = "若 x > 1，则继续。"
+    doc = dict(_document(42, text, kind), title="判断 a<b")
+    if not native:
+        doc["delivery_evidence"] = dict(
+            _evidence(), projection_version="wordpress_public_text_bytes.v3", max_bytes=48000,
+            source_bytes=len(text.encode()), delivered_bytes=len(text.encode()),
+            source_chars=len(text), delivered_chars=len(text), truncated=False,
+        )
+    result = _normalize_public_document(doc, native_article=native)
+    assert result["title"] == "判断 a&lt;b" and result["content_excerpt"] == text
+    for field in ("title", "content_excerpt"):
+        for unsafe in ("<script>", "[hide]"):
+            invalid = deepcopy(doc)
+            invalid[field] = unsafe
+            if field == "content_excerpt" and not native:
+                invalid["delivery_evidence"].update(
+                    source_bytes=len(unsafe), delivered_bytes=len(unsafe),
+                    source_chars=len(unsafe), delivered_chars=len(unsafe),
+                )
+            with pytest.raises(SiteKnowledgeContractViolation) as error:
+                _normalize_public_document(invalid, native_article=native)
+            assert error.value.error_code == "site_knowledge.invalid_projection"
