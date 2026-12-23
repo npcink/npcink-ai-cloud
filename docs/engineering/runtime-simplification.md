@@ -493,3 +493,5 @@ Ruff/mypy 通过。三仓 `article-review-cross-repo-contract.py --extended` 六
 基线 Cloud `5871d50e`、Toolbox `ac146ead`。Toolbox `flows/media-brief` → `Provider_Workflow_Plans_Service::build_media_brief` 从标题/摘要生成查询，`Provider_Image_Source_Service` 发图库请求并读可选候选；编辑器 `runMediaBrief` 有候选先展示中英对，否则直接预填 `result.query`，方向名有本地映射。Cloud `runtime/service.py` 原在非 fast_first 且 generate_keywords 时冻结文本路由、规划、解析；`image_sources/service.py` 缺结果则拼三套英中模板和固定理由，再重复回填 handoff。实际 Toolbox、Addon、Toolkit、Adapter 没有设置该付费开关，只有 Cloud 夹具触发；固定场景及中文标签不代表模型判断，且会把站点证据抄进生图提示。
 
 计划移除图库附属的付费规划、模板、专用解析和展示字典，不把模板搬到插件。编辑器沿用现有本地可编辑预填、手动生图；无中英对时用户确认中文再生图会走既有独立计费翻译，不是免费翻译，图库搜索不得暗中调文本。保留翻译的路由冻结、鉴权、防重、计费、历史 source_type，图库及站点证据、原图、批量计划、WebP、写入确认不变。旧结果可读，不清数据。验证旧开关不触发文本、图库单次核销、证据、无候选预填、翻译失败和重放。出现真实依赖导致生图不可用则回退本批；仅具体编辑任务失败并获预算批准后考虑由 Toolbox 通过通用文本能力按需生成，不复建 Cloud 提示编排。
+
+补充核对（实施前）：`_build_prompt_prefill_plan` 还下发一套 `local_prompt_fields` 对象、拼接顺序及构图/风格默认值。Toolbox `assets/admin.js::defaultAiImagePrompt` 只对数组执行 `indexOf('style')`，对象永远不匹配，缺字段默认空数组；实际拼接由本地完成。移除无效描述和默认模板，保留审核、安全与来源、画幅和批量计划。用真实两个 JS 函数对照有无旧字段，输出不等则不移除。
