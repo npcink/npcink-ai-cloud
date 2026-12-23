@@ -136,6 +136,8 @@ def find_runtime_data_guard_finding(
 def _public_projection(doc: Any) -> bool:
     from app.domain.site_knowledge.contracts import (
         SiteKnowledgeContractViolation,
+        looks_like_comment_document,
+        looks_like_media_document,
         valid_projected_text,
     )
     from app.domain.site_knowledge.delivery_evidence import (
@@ -150,10 +152,13 @@ def _public_projection(doc: Any) -> bool:
         and type(doc.get("post_id")) is int
         and doc["post_id"] > 0
         and doc.get("source_type", doc["post_type"]) == doc["post_type"]
-        and valid_projected_text(doc)
+        and not looks_like_comment_document(doc)
+        and not looks_like_media_document(doc)
     ):
         return False
     try:
+        if not valid_projected_text(doc, native=False):
+            return False
         evidence = normalize_delivery_evidence(doc.get("delivery_evidence"), doc["content_excerpt"])
     except (SiteKnowledgeContractViolation, UnicodeError):
         return False

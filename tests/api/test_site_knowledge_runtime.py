@@ -346,6 +346,8 @@ def test_public_projection_ingress(tmp_path: Path) -> None:
         {}, {"post_status": "draft"}, {"post_type": []}, {"author_email": text},
         {"excerpt": "other@example.test"}, {" title ": text}, {"source_type": "comment"},
         {"delivery_evidence": dict(evidence, delivered_chars=0)},
+        {"attachment_id": 123}, {"comment_id": 123}, {"comment_status": "approved"},
+        {"title": "界" * 67},
     )):
         trial = dict(doc, delivery_evidence=evidence) if i else doc.copy()
         trial.update(changes)
@@ -354,7 +356,23 @@ def test_public_projection_ingress(tmp_path: Path) -> None:
         assert result["status_code"] == 400
         assert result["json"]["error_code"] == "runtime.pii_classification_required"
     doc["delivery_evidence"] = evidence
+    doc["title"] = "界" * 66 + "ab"
     payload["input"]["documents"] = [doc]
+    for i, classification in enumerate((None, "internal", "pii", "secret")):
+        request = payload.copy()
+        if classification is None:
+            request.pop("data_classification")
+        else:
+            request["data_classification"] = classification
+        result = _execute(client, request, idempotency_key=f"classification-{i}")
+        assert result["status_code"] == 400
+    private = dict(payload, data_classification="pii", storage_mode="no_store")
+    assert _execute(client, private, idempotency_key="private")['status_code'] == 400
+    for i, fields in enumerate(({"comment_id": 124}, {"attachment_id": 124})):
+        payload["input"]["documents"] = [doc, dict(doc, post_id=124, **fields)]
+        result = _execute(client, payload, idempotency_key=f"mixed-{i}")
+        assert result["status_code"] == 400
+        assert result["json"]["error_code"] == "runtime.pii_classification_required"
     for i, changes in enumerate(({"title": "-----BEGIN PRIVATE KEY-----"}, {"token": "x"})):
         payload["input"]["documents"] = [{**doc, **changes}]
         result = _execute(client, payload, idempotency_key=f"denied-{i}")

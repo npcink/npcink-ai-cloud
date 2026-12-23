@@ -38,6 +38,7 @@ from app.domain.runtime.models import (
     runtime_int,
 )
 from app.domain.site_knowledge.contracts import (
+    SITE_KNOWLEDGE_SYNC_ABILITY,
     SiteKnowledgeContractViolation,
     validate_site_knowledge_runtime_contract,
 )
@@ -102,15 +103,16 @@ class RuntimeContractValidator:
     def validate_runtime_data_handling_contract(self, request: RuntimeRequest) -> None:
         data_classification = str(request.data_classification or "").strip().lower()
         storage_mode = str(request.storage_mode or RUNTIME_STORAGE_MODE_RESULT_ONLY).strip()
+        public_projection = (
+            request.data_classification == "public_site_content"
+            and request.storage_mode == RUNTIME_STORAGE_MODE_RESULT_ONLY
+            and request.execution_pattern == "whole_run_offload"
+        )
         finding = find_runtime_data_guard_finding(
             request.input_payload,
             ability_name=request.ability_name,
             contract_version=request.contract_version,
-            public_projection=(
-                request.data_classification == "public_site_content"
-                and request.storage_mode == RUNTIME_STORAGE_MODE_RESULT_ONLY
-                and request.execution_pattern == "whole_run_offload"
-            ),
+            public_projection=public_projection,
         )
         if finding is not None and finding.kind == "secret":
             raise RuntimeExecutionContractError(
@@ -135,6 +137,15 @@ class RuntimeContractValidator:
             raise RuntimeExecutionContractError(
                 "runtime.secret_data_forbidden",
                 "secret-classified data is excluded from hosted runtime execution",
+            )
+
+        if (
+            request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
+            and request.input_payload.get("documents")
+            and not public_projection
+        ):
+            raise RuntimeExecutionContractError(
+                "site_knowledge.scope_invalid", "Document sync requires public offload"
             )
 
     def validate_site_knowledge_contract(self, request: RuntimeRequest) -> None:

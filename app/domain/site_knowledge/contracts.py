@@ -361,10 +361,23 @@ def valid_article_change(payload: dict) -> bool:
     )
 
 
-def valid_projected_text(doc: dict[str, Any]) -> bool:
+def looks_like_comment_document(document: dict[str, Any]) -> bool:
+    return "comment_id" in document or "comment_status" in document
+
+
+def looks_like_media_document(document: dict[str, Any]) -> bool:
+    return (
+        "attachment_id" in document
+        or str(document.get("source_type") or "").strip().lower() == "media"
+        or str(document.get("post_type") or "").strip().lower() == "attachment"
+    )
+
+
+def valid_projected_text(doc: dict[str, Any], *, native: bool = True) -> bool:
     return (
         isinstance(doc.get("title"), str)
         and len(doc["title"]) <= 500
+        and (native or len(doc["title"].encode()) <= 200)
         and isinstance(doc.get("content_excerpt"), str)
         and len(doc["content_excerpt"]) <= 49500
         and not any(
