@@ -157,7 +157,7 @@ def _public_projection(doc: Any) -> bool:
     ):
         return False
     try:
-        if not valid_projected_text(doc, native=False):
+        if not valid_projected_text(doc):
             return False
         evidence = normalize_delivery_evidence(doc.get("delivery_evidence"), doc["content_excerpt"])
     except (SiteKnowledgeContractViolation, UnicodeError):

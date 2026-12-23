@@ -59,8 +59,15 @@ function articles(p) {
     const id = i.post_ids[0], d = i.documents[0];
     if (!Number.isSafeInteger(id) || id <= 0) return false;
     if (!i.documents.length) return one(i.withdrawn_post_ids,id);
-    return !i.withdrawn_post_ids.length && i.documents.length === 1 && keys(d,'post_id post_type post_status title content_excerpt') &&
-        d.post_id === id && d.post_type === 'post' && d.post_status === 'publish' && typeof d.title === 'string' && typeof d.content_excerpt === 'string';
+    return !i.withdrawn_post_ids.length && i.documents.length === 1 &&
+        keys(d,'post_id post_type post_status title content_excerpt url modified_gmt taxonomies delivery_evidence') &&
+        d.post_id === id && (d.post_type === 'post' || d.post_type === 'page') && d.post_status === 'publish' &&
+        typeof d.title === 'string' && typeof d.content_excerpt === 'string' && typeof d.url === 'string' &&
+        typeof d.modified_gmt === 'string' && keys(d.taxonomies,'category post_tag') &&
+        ['category','post_tag'].every(k => Array.isArray(d.taxonomies[k]) && d.taxonomies[k].length <= 10 &&
+            d.taxonomies[k].every(t => typeof t === 'string')) &&
+        keys(d.delivery_evidence,'contract_version projection_version length_basis source_bytes source_chars delivered_bytes delivered_chars max_bytes truncated') &&
+        d.delivery_evidence.projection_version === 'wordpress_public_text_bytes.v3';
 }
 // Private, synthetic draft selectors only. The operator pre-approves the exact
 // request except for its fresh article UUID. No grant directory in normal use.

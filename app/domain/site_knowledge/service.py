@@ -531,7 +531,7 @@ class SiteKnowledgeService:
             elif looks_like_comment_document(document):
                 normalized = _normalize_public_comment(document)
             else:
-                normalized = _normalize_public_document(document, native_article=article_change)
+                normalized = _normalize_public_document(document)
             if normalized is None:
                 failed_documents += 1
                 processed_documents += 1
@@ -1462,10 +1462,11 @@ class SiteKnowledgeService:
         # Reuse only exact inputs in the same published revision and model space.
         # A metadata-only edit still publishes the new URL, taxonomy and chunk metadata.
         for document in pending:
-            if document["source_type"] != "post":
+            if document["source_type"] not in ("post", "page"):
                 continue
             previous = self.repository.article_segments(
-                site_id, document["source_id"], self.embedding_space_id, MAX_CHUNKS_PER_DOCUMENT
+                site_id, document["source_id"], self.embedding_space_id, MAX_CHUNKS_PER_DOCUMENT,
+                source_type=document["source_type"],
             )
             for vector in previous.values():
                 if not (
@@ -1515,6 +1516,13 @@ class SiteKnowledgeService:
         source = run.site_id
         before_docs, before_chunks = self.repository.site_storage(source, lock=True)
         for document in pending:
+            # A WordPress ID has one current type. Replace its old root only at
+            # publication, never while a new vector is in flight or after failure.
+            if self.article_index and document["source_type"] in ("post", "page"):
+                self.repository.delete_source_index(
+                    site_id=site_id, source_id=document["source_id"],
+                    source_type="page" if document["source_type"] == "post" else "post",
+                )
             self.repository.upsert_document_with_chunks(**document)
         after_docs, after_chunks = self.repository.site_storage(source)
         if (
@@ -2270,9 +2278,7 @@ def _site_knowledge_truth_boundaries() -> dict[str, bool]:
     }
 
 
-def _normalize_public_document(
-    document: dict[str, Any], *, native_article: bool = False
-) -> dict[str, object] | None:
+def _normalize_public_document(document: dict[str, Any]) -> dict[str, object] | None:
     post_id = _coerce_int(document.get("post_id"), default=0)
     post_type = str(document.get("post_type") or "").strip().lower()
     post_status = str(document.get("post_status") or "").strip().lower()
@@ -2286,12 +2292,12 @@ def _normalize_public_document(
     delivery_evidence = normalize_delivery_evidence(
         document.get("delivery_evidence"), document.get("content_excerpt", "")
     )
-    projected = native_article or bool(
+    projected = bool(
         delivery_evidence and delivery_evidence["projection_version"] == PUBLIC_TEXT_V3
     )
     # Validate already projected text before preserving escaped tutorial examples.
     if projected:
-        if not valid_projected_text(document, native=native_article):
+        if not valid_projected_text(document):
             raise SiteKnowledgeContractViolation(
                 "site_knowledge.invalid_projection", "Expected public projected text"
             )

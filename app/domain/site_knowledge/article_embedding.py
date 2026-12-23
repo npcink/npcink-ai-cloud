@@ -56,6 +56,7 @@ class ArticleEmbeddingGrant:
     manifest: str = ""
     managed: bool = False
     incremental: bool = False
+    pages: bool = False
     rank_price: float | None = None
     rank_revision: str = ""
     retrieval: str = "postgres_json"
@@ -163,7 +164,11 @@ class ArticleEmbeddingGrant:
 
     def permits_refresh(self, payload: dict) -> bool:
         if self.managed:
-            return self.incremental and bool(self.read_index) and valid_article_change(payload)
+            return (
+                self.incremental and bool(self.read_index) and valid_article_change(payload)
+                and (not payload["documents"] or payload["documents"][0]["post_type"] == "post"
+                     or self.pages)
+            )
         docs = payload.get("documents")
         return (
             not self.read_index
@@ -213,6 +218,7 @@ def _reader(
     rank_revision: str,
     incremental: bool,
     retrieval: str,
+    pages: bool,
 ) -> ArticleEmbeddingGrant:
     return ArticleEmbeddingGrant(
         site,
@@ -222,6 +228,7 @@ def _reader(
         price,
         1024,
         incremental=incremental,
+        pages=pages,
         retrieval=retrieval,
         read_index=index,
         manifest=digest,
@@ -276,6 +283,7 @@ def _configured_reader(session: Session, site_id: str) -> ArticleEmbeddingGrant 
         rank["revision"] if rank else "",
         cfg.get("incremental") is True,
         cfg.get("retrieval", "postgres_json"),
+        cfg.get("pages") is True,
     )
 
 

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 SITE_KNOWLEDGE_SEARCH_ABILITY = "npcink-cloud/site-knowledge-search"
 SITE_KNOWLEDGE_STATUS_ABILITY = "npcink-cloud/site-knowledge-status"
@@ -133,7 +135,7 @@ def validate_site_knowledge_runtime_contract(
             if (
                 isinstance(evidence, dict) and evidence.get("projection_version") == PUBLIC_TEXT_V3
                 and not looks_like_media_document(doc) and not looks_like_comment_document(doc)
-                and not valid_projected_text(doc, native=False)
+                and not valid_projected_text(doc)
             ):
                 raise SiteKnowledgeContractViolation(
                     "site_knowledge.invalid_projection", "Expected public projected text"
@@ -365,14 +367,44 @@ def valid_article_change(payload: dict) -> bool:
     if not (isinstance(docs, list) and len(docs) == 1 and isinstance(docs[0], dict) and gone == []):
         return False
     doc = docs[0]
-    return (
-        set(doc) == {"post_id", "post_type", "post_status", "title", "content_excerpt"}
-        and type(doc["post_id"]) is int
-        and doc["post_id"] == ids[0]
-        and doc["post_type"] == "post"
-        and doc["post_status"] == "publish"
-        and valid_projected_text(doc)
+    from app.domain.site_knowledge.delivery_evidence import (
+        PUBLIC_TEXT_V3,
+        normalize_delivery_evidence,
     )
+
+    if not (
+        set(doc) == {
+            "post_id", "post_type", "post_status", "title", "content_excerpt",
+            "url", "modified_gmt", "delivery_evidence", "taxonomies",
+        }
+        and type(doc["post_id"]) is int and doc["post_id"] == ids[0]
+        and doc["post_type"] in ("post", "page") and doc["post_status"] == "publish"
+        and isinstance(doc["url"], str) and len(doc["url"]) <= 2000
+        and doc["url"].startswith(("https://", "http://"))
+        and isinstance(doc["modified_gmt"], str)
+        and re.fullmatch(r"[0-9]{4}(-[0-9]{2}){2} [0-9]{2}(:[0-9]{2}){2}", doc["modified_gmt"])
+        and isinstance(doc["taxonomies"], dict)
+        and set(doc["taxonomies"]) == {"category", "post_tag"}
+        and all(
+            isinstance(terms, list) and len(terms) <= 10
+            and all(isinstance(term, str) and len(term) <= 50 for term in terms)
+            for terms in doc["taxonomies"].values()
+        )
+    ):
+        return False
+    try:
+        link = urlsplit(doc["url"])
+        if (not link.hostname or link.username is not None or link.port == 0
+                or re.search(r"[\s\x00-\x1f\x7f\\]", doc["url"]) or not valid_projected_text(doc)):
+            return False
+        datetime.strptime(doc["modified_gmt"], "%Y-%m-%d %H:%M:%S")
+        evidence = normalize_delivery_evidence(doc["delivery_evidence"], doc["content_excerpt"])
+        return bool(
+            evidence and evidence == doc["delivery_evidence"]
+            and evidence["projection_version"] == PUBLIC_TEXT_V3
+        )
+    except (SiteKnowledgeContractViolation, ValueError):
+        return False
 
 
 def looks_like_comment_document(document: dict[str, Any]) -> bool:
@@ -387,13 +419,12 @@ def looks_like_media_document(document: dict[str, Any]) -> bool:
     )
 
 
-def valid_projected_text(doc: dict[str, Any], *, native: bool = True) -> bool:
+def valid_projected_text(doc: dict[str, Any]) -> bool:
     return (
         isinstance(doc.get("title"), str)
-        and len(doc["title"]) <= 500
-        and (native or len(doc["title"].encode()) <= 200)
+        and len(doc["title"].encode()) <= 200
         and isinstance(doc.get("content_excerpt"), str)
-        and len(doc["content_excerpt"]) <= 49500
+        and len(doc["content_excerpt"].encode()) <= 48000
         and not any(
             re.search(r"(?i)\[/?(?:content_hide|hide|vip|zrz_file|b2_file)\b|</?[a-z][^>]*>", field)
             for field in (doc["title"], doc["content_excerpt"])

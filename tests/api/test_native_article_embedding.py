@@ -688,7 +688,12 @@ def test_article_segment_reuse(pilot, monkeypatch, projection):
     _article_lifecycle(pilot, monkeypatch, projection, reuse=True)
 
 
-def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False):
+@pytest.mark.parametrize("projection", [False, True])
+def test_page_and_post_use_one_wordpress_identity(pilot, monkeypatch, projection):
+    _article_lifecycle(pilot, monkeypatch, projection, pages=True)
+
+
+def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False, pages=False):
     from app.domain.site_knowledge import article_projection as az
 
     projected = {}
@@ -731,7 +736,7 @@ def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False):
 
     revision = 0
 
-    def enqueue(key, text="", *, status=200, **extra):
+    def enqueue(key, text="", *, status=200, fields=None, **extra):
         nonlocal revision
         revision += 1
         body = safe(_sync_payload())
@@ -748,6 +753,16 @@ def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False):
                     post_type="post",
                     post_status="publish",
                     title="Public &amp; examples",
+                    url="https://example.test/123", modified_gmt="2026-12-23 00:00:00",
+                    taxonomies={"category": [], "post_tag": []},
+                    delivery_evidence=dict(
+                        contract_version="site_knowledge_delivery_evidence.v1",
+                        projection_version="wordpress_public_text_bytes.v3",
+                        length_basis="sanitized_public_text_before_byte_limit",
+                        source_bytes=len(text.encode()), source_chars=len(text),
+                        delivered_bytes=len(text.encode()), delivered_chars=len(text),
+                        max_bytes=48000, truncated=False,
+                    ),
                     content_excerpt=text,
                 )
             ]
@@ -756,13 +771,15 @@ def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False):
             direct_wordpress_write=False,
             write_posture="suggestion_only",
         )
+        if fields:
+            body["input"]["documents"][0].update(fields)
         body["input"].update(extra)
         resp = _execute(client, body, nonce=key, idempotency_key=key)
         assert resp["status_code"] == status, str(resp)[:600]
         if status == 200:
             assert resp["json"]["data"]["status"] == "queued"
 
-    def process(visible, calls, status="succeeded"):
+    def process(visible, calls, status="succeeded", *, kind="post"):
         result = worker.process_next_queued_run(timeout_seconds=0)
         assert result["status"] == status, result
         assert len(sent) == calls
@@ -772,8 +789,12 @@ def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False):
                 assert [(r.site_id, r.post_id) for r in rows] == (
                     [("site_beta", 123)] if visible else []
                 )
+                if visible:
+                    assert rows[0].source_type == rows[0].post_type == kind
             if projection:
-                assert projected == ({123: az._stamp(rows[0])} if visible else {})
+                # The admin Posts projection must not surface Pages.
+                expected = {123: az._stamp(rows[0])} if visible and kind == "post" else {}
+                assert projected == expected
                 assert not session.get(Site, "site_beta").metadata_json.get(az.PENDING)
             if status == "succeeded":
                 assert session.get(Site, "site_beta").metadata_json["article_revisions"] == {
@@ -806,6 +827,24 @@ def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False):
             )
         )
         session.commit()
+    if pages:
+        enqueue("before-switch", "original")
+        process(True, 1)
+        with get_session(url) as session:
+            row = session.get(ServiceSetting, reader_key("site_alpha"))
+            row.config_json = dict(row.config_json, pages=True)
+            session.commit()
+        enqueue("switch-to-page", "page", fields={"post_type": "page"})
+        process(True, 2, kind="page")
+        enqueue("page-url", "page", fields={"post_type": "page", "url": "https://example.test/new"})
+        process(True, 2, kind="page")
+        enqueue("withdraw-page")
+        process(False, 2)
+        enqueue("restore-page", "page", fields={"post_type": "page"})
+        process(True, 3, kind="page")
+        enqueue("back-to-post", "restored")
+        process(True, 4)
+        return
     if reuse:
         from app.domain.site_knowledge.repository import SiteKnowledgeRepository
 
@@ -896,6 +935,12 @@ def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False):
     enqueue("hidden", "[hide]example[/hide]", status=400)
     enqueue("raw-html", "<div>not plain text</div>", status=400)
     enqueue("extra", "test", status=400, comments=[])
+    enqueue("no-proof", "test", status=400, fields={"delivery_evidence": None})
+    enqueue("credentials", "test", status=400, fields={"url": "https://user@host.test/"})
+    enqueue("invalid-date", "test", status=400, fields={"modified_gmt": "2026-02-30 00:00:00"})
+    enqueue("no-url", "test", status=400, fields={"url": ""})
+    enqueue("typed-conflict", "test", status=400, fields={"attachment_id": 123})
+    enqueue("no-page-scope", "test", status=403, fields={"post_type": "page"})
     enqueue("revoked", "must not dispatch")
     with get_session(url) as session:
         row = session.get(ServiceSetting, reader_key("site_alpha"))
@@ -945,6 +990,17 @@ def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False):
         assert session.query(SiteKnowledgeChunk).one().chunk_text == sent[-1]
     enqueue("unchanged", tutorial)
     process(True, 1)
+    enqueue("metadata", tutorial, fields={
+        "url": "https://example.test/moved", "modified_gmt": "2026-12-23 01:00:00",
+        "taxonomies": {"category": ["Tutorial"], "post_tag": []},
+    })
+    process(True, 1)
+    with get_session(url) as session:
+        doc = session.query(SiteKnowledgeDocument).one()
+        assert doc.url == "https://example.test/moved" and doc.modified_gmt == "2026-12-23 01:00:00"
+        assert doc.metadata_json["taxonomies"]["category"] == ["Tutorial"]
+        assert doc.metadata_json["delivery_evidence"]["delivered_bytes"] == len(tutorial.encode())
+        assert session.query(SiteKnowledgeChunk).one().url == doc.url
     enqueue("edit", "second")
     process(True, 2)
     assert "second" in sent[-1]

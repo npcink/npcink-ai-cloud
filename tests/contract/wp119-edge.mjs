@@ -136,21 +136,28 @@ function check(p, expected, key = headers['Idempotency-Key'], extra = {}, overri
   checks++;
 }
 try {
+  const document = {
+    post_id: 2, post_type: 'post', post_status: 'publish', title: 'test', content_excerpt: 'test',
+    url: 'https://example.test/2', modified_gmt: '2026-12-23 00:00:00',
+    taxonomies: { category: [], post_tag: [] },
+    delivery_evidence: {
+      contract_version: 'site_knowledge_delivery_evidence.v1', projection_version: 'wordpress_public_text_bytes.v3',
+      length_basis: 'sanitized_public_text_before_byte_limit', source_bytes: 4, delivered_bytes: 4,
+      source_chars: 4, delivered_chars: 4, max_bytes: 48000, truncated: false
+    }
+  };
+  const update = (fields) => ({
+    ...change, input: { ...change.input, withdrawn_post_ids: [], documents: [{ ...document, ...fields }] }
+  });
+  for (const fields of [
+    { post_status: 'draft' }, { post_type: 'attachment' }, { delivery_evidence: null },
+    { taxonomies: { private: [] } }, { comment_id: 4 }, { extra: 'x' }
+  ]) check(update(fields), false);
   for (const [p, k] of [
     [search],
     [change],
-    [
-      {
-        ...change,
-        input: {
-          ...change.input,
-          withdrawn_post_ids: [],
-          documents: [
-            { post_id: 2, post_type: 'post', post_status: 'publish', title: 'test', content_excerpt: 'test' }
-          ]
-        }
-      }
-    ],
+    [update({})],
+    [update({ post_type: 'page' })],
     [cleanup, 'site_knowledge_source_' + sha],
     [status, 'site_knowledge_site_knowledge_status_v1_' + uuid],
     [media, 'pixels_search_12345678'],

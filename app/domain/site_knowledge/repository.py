@@ -567,18 +567,20 @@ class SiteKnowledgeRepository:
         )[0]
 
     def article_segments(
-        self, site_id: str, post_id: int, model: str, limit: int,
+        self, site_id: str, post_id: int, model: str, limit: int, *, source_type: str = "post",
     ) -> dict[tuple[int, str], list[float]]:
         """Only the previous published revision of this post in this index."""
+        if source_type not in ("post", "page"):
+            return {}
         c, d = SiteKnowledgeChunk, SiteKnowledgeDocument
         rows = self.session.execute(
             select(c.chunk_index, c.chunk_text, c.embedding_json)
             .join(d, (d.site_id == c.site_id) & (d.source_type == c.source_type)
                   & (d.source_id == c.source_id) & (d.content_hash == c.content_hash))
             .where(
-                c.site_id == site_id, c.source_type == "post", c.source_id == post_id,
-                c.post_id == post_id, c.post_type == "post", c.post_status == "publish",
-                d.post_id == post_id, d.post_type == "post", d.post_status == "publish",
+                c.site_id == site_id, c.source_type == source_type, c.source_id == post_id,
+                c.post_id == post_id, c.post_type == source_type, c.post_status == "publish",
+                d.post_id == post_id, d.post_type == source_type, d.post_status == "publish",
                 c.embedding_model == model, c.chunk_index >= 0, c.chunk_index < limit,
             )
         )
