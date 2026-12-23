@@ -7,3 +7,10 @@
 验证计划：旧套餐及历史事件不再派生额度，套餐基准、鉴权、用量、执行拒绝和计费回归；跨仓按精确 SHA 另验。若存在未覆盖的实际客户端或计费异常，停止切换并先恢复旧 Cloud 版本，再回退客户端，不恢复付费执行。仅在批准新的真实无人值守需求且明确费用、权限与恢复责任后重开；历史文档和旧字段不是恢复依据。
 
 补充核查：`CommercialUsageQueries.list_runtime_usage_facts` 仅被 `_runtime_mixin.py` 的巡检投影调用，曾按站点、订阅和账期读取整期事件轻量列。计划连同专用查询删除，避免普通运行准入为已撤销权益读取历史；保留 `list_usage_meter_events` 完整明细和 `list_runtime_credit_facts` 真实扣费读取，验证账本排序、舍入、回滚及旧事件可读。不据此推算端到端耗时。
+
+## 2026-12-23 本地结果（归档 `1320e6a5`、`bfc09797` 后的实现）
+
+已删除上述派生、查询与响应字段，同步套餐夹具和当前契约，旧设计标为历史。`app/`、`frontend/src/` 无旧额度字段或 `list_runtime_usage_facts`。`credits.py` 中的执行类型仍用于历史费用归类，暂停与拒绝策略不改。新旧套餐测试覆盖批量上限仍为 25、历史事件可读、权益不再输出，非实付测试。
+
+- Ruff、`git diff --check` 通过。pytest：`tests/api/{test_entitlement_routes,test_service_routes,test_admin_site_billing_read}.py`、`tests/domain/{test_commercial_runtime_light_reads,test_subscription_commerce,test_runtime_feature_pauses,test_ai_credit_policy,test_commercial_credit_ledger_queries,test_credit_cost_scenarios}.py`、`tests/contract/test_nightly_site_inspection_contract.py` 共 282 通过，8 项因未配置专用 PostgreSQL socket 跳过。
+- 119 快检 API `4243b0e2364d`、Web `710a4b401bb6` 不是本次部署证据。插件文件存在漂移，未切换。未做前端整套、跨仓 SHA 矩阵、独立高风险审查、CI 或生产验证。切换前按上述顺序复核，不把本候选当已上线契约。

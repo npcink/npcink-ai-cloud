@@ -1,6 +1,6 @@
 # Pro Cloud Batch Runtime v1
 
-Status: active implementation contract
+Status: historical. [Inspection retirement and recovery criteria](inspection-retirement-2026-12-23.md) supersede nightly scheduling and quota examples. Shared runtime and refusal safeguards remain.
 
 Date: 2026-06-16
 
@@ -418,16 +418,7 @@ The v1 MVP intentionally reuses the hosted runtime system:
 No Action Scheduler dependency is required in the plugin for the Pro path.
 No new Cloud scheduler or orchestration framework is introduced.
 
-Toolbox can read current Pro Cloud Runtime status through:
-
-```http
-GET /v1/entitlements/current?object_type=site&object_id={site_id}
-```
-
-The response includes `entitlement.pro_cloud_runtime` with the feature id,
-period limit, used and remaining run counts, batch item cap, result retention
-days, payload modes, and a `local_truth` block that keeps schedule ownership,
-runtime ownership, Core proposal handoff, and direct-write denial explicit.
+Historical design only: the inspection entitlement is [retired](inspection-retirement-2026-12-23.md).
 
 ## Future Extensions
 

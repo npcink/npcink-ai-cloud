@@ -138,57 +138,6 @@ def _resolve_runtime_quota(policy: dict[str, object]) -> dict[str, object]:
     }
 
 
-def _resolve_pro_cloud_runtime(policy: dict[str, object]) -> dict[str, object]:
-    pro_runtime = _dict(policy.get("pro_cloud_runtime"))
-    batch_limits = _dict(policy.get("batch_limits"))
-    payload_modes = _list(pro_runtime.get("payload_modes")) or _list(
-        batch_limits.get("nightly_inspection_payload_modes")
-    )
-    max_runs = _coerce_int(pro_runtime.get("max_nightly_inspection_runs_per_period"))
-    used_runs = _coerce_int(pro_runtime.get("used_nightly_inspection_runs"))
-    return {
-        "contract_version": "pro-cloud-runtime-entitlement-v1",
-        "feature_id": "nightly_site_inspection",
-        # Historical metering only. There is no inspection executor.
-        "available": False,
-        "availability_state": "paused",
-        "execution_pattern": "whole_run_offload",
-        "meter_key": "ai_credits",
-        "limit_enforced": False,
-        "max_nightly_inspection_runs_per_period": max_runs,
-        "used_nightly_inspection_runs": used_runs,
-        "remaining_nightly_inspection_runs": 0,
-        "quota_exhausted": False,
-        "max_batch_items": _coerce_int(
-            pro_runtime.get("max_batch_items") or batch_limits.get("max_batch_items")
-        ),
-        "result_retention_days": _coerce_int(
-            pro_runtime.get("result_retention_days")
-            or batch_limits.get("nightly_inspection_retention_days")
-        ),
-        "payload_modes": payload_modes or ["metadata_only", "excerpt"],
-        "cloud_role": "runtime_detail",
-        "local_truth": {
-            "schedule_owner": "wordpress_wp_cron_or_local_runtime",
-            "runtime_owner": "npcink-local-automation-runtime",
-            "final_write_path": "core_proposal_required",
-            "direct_wordpress_write": False,
-        },
-        "contract_reuse": {
-            "cloud_role": "runtime_detail",
-            "toolbox_role": "product_surface",
-            "core_role": "proposal_handoff",
-            "adapter_role": "execution_profiles",
-            "toolkit_role": "ability_contracts",
-            "addon_role": "signed_transport",
-            "adds_registry": False,
-            "adds_scheduler_truth": False,
-            "adds_approval_store": False,
-            "adds_queue": False,
-            "adds_write_executor": False,
-        },
-    }
-
 
 def _resolve_quota_summary(request: Request, account_id: str) -> dict[str, object]:
     if not account_id:
@@ -268,7 +217,6 @@ def _build_entitlement_payload(
                 "days": max(0, int(settings.audit_retention_days_default or 0)),
             },
             "hosted_runtime_quota": _resolve_runtime_quota(policy),
-            "pro_cloud_runtime": _resolve_pro_cloud_runtime(policy),
             "wordpress_ai_capabilities": build_wordpress_ai_capabilities(
                 policy=policy,
                 routing=RoutingService(

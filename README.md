@@ -280,7 +280,8 @@ model-governance surfaces are not implied by those bounded operations.
 
 Negative boundary contracts also remain visible from the repository entry
 point: [prohibited Cloud bulk article generation](docs/cloud-bulk-article-run-v1.md)
-and the [local-schedule Nightly Intelligence boundary](docs/nightly-site-inspection-morning-brief-v1.md).
+and the [historical Nightly Intelligence boundary](docs/nightly-site-inspection-morning-brief-v1.md).
+See [inspection retirement](docs/inspection-retirement-2026-12-23.md) before considering any restoration.
 
 ## Admin and Portal
 

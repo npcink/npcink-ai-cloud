@@ -342,7 +342,6 @@ def test_facade_and_billing_plan_catalogs_share_resource_limits() -> None:
             "monthly_included_points",
             "site_limit",
             "max_batch_items",
-            "nightly_inspection_retention_days",
         ):
             assert facade_tier[key] == billing_tier[key], (tier_id, key)
         for key in ("max_vector_documents", "max_media_images"):
