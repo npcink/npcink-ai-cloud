@@ -187,8 +187,8 @@ test ! -w /var/run/docker.sock
 | 文件 | 试点检查点 |
 | --- | --- |
 | [基础 Compose](../docker-compose.dev.yml)、[M4 覆盖层](../docker-compose.m4-preview.yml) | 资源、回环端口、数据卷、镜像标签、浏览器来源。不能原样当共享主机配置。 |
-| [M4 预览脚本](../scripts/m4-preview.sh)、[开发流程](m4-preview-development-v1.md) | macOS 路径和 `launchctl` 绑定；不要仅替换 SSH 目标。 |
-| [模型连接](../scripts/configure_m4_ollama_preview.py)、[向量契约](../app/domain/site_knowledge/vector_profile_contract.py) | 两处均依赖 `host.docker.internal:11434`，迁移后需分别验证，不改正式 Provider 边界。 |
+| M4 预览脚本 (`384d3ac6:scripts/m4-preview.sh`)、[开发流程](m4-preview-development-v1.md) | macOS 路径和 `launchctl` 绑定；不要仅替换 SSH 目标。 |
+| 模型连接 (`384d3ac6:scripts/configure_m4_ollama_preview.py`)、[向量契约](../app/domain/site_knowledge/vector_profile_contract.py) | 两处均依赖 `host.docker.internal:11434`，迁移后需分别验证，不改正式 Provider 边界。 |
 | [隧道对齐规范](m4-preview-target-alignment-standard-v1.md)、[兼容矩阵](compatibility-matrix.md) | 人工确认切换后才调整默认目标、回退路径、监测和文档。 |
 
 当前无需回切：M4 仍为开发目标。若撤销账户，管理员先核对身份、活动会话、从属 ID 和新数据，再按授权只撤销该账户；不得把整套账户文件覆盖回共享主机。若撤销整个个人运行环境，先确认个人项目和会话、停相关用户服务并保留数据；系统包需复查反向依赖并单独批准才能移除。禁止全局 prune、重启共享 Docker 或删除他人卷。

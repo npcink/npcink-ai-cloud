@@ -130,7 +130,7 @@ M4 已退役。仅用 [119 隔离 Ollama](docs/119-model-retirement.md) 验证�
 - No secrets in Git, PR bodies, logs, or chat.
 - No paid Provider spend solely to manufacture observation data.
 - No second CMS (Typecho/Hexo/Astro) in Phase 1.
-- Do not treat M4 / CI / local green as production proof.
+- Do not treat 119 / CI / local green as production proof.
 - Do not `git reset --hard` / wipe mixed worktrees unless the human names that
   exact operation.
 
@@ -149,10 +149,8 @@ Lanes (development / merge / release):
 [development-validation-operating-model-v1.md](docs/development-validation-operating-model-v1.md).
 
 An image security blocker is not a development freeze. Continue independent
-work from current `origin/master`, including local checks, compatible M4
-source sync, and separate PRs. Do not replace the shared preview runtime with
-the blocked image or bypass required merge and release checks. Follow the
-[M4 image-blocker rules](docs/m4-preview-ai-development-standard-v1.md#continue-development-during-an-image-security-block).
+work from current `origin/master` with local checks and separate PRs. Never
+replace the shared runtime with a blocked image or bypass merge or release checks.
 
 ## Definition of Done
 
@@ -209,7 +207,7 @@ Inventory governance: [engineering-command-inventory-standard-v1.md](docs/engine
 
 ## Evidence / receipts
 
-Report local, CI, M4 candidate, merged, M4 accepted, production, and human
+Report local, CI, 119 candidate, merged, 119 accepted, production, and human
 evidence as **separate** states. Do not collapse them.
 Closeout and runbooks live under `docs/` and `docs/history/`; dated closeouts
 are not automatic present truth unless an active standard names them.
@@ -279,7 +277,7 @@ Keep workstation UX easy without putting real SSH targets in Git:
 
 ## Detailed procedures (do not duplicate here)
 
-Long session, M4, and gate procedures:
+Long session, 119, and gate procedures:
 [docs/engineering/agents-session-protocol-detail.md](docs/engineering/agents-session-protocol-detail.md)
 
 Docs index: [docs/README.md](docs/README.md)

@@ -118,7 +118,7 @@ def test_local_embedding_after_cny_budget_save(tmp_path, monkeypatch, case):
     from app.domain.site_knowledge.vector_profile_contract import (
         SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID as pid,
     )
-    from scripts.configure_m4_ollama_preview import _embedding_connection_payload
+    from tests.local_vector_fixture import _embedding_connection_payload
 
     url = f"sqlite:///{tmp_path / 'local.db'}"
     init_schema(url)

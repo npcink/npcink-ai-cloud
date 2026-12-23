@@ -70,12 +70,12 @@ from app.domain.provider_connections.service import (
     ProviderConnectionAdminService,
 )
 from app.domain.runtime.provider_budget import ProviderBudgetService
-from scripts.configure_m4_ollama_preview import _embedding_connection_payload
 from tests.conftest import (
     TEST_ADMIN_SESSION_SECRET,
     TEST_INTERNAL_AUTH_TOKEN,
     TEST_PORTAL_JWT_SECRET,
 )
+from tests.local_vector_fixture import _embedding_connection_payload
 
 
 def _sqlite_url(tmp_path: Path) -> str:

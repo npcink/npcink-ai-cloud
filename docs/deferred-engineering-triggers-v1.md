@@ -211,7 +211,7 @@ decision, not part of literal removal.
 **Old diagnosis is not current source truth.** The original September
 incident described sync writing deployed frontend markers without compiling the
 synced source. At the fixed baseline,
-[the orchestration script](../scripts/m4-preview.sh) selects frontend recreation
+the orchestration script (`384d3ac6:scripts/m4-preview.sh`) selects frontend recreation
 for source/config/volume changes or a missing frontend in every non-prepare
 mode, including sync. The sync branch conditionally force-recreates frontend,
 and the default
@@ -222,7 +222,7 @@ checks.
 The selection/recreate branches trace to #623, earlier than the old incident;
 #928 added compiled preview startup, also earlier. Do not invent a later “fix”
 PR or treat marker writes alone as proof the no-rebuild defect persists.
-The [static contract](../tests/contract/test_m4_preview_development_contract.py)
+The static contract (`384d3ac6:tests/contract/test_m4_preview_development_contract.py`)
 guards selection, sync recreation and marker ordering but is not an M4 replay.
 
 **Current bounded behavior evidence.** The #1268 Portal layout batch supplies

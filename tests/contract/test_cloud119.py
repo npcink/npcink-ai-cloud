@@ -122,26 +122,16 @@ def test_failure_recovers_original(monkeypatch):
     assert seen == [target, CURRENT]
 
 
-def test_old_sync_blocked_on_migrated_mac(tmp_path):
-    import os
-    import subprocess
+def test_only_current_development_commands_are_available():
     from pathlib import Path
 
-    marker = tmp_path / "Library/LaunchAgents/com.npcink.cloud-119-dev-tunnel.plist"
-    marker.parent.mkdir(parents=True)
-    marker.touch()
-    ssh = tmp_path / "ssh"
-    ssh.write_text("#!/bin/sh\nexit 99\n")
-    ssh.chmod(0o755)
-    result = subprocess.run(
-        ["bash", "scripts/m4-preview.sh", "sync"],
-        cwd=Path(__file__).resolve().parents[2],
-        env={**os.environ, "HOME": str(tmp_path), "PATH": f"{tmp_path}:{os.environ['PATH']}"},
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    assert result.returncode and "dev119:sync" in result.stderr
+    root = Path(__file__).resolve().parents[2]
+    commands = json.loads((root / "package.json").read_text())["scripts"]
+    assert not any(name.startswith("m4:") for name in commands)
+    for action in ("status", "sync", "rollback"):
+        assert commands[f"dev119:{action}"] == f"python3 scripts/cloud119.py {action}"
+    for script in ("m4-preview.sh", "m4-frontend-slot.sh"):
+        assert not (root / "scripts" / script).exists()
 
 
 def test_proxy_route_change_requires_separate_cutover(monkeypatch):

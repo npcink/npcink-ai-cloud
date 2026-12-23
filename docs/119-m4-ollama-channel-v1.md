@@ -44,7 +44,7 @@
 | 119 | 22:53 通过既有受限身份，按总表两条 `exited` 检查命令分别通过。两项目各 8 个容器已停、3 个卷、internal 网络、零发布，P2.1 三个 Worker 退出 0；旧 P2 仍为 137。`8011` 当时无 TCP 监听。 | 不启动这两套旧现场。个人 `npcink.slice` 上限合计 8 CPU / 16 GiB；单套既有配置上限之和 7.25 CPU / 12.75 GiB。新代理也要计入预算，不并跑多套。 |
 | M4 Cloud | 在目标开发项目 PG 的只读事务内，仅投影模型与路由元数据。两条本机连接均启用，记录为 `ready`、`secretless`。`wp-ai.short-text` 绑定 1 个目录实例，首位**不属于这两条本机连接**，策略不允许回退。`editorial` 与 `classification` 自身绑定为空，策略允许回退。 | 这是保存值，不是最近请求、计费或最终运行证明。后两者可[共用短文本候选源](../app/domain/wordpress_ai_connector/routing_profiles.py)，不能照搬整库或凭连接名判断实际去向。 |
 
-**下表是旧目录快照，文本标签已由[本轮核对](#model-119)更新。** 仅比对 M4 默认目录下的非空 manifest 文件名（共 11 份）、已选模型和[开发初始化脚本](../scripts/configure_m4_ollama_preview.py)。未请求 Ollama API、未读取权重、未生成内容或向量。不排除其他目录或旧目录记录；不推断模型已删除、已驻留或可执行。
+**下表是旧目录快照，文本标签已由[本轮核对](#model-119)更新。** 仅比对 M4 默认目录下的非空 manifest 文件名（共 11 份）、已选模型和开发初始化脚本 (`384d3ac6:scripts/configure_m4_ollama_preview.py`)。未请求 Ollama API、未读取权重、未生成内容或向量。不排除其他目录或旧目录记录；不推断模型已删除、已驻留或可执行。
 
 | 用途 | 交叉核对结果 | 放行要求 |
 | --- | --- | --- |
@@ -92,7 +92,7 @@
 | 身份与来源 | API 摘要 `afc393e3572c07db0bc84aa460d928a16c75f3fbb9ca9e0dccc4fbd2dafb573e`，复核前后不变。`~/.ollama/models/manifests-v2/ollama.com/library/qwen3-vl/2b-instruct` 指向对应本地清单，SHA-256 一致。M4 就地流式核验配置及 4 层的字节数与 SHA-256，5/5 匹配，共 1,930,568,531 字节，未传出权重。标签及配置未见非空远程模型或远程主机字段。 |
 | 旧记录为何不同 | [该版本先查 V2](https://github.com/ollama/ollama/blob/v0.40.17/manifest/paths.go)。旧 `manifests` 的同名文件保留相同配置和四层，另引用 1,120 字节的有效清单，不能拿旧文件摘要直接比 API。服务端另有 `qwen3-vl:2b`，摘要不同，不做别名替换。不据此更新向量、图片或其他模型结论。 |
 | 119 候选 | 10 份 P3.1 文件与 `d75aac14` 相符，个人引擎 21 容器 / 0 运行 / 9 卷。P3.1 五服务无执行 Worker，P2.1 八服务含 Worker，均已停、零发布、各自只有一个 internal 网络。两套 API 与 P2.1 执行 Worker 只挂载制品卷、无额外主机映射。旧项目不混用。宿主机路由表到 M4 走直连 LAN，只是路由查询，不证明端口或容器可达。 |
-| 限制 | [服务状态](https://github.com/ollama/ollama/blob/v0.40.17/server/routes.go) GET `/api/status` 返回 `cloud.disabled=false`，不是已登录或已外发的证据。[本机 API](https://docs.ollama.com/api/authentication)无须认证，单纯转发整个端口无法限制模型、请求路径或云调用。现有[匿名代理](../deploy/nginx.119-access.conf)只做浏览器入口；[开发初始化脚本](../scripts/configure_m4_ollama_preview.py)用 M4 本机地址、不同标签并会写入，不要在 119 执行。 |
+| 限制 | [服务状态](https://github.com/ollama/ollama/blob/v0.40.17/server/routes.go) GET `/api/status` 返回 `cloud.disabled=false`，不是已登录或已外发的证据。[本机 API](https://docs.ollama.com/api/authentication)无须认证，单纯转发整个端口无法限制模型、请求路径或云调用。现有[匿名代理](../deploy/nginx.119-access.conf)只做浏览器入口；开发初始化脚本 (`384d3ac6:scripts/configure_m4_ollama_preview.py`)用 M4 本机地址、不同标签并会写入，不要在 119 执行。 |
 
 <a id="offline-text-119"></a>
 

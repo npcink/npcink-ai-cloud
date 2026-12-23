@@ -20,7 +20,7 @@ from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_LOCAL_PREVIEW_MODEL_ID,
     SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID,
 )
-from scripts.configure_m4_ollama_preview import embedding_config
+from tests.local_vector_fixture import embedding_config
 
 
 def test_image_input_is_site_scoped_bounded_and_metadata_free(monkeypatch):

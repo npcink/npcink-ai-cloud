@@ -21,13 +21,11 @@ WORKFLOW_LANE_TARGET_MINUTES = {
     "merge": 90,
     "release": 120,
 }
-M4_DEPLOY_INPUTS = {
+BUILD_RUNTIME_INPUTS = {
     ".dockerignore",
     "Dockerfile",
-    "deploy/nginx.m4-frontend-slot.conf.template",
     "deploy/nginx.m4-preview.conf",
     "docker-compose.dev.yml",
-    "docker-compose.m4-frontend-slot.yml",
     "docker-compose.m4-preview.yml",
     "frontend/Dockerfile.dev",
     "frontend/package.json",
@@ -35,9 +33,6 @@ M4_DEPLOY_INPUTS = {
     "pnpm-lock.yaml",
     "pnpm-workspace.yaml",
     "pyproject.toml",
-    "scripts/m4-package-proxy.py",
-    "scripts/m4-preview.sh",
-    "scripts/redact-m4-preview-logs.py",
     "uv.lock",
 }
 
@@ -205,7 +200,7 @@ def classify(paths: list[str]) -> dict[str, bool]:
     )
     migration = any_path(lambda path: path.startswith("migrations/"))
     build_runtime = any_path(
-        lambda path: path in M4_DEPLOY_INPUTS
+        lambda path: path in BUILD_RUNTIME_INPUTS
         or Path(path).name.startswith("Dockerfile")
     )
     cloud_source = any_path(

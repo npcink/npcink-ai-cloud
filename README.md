@@ -57,10 +57,10 @@ Until that loop has sufficient real evidence:
 - do not generate paid provider calls solely to manufacture observation data;
 - do not add orchestration infrastructure or move local WordPress truth into
   Cloud;
-- report local, CI, M4 candidate, merged, M4 accepted, production, and human
+- report local, CI, 119 candidate, merged, 119 accepted, production, and human
   evidence as separate states.
 
-Current revisions, PRs, M4 ownership, and release state are time-sensitive.
+Current revisions, PRs, 119 ownership, and release state are time-sensitive.
 All eligible normal accounts are in scope for existing Plus/Pro monthly
 purchases, [credit purchases by quantity](docs/engineering/early-user-growth.md), and the shared 14-day Plus/Pro trial. The three-user
 Free validation remains independent; it is not an access allowlist or a
@@ -70,7 +70,7 @@ New-account admission can separately use the operator-approved
 [registration switch and email allowlist](docs/portal-registration-access-v1.md).
 The compatibility default is open; this source change does not activate
 restricted registration in production.
-Inspect the current `origin/master`, active tasks, open PRs, and M4 status before
+Inspect the current `origin/master`, active tasks, open PRs, and 119 status before
 using a dated closeout record as present truth.
 
 ## Documentation
@@ -90,7 +90,7 @@ Start with:
 - [Cloud Runtime Slimming Inventory — 2026-12-21](docs/engineering/cloud-runtime-slimming-inventory-2026-12-21.md)
 - [Paused Capability Archive](docs/paused-capabilities/README.md)
 - [Cloud Production Release Policy](docs/cloud-production-release-policy-v1.md)
-- [M4 Preview AI Development Standard](docs/m4-preview-ai-development-standard-v1.md)
+- [Shared development on 119](docs/119-development-migration-v1.md)
 - [Internal New-User Readiness Gate](docs/internal-new-user-readiness-gate-v1.md)
 - [Portal UI Spec（客户门户布局 / IA）](docs/portal-ui-spec.md) — 含顶栏 56rem 对齐与套餐页+用量抽屉（§10）
 - [Internal Readiness Final Handoff — 2026-08-18](docs/history/engineering/2026/internal-readiness-final-handoff-2026-08-18.md)
@@ -138,7 +138,7 @@ Cloud identity.
 | `frontend/` | public, Portal, and bounded Admin Next.js surfaces |
 | `tests/` | contract, API, domain, deployment, and security evidence |
 | `migrations/` | Alembic history; historical revisions are retained |
-| `scripts/` | development, validation, M4, and repository tooling |
+| `scripts/` | development, validation, 119, and repository tooling |
 | `deploy/` | governed release, recovery, smoke, and operator runbooks |
 | `docs/` | active contracts, ADRs, plans, runbooks, and evidence records |
 | `site/` | static public-service assets |
@@ -150,11 +150,11 @@ truth.
 ## Quick Start
 
 The local Docker setup below is an optional runtime setup. In the approved
-M4 workflow, the authoring Mac does not need a root `.env` merely to edit or
+119 workflow, the authoring Mac does not need a root `.env` merely to edit or
 run source checks. Inspect command implementations before running them:
 `test:api`, `check:seam`, and `check:perimeter` currently invoke local Docker.
-Use the M4 lane for runtime checks and record any gate that was not executed;
-a focused M4 test does not automatically replace a broader gate.
+Use the 119 lane for runtime checks and record any gate that was not executed;
+a focused 119 test does not automatically replace a broader gate.
 
 Requirements:
 
@@ -205,7 +205,7 @@ Every development session starts by:
 3. refreshing `origin/master` when the integration baseline matters;
 4. using the current worktree when it is clean and current, otherwise using
    one clean locked `codex/*` task worktree;
-5. inspecting shared M4 state before a mutating M4 operation;
+5. inspecting shared 119 state before a separately authorized update;
 6. declaring a compact change envelope before editing.
 
 Start routine local verification with the current-diff router:
@@ -216,8 +216,8 @@ pnpm run check:changed
 
 Use `pnpm run check:changed -- --plan` to see the selected checks without running
 that plan, or `pnpm run check:changed -- --doctor` to check local prerequisites.
-The router runs focused local gates and reports any browser or M4 follow-up
-separately. It does not publish, mutate M4, or touch production.
+The router runs focused local gates and reports any browser or 119 follow-up
+separately. It does not publish, mutate 119, or touch production.
 
 Use the [verification guide](docs/engineering/verification-commands.md) for
 specialized checks and the [Engineering Command Inventory Standard](docs/engineering-command-inventory-standard-v1.md)
@@ -228,7 +228,7 @@ For the fixed zero-paid Provider/Portal regression scope, use
 `pnpm run verify:local -- --critical --plan`, then `--doctor` or execution
 without either flag. The [critical regression runbook](docs/local-critical-regression-v1.md)
 defines the in-process Fake API, loopback Mock browser, fail-on-skip receipts,
-and separate M4/production evidence.
+and separate 119/production evidence.
 
 ## 119 开发联调与历史 M4 Preview and Evidence
 
@@ -300,7 +300,7 @@ controls.
 ## Release and Operations
 
 Development integration targets `master`; production source targets
-`production`. A merge, green CI run, M4 acceptance, or successful liveness
+`production`. A merge, green CI run, 119 acceptance, or successful liveness
 probe does not by itself authorize production deployment.
 
 Primary operator references:

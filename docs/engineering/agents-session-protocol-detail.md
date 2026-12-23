@@ -3,7 +3,7 @@
 Status: active detailed companion to root [`AGENTS.md`](../../AGENTS.md).
 
 Read the root `AGENTS.md` first. This file keeps the longer session, lane,
-worktree, M4, and verification procedures. Prefer linking here over copying
+worktree, 119, and verification procedures. Prefer linking here over copying
 these rules into tool-specific config files.
 
 ---
@@ -20,7 +20,7 @@ Every AI development session should start with:
    declares a multi-session queue. Only in that declared mode, read
    `docs/parallel-ai-collaboration-standard-v1.md` and report its coordination
    declaration before editing.
-4. For feature, bug-fix, M4, or CI work, read
+4. For feature, bug-fix, 119, or CI work, read
    `docs/development-validation-operating-model-v1.md` and
    `docs/ai-development-validation-tiers-v1.md`. Classify the change as L0,
    L1, or L2 before selecting preview and closeout gates.
@@ -101,7 +101,7 @@ prompt/router/preset local truth, or WordPress write owner.
   no-deliverable and recovery rules in
   `docs/single-session-worktree-lifecycle-v1.md`.
 - In the default single-session mode, prefer one clean development worktree,
-  the stable M4 operations worktree, and at most one auxiliary AI task
+  the stable 119 operations worktree, and at most one auxiliary AI task
   worktree. Use `pnpm run worktree:audit` for read-only inventory and follow
   `docs/single-session-worktree-lifecycle-v1.md`; never treat an audit candidate
   as deletion authorization.
@@ -166,10 +166,10 @@ prompt/router/preset local truth, or WordPress write owner.
   architecture discovery, call-path exploration, and initial impact analysis.
 - Before editing, testing, staging, or reviewing, verify every relevant file
   and relationship against the active worktree.
-- Do not initialize CodeGraph in every worktree or install it in CI, M4,
+- Do not initialize CodeGraph in every worktree or install it in CI, 119,
   production, release, or shared runtime environments.
 - CodeGraph output never replaces native search, tests, Git diff, required
-  checks, runtime smoke, cross-repository contract verification, or M4
+  checks, runtime smoke, cross-repository contract verification, or 119
   acceptance. A missing or unavailable index must not block development.
 
 ## AI Production Operation Rules
@@ -245,7 +245,7 @@ pnpm run check:changed -- --plan --workflow-lane release
 ```
 
 The stage changes closeout expectations only. It must not change the selected
-risk tier, focused commands, or M4 runtime classification.
+risk tier, focused commands, or 119 runtime classification.
 
 When a broad command proves an earlier sub-gate and later fails on an unrelated
 assertion, preserve the successful sub-gate evidence but do not call the whole
@@ -288,72 +288,12 @@ tables, dialogs, controls, disclosures, loading states, and status surfaces use
 whitespace or quiet solid dividers as defined by
 `docs/cloud-admin-ui-standard-v1.md`.
 
-## M4 Preview Completion Protocol
+## 119 development verification
 
-- Before M4-related development or operations, read
-  `docs/m4-preview-ai-development-standard-v1.md`. Classify the change as
-  local-only, Cloud source, or build/runtime, then use the smallest valid
-  verification lane defined there.
-- In the approved M4 workflow, the authoring Mac owns source edits, Git, and
-  operator commands only. Routine Cloud Docker build, execution, migration,
-  and runtime testing belong on M4; do not silently replace a failed or
-  unavailable M4 lane with local Docker.
-- A user-authorized Cloud source or build/runtime task also authorizes the
-  corresponding candidate preview action. After a coherent task checkpoint
-  and the narrowest useful local source/static gate, run `m4:preview:sync` or
-  `m4:preview:deploy` without waiting for the user to ask again. A declared
-  multi-session queue follows the separate parallel standard instead.
-- Automatic checkpoint dispatch means an explicit agent action in the active
-  task. Do not add per-save watchers, background daemons, Git hooks, or
-  GitHub-hosted M4 deployment credentials. Batch related edits into a coherent
-  checkpoint; if source changes after validation, dispatch the candidate again
-  before claiming M4 evidence.
-- The default source path is the Tailscale-only source relay documented in
-  ADR-026. Keep the relay transient and private; it does not become source or
-  Git truth. Do not substitute its public SSH maintenance address or silently
-  fall back to direct transfer. Use the explicit direct fallback only when the
-  operator selects it for a bounded recovery.
-- The package proxy cache documented in ADR-027 is disposable M4 build state.
-  Preserve frozen-lockfile and package-manager integrity authority; do not
-  repurpose the cache as source, dependency, accepted-revision, relay, or
-  private-package truth. Recover by removing only its exact cache directory.
-- During the edit loop, prefer
-  `pnpm run m4:preview:test -- --focused <tests/path-or-node-id>`. Use
-  `--contract`, `--domain`, or `--full` only when that broader scope answers a
-  real risk question.
-- GitHub required checks are the merge authority. Do not routinely rerun the
-  same full contract/domain gate on M4 before and after a green CI result for
-  the same revision.
-- Direct `m4:preview:sync` and `m4:preview:deploy` operations are candidate
-  previews. They prove behavior but do not prove that the source reached
-  `master`.
-- Do not report an M4-validated change as accepted until its pull request is
-  merged into `master` and a clean, current `origin/master` worktree runs
-  `pnpm run m4:preview:promote -- --pr <number>`.
-- Promotion uses source sync by default. Add `--deploy` only when the command
-  reports that dependency, Dockerfile, lock-file, Compose, proxy, or deployment
-  script inputs require an M4 image rebuild.
-- Post-merge acceptance normally requires promotion, status, and the relevant
-  smoke; another full M4 suite requires a recorded M4-specific or high-risk
-  reason.
-- Final evidence must show `acceptance_state=accepted`, the merged PR number,
-  `source_branch=master`, `source_dirty=false`, and the current
-  `origin/master` revision in `m4:preview:status`.
-- Every task that uses M4 MUST end its final report with one compact observation
-  receipt beginning with `M4_OBSERVATION_RECEIPT`. Include the observation
-  date, connection path, ordinary sync duration, focused-feedback duration,
-  promotion duration, sync/deploy count, accepted-stable-window non-health
-  `502` count, M4-only defects, and coordination loss. Use `not measured` or
-  `not occurred` for unknown or absent values; never infer exact human time
-  from logs. Use one semicolon-delimited line:
-  `M4_OBSERVATION_RECEIPT date=...; route=...; sync=...; focused=...; promotion=...; operations=...; stable_502=...; m4_only=...; coordination=...`.
-- Ordinary task sessions MUST NOT edit the shared five-day observation table.
-  The scheduled daily collector is its single writer and aggregates the
-  receipts into `ai-doc/mac mini M4/2026-07-29-npcink-ai-cloud-five-day-observation.md`.
-  This avoids concurrent Git edits while preserving per-task evidence.
-- GitHub rebase merge may replace feature commit SHAs. Use the merged PR,
-  current `origin/master`, and deployed source revision as the acceptance
-  chain; do not require the pre-merge feature SHA to remain an ancestor.
-- Keep M4 access operator-initiated. Do not add M4 SSH credentials to
-  GitHub-hosted CI or turn preview promotion into a second deployment control
-  plane.
+Follow [119 migration and current commands](../119-development-migration-v1.md).
+Use a clean worktree. Inspect the plan before any authorized update. Never
+sync automatically, use local Docker as a substitute, or fall back to M4.
+Source CI, runtime status, the affected user path and human acceptance are
+separate evidence. Keep credentials out of hosted CI. For squash or rebase
+merges, compare the merged revision and actual deployed source, not the old
+feature branch SHA. [Retired tooling](../paused-capabilities/engineering-closeout-v39.md).
