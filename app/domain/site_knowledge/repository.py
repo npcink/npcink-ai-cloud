@@ -695,21 +695,49 @@ class SiteKnowledgeRepository:
     def grounding_metadata_for_post_ids(
         self, *, site_id: str, post_ids: list[int],
     ) -> dict[int, dict[str, Any]]:
-        metadata = self.reference_metadata_for_post_ids(site_id=site_id, post_ids=post_ids)
-        if not metadata:
+        ids = {value for value in post_ids if type(value) is int and value > 0}
+        if not ids:
             return {}
-        chunks = self.session.scalars(select(SiteKnowledgeChunk).where(
-            SiteKnowledgeChunk.site_id == site_id,
-            SiteKnowledgeChunk.post_id.in_(list(metadata)),
-            SiteKnowledgeChunk.source_type.in_(("post", "page")),
-        ))
-        for chunk in chunks:
-            source = metadata[chunk.post_id]
-            if (
-                chunk.content_hash == source["content_hash"]
-                and chunk.source_type == source["source_type"]
-            ):
-                source.setdefault("chunks", {})[chunk.chunk_index] = chunk.chunk_text
+        # Read citation fields and text in one snapshot, never from metadata
+        # supplied chunks or ORM instances cached during candidate search.
+        doc, chunk = SiteKnowledgeDocument, SiteKnowledgeChunk
+        rows = self.session.execute(
+            select(
+                doc.post_id, doc.source_type, doc.content_hash, doc.title, doc.url,
+                doc.modified_gmt, doc.metadata_json, chunk.chunk_index, chunk.chunk_text,
+            )
+            .join_from(
+                chunk, doc,
+                (doc.site_id == chunk.site_id)
+                & (doc.source_type == chunk.source_type)
+                & (doc.source_id == chunk.source_id)
+                & (doc.content_hash == chunk.content_hash),
+            )
+            .where(
+                chunk.site_id == site_id,
+                chunk.post_id.in_(ids),
+                chunk.source_type.in_(("post", "page")),
+                chunk.source_id == chunk.post_id,
+                doc.source_id == doc.post_id,
+                chunk.post_type == chunk.source_type,
+                doc.post_type == doc.source_type,
+                chunk.post_status == "publish",
+                doc.post_status == "publish",
+            )
+        )
+        metadata: dict[int, dict[str, Any]] = {}
+        for row in rows:
+            if row.post_id not in metadata:
+                extra = row.metadata_json if isinstance(row.metadata_json, dict) else {}
+                metadata[row.post_id] = {
+                    "source_type": row.source_type, "content_hash": row.content_hash,
+                    "title": row.title, "url": row.url, "modified_gmt": row.modified_gmt,
+                    "delivery_evidence": extra.get("delivery_evidence"),
+                    "truncated": extra.get("truncated"), "chunks": {},
+                }
+            source = metadata[row.post_id]
+            if source["source_type"] == row.source_type:
+                source["chunks"][row.chunk_index] = row.chunk_text
         return metadata
 
     def last_sync_at(self, site_id: str) -> datetime | None:
