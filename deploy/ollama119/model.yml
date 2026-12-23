@@ -1,0 +1,51 @@
+# Install as ~/npcink/dev119/model.yml only after verifying the offline assets.
+name: npcink-cloud-119-dev
+services:
+  model:
+    image: sha256:b7a9b0eaed2b0e14cd5726c0a8fa13dbd088ffea7092edfe49bcdb4a57ce2da7
+    pull_policy: never
+    restart: unless-stopped
+    network_mode: none
+    user: '65534:65534'
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    read_only: true
+    cpus: 0.25
+    mem_limit: 1024m
+    memswap_limit: 1024m
+    pids_limit: 135
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=128m,mode=1777
+      - /models:rw,nosuid,nodev,size=8m,mode=1777
+    volumes:
+      - type: bind
+        source: ../ollama-smoke/cpu
+        target: /opt/cpu
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ../ollama-smoke/models
+        target: /seed
+        read_only: true
+        bind: {create_host_path: false}
+    environment:
+      HOME: /tmp
+      LD_LIBRARY_PATH: /opt/cpu/lib:/opt/cpu/lib/ollama
+      OLLAMA_HOST: 127.0.0.1:11434
+      OLLAMA_NO_CLOUD: '1'
+      OLLAMA_NOPRUNE: '1'
+      OLLAMA_MODELS: /models
+      OLLAMA_NUM_PARALLEL: '1'
+      OLLAMA_CONTEXT_LENGTH: '2048'
+      OLLAMA_KEEP_ALIVE: 30s
+      LLAMA_ARG_THREADS: '1'
+      LLAMA_ARG_THREADS_BATCH: '1'
+      LLAMA_ARG_THREADS_HTTP: '2'
+      GOMAXPROCS: '1'
+      OMP_NUM_THREADS: '1'
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        cp -r /seed/manifests /models/
+        ln -s /seed/blobs /models/blobs
+        exec /opt/cpu/bin/ollama serve
