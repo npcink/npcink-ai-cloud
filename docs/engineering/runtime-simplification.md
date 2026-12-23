@@ -487,3 +487,13 @@ Toolbox 判定类别、语境和证据充分性并生成原只读报告；不搜
 本机定向 pytest 185 通过、8 跳过，含签名、无存储、计量、旧版拒绝、空样本契约和健康检查；
 Ruff/mypy 通过。三仓 `article-review-cross-repo-contract.py --extended` 六例通过。
 未在共享站切换，未证明真实模型遵守新增 check 字段或完成人工验收。
+
+### 2026-12-23｜公开正文的阅读权不等于托管外发权（部署前阻塞，非策略变更）
+
+基线：Cloud `5871d50e`，119 离线合成 `034e5300`，Addon #445 与 `426f29d`。两种 Cloud 基线得到相同结果。Addon 取匿名可见正文，普通 post/page 投影为 v3，原生 post 使用 `native_article_change.v1`。两者都以 `public_site_content/result_only` 请求 `npcink-cloud/site-knowledge-sync`。`RuntimeService.execute` 在分派知识库前先执行 `_validate_runtime_ingress`，`RuntimeContractValidator.validate_runtime_data_handling_contract` 调用 `data_guard`。故只调 `_normalize_public_document` 或只比较分块，无法证明真实入口可用。
+
+离线复现：在 `tests/api/test_site_knowledge_runtime.py` 的签名 `_execute` 和 `test_native_article_embedding.py` 的 reader 绑定夹具中使用 Addon 匿名投影、内存队列和模拟供应商。正常短文两路 200，worker 均成功；正文使用 `editor@example.test` 两路均 400 `runtime.pii_classification_required`；只有私钥起始标记的教程、非正文嵌套凭据字段两路均 400 `runtime.secret_input_detected`。普通两文同批（一篇正常、一篇含邮箱）全批拒绝；原生单 ID 不测试混批。拒绝时无 run、无供应商调用。9 个断言场景通过代表复现，不代表问题已修复，也不是现场事故证据。
+
+**原因与预防**：先前把「公开可读」当成了「可索引并外发」，两端分别维护内容判断，修误判时持续加例外，验收又从守卫之后开始。以后先查第二层限制是否仍有独立保护对象；同一组合成文档要穿过签名、入队、消费、引用、撤回与计量。测试不得成为旧接口的唯一用户。正文规则不扩散到评论、媒体、元数据、日志。不得再新增日期/邮箱特例、复制索引、加定时器、拆批重试或用 `pii` 改标签绕过。
+
+**重开条件**：先明确[Cloud 数据处理规范](../cloud-ai-data-handling-standard-v1.md)第 3–5 节对访客可见正文中公开联系方式的适用范围。请求自报 publish、签名与长度证明均不证明匿名可见；不得放宽凭据保护或把后台检索授权转作公开问答。未获一致决策且正反例未通过前，保留现有守卫、暂停新发送端；回退先处理发送端，保留读取端直到在途回执结清。禁止以部署顺序代替数据策略决策。
