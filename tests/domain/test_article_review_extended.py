@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-from copy import deepcopy
 
 import pytest
 
@@ -27,12 +26,14 @@ def extended_snapshot(checks=None, blocks=None):
         ]
     )
     return dict(
+        instruction="toolbox instruction",
         snapshot_sha256=hashlib.sha256(
             json.dumps(
                 [
                     REQUEST_CONTRACT,
                     "zh-CN",
                     checks,
+                    "toolbox instruction",
                     [[b["block_ref"], b["kind"], b["text"]] for b in blocks],
                 ],
                 ensure_ascii=False,
@@ -56,6 +57,7 @@ def model_report(payload=None, findings=None):
 
 def logic_finding():
     return dict(
+        check="logic",
         kind="contradiction",
         scope="across_blocks",
         evidence=[
@@ -77,32 +79,20 @@ def test_distinct_cross_paragraph_claims_get_verified_read_only_evidence():
     finding = report["findings"][0]
     assert finding["check"] == "logic" and finding["scope"] == "across_blocks"
     assert len(finding["evidence"]) == 2
-    assert finding["action_policy"] == "operator_review_only_no_insert"
+    assert set(finding) == {"check", "kind", "scope", "evidence", "reason", "review_direction"}
     prompt = build_provider_input(extended_snapshot())
     assert json.loads(prompt["messages"][1]["content"])["checks"] == [
         "language",
         "logic",
         "content_risk",
     ]
-    assert "搭配偏好" in prompt["messages"][0]["content"]
+    assert "toolbox instruction" == prompt["messages"][0]["content"]
 
 
-@pytest.mark.parametrize("mutation", ["duplicate", "same_block", "title", "forged", "within_scope"])
-def test_unproven_logic_evidence_is_hidden_and_only_logic_is_partial(mutation):
+def test_forged_evidence_is_hidden_and_only_its_check_is_partial():
     payload = extended_snapshot()
     item = logic_finding()
-    if mutation == "duplicate":
-        item["evidence"][1] = deepcopy(item["evidence"][0])
-    elif mutation == "same_block":
-        item["evidence"][1] = dict(block_ref="b1", quote="2025年", occurrence=0)
-    elif mutation == "title":
-        blocks = deepcopy(payload["blocks"])
-        blocks[1]["kind"] = "title"
-        payload = extended_snapshot(blocks=blocks)
-    elif mutation == "forged":
-        item["evidence"][1]["quote"] = "伪造"
-    else:
-        item["scope"] = "within_block"
+    item["evidence"][1]["quote"] = "伪造"
     report = finalize(model_report(payload, [item]), payload)
     assert report["findings"] == [] and report["invalid_finding_count"] == 1
     assert report["checks"]["logic"] == {"status": "partial", "reason_code": "invalid_output"}
@@ -110,8 +100,9 @@ def test_unproven_logic_evidence_is_hidden_and_only_logic_is_partial(mutation):
     assert report["checks"]["content_risk"]["status"] == "completed"
 
 
-def test_risk_requires_context_without_a_publication_verdict():
+def test_context_is_a_bounded_tag_without_a_publication_verdict():
     item = dict(
+        check="content_risk",
         kind="sexual_context_review",
         context="commercial",
         evidence=[dict(block_ref="b1", quote="总支出", occurrence=0)],
@@ -121,7 +112,7 @@ def test_risk_requires_context_without_a_publication_verdict():
     report = finalize(model_report(findings=[item]))
     assert report["findings"][0]["context"] == "commercial"
     assert report["findings"][0]["check"] == "content_risk"
-    del item["context"]
+    item["context"] = "<invalid>"
     with pytest.raises(ProviderOutputFinalizationError):
         finalize(model_report(findings=[item]))
 
@@ -133,6 +124,7 @@ def test_partial_and_refused_are_independent_not_empty_success():
     report = finalize(raw)
     assert report["checks"] == raw["checks"]
     item = dict(
+        check="content_risk",
         kind="sexual_context_review",
         context="unknown",
         evidence=[],
@@ -148,6 +140,19 @@ def test_partial_and_refused_are_independent_not_empty_success():
 def test_checks_are_known_unique_canonical_and_hash_bound(checks):
     with pytest.raises(RuntimeExecutionContractError):
         validate_snapshot(extended_snapshot(checks))
+
+
+@pytest.mark.parametrize("category", [None, "unknown", "content_risk"])
+def test_extended_finding_requires_an_active_declared_check(category):
+    item = logic_finding()
+    if category is None:
+        del item["check"]
+    else:
+        item["check"] = category
+    raw = model_report(findings=[item])
+    raw["checks"]["content_risk"] = dict(status="refused", reason_code="provider_refused")
+    with pytest.raises(ProviderOutputFinalizationError):
+        finalize(raw)
 
 
 def test_subset_cannot_report_an_unrequested_category_or_omit_coverage():

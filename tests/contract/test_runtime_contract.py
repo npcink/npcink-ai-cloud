@@ -104,7 +104,7 @@ def test_internal_provider_runtime_evidence_contract_is_read_only_and_bounded(
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["meta"]["revision"] == "m1"
+    assert payload["meta"]["revision"] == "m2"
     assert set(payload["data"].keys()) == {
         "filters",
         "window",
@@ -113,7 +113,6 @@ def test_internal_provider_runtime_evidence_contract_is_read_only_and_bounded(
         "lanes",
         "lanes_total",
         "lanes_truncated",
-        "decision_support",
         "boundary",
     }
     assert payload["data"]["window"]["record_limit"] == 10000

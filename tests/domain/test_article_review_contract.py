@@ -23,8 +23,9 @@ from app.domain.runtime.provider_execution import ProviderOutputFinalizationErro
 
 
 def snapshot(text: str = "😀原文，，保留。") -> dict[str, Any]:
-    canonical = [REQUEST_CONTRACT, "zh-CN", ["language"], [["b1", "body", text]]]
+    canonical = [REQUEST_CONTRACT, "zh-CN", ["language"], "review", [["b1", "body", text]]]
     return {
+        "instruction": "review",
         "snapshot_sha256": hashlib.sha256(
             json.dumps(canonical, ensure_ascii=False, separators=(",", ":")).encode()
         ).hexdigest(),
@@ -123,6 +124,9 @@ def test_empty_result_limit_and_text_limits() -> None:
 @pytest.mark.parametrize(
     "change",
     [
+        {"instruction": "changed"},
+        {"instruction": "界" * 1366},
+        {"instruction": " "},
         {"snapshot_sha256": "0" * 64},
         {"checks": ["logic"]},
         {"language": "en"},
@@ -176,6 +180,7 @@ def test_request_requires_privacy_no_retry_and_exact_policy() -> None:
         ("execution_pattern", "whole_run_offload"),
         ("policy", {"allow_fallback": True}),
         ("ability_name", "other"),
+        ("contract_version", "article_review_cloud_request.v1"),
         ("profile_id", "text.ai"),
         ("timeout_seconds", 0),
     ]:

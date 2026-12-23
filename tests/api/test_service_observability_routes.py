@@ -113,7 +113,7 @@ def test_internal_provider_runtime_evidence_summary_is_read_only_and_filterable(
     assert unauthorized.status_code == 401
     assert response.status_code == 200
     payload = response.json()
-    assert payload["meta"]["revision"] == "m1"
+    assert payload["meta"]["revision"] == "m2"
     evidence = payload["data"]
     assert evidence["filters"] == {
         "site_id": "site_provider_evidence",

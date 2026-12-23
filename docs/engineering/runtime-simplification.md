@@ -470,3 +470,12 @@ Toolbox 判定类别、语境和证据充分性并生成原只读报告；不搜
 拟删 `decision_support`，保留内部 provider-evidence/summary 鉴权、范围、截断、lane、
 缓存报价、预检和计量事实供本地 AI 判断。验证零样本和非空契约；若有必需消费者再评估，
 可独立恢复该函数和字段。防滥用及供应商刷新有操作调用方，不在此范围。
+
+### v2 本地实施回填（归档 70133b69 后）
+
+已移除两份 Cloud 指令、kind 对照表、跨段/语境业务判断、展示字段和 `decision_support`；
+内部汇总 revision m2，非 Admin 新读面。Cloud 仅校验有界标签、已请求且未拒绝的类别、
+状态配对与逐字引用，错误引文只降级对应类别。Toolbox 复核语义和原文后才能展示。
+本机定向 pytest 185 通过、8 跳过，含签名、无存储、计量、旧版拒绝、空样本契约和健康检查；
+Ruff/mypy 通过。三仓 `article-review-cross-repo-contract.py --extended` 六例通过。
+未在共享站切换，未证明真实模型遵守新增 check 字段或完成人工验收。

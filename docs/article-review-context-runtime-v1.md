@@ -1,5 +1,7 @@
 # Article review context extension v1
 
+> v1 为历史实现。当前开发契约为 v2，三仓配套，见[职责调整归档](engineering/runtime-simplification.md)（2026-12-23）。
+
 Status: development source candidate, 2026-11-01; runtime, merge and model
 acceptance are separate evidence states. Extends the existing signed article
 review runtime and keeps language-only requests/results compatible.

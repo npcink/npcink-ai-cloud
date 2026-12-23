@@ -158,7 +158,7 @@ def test_signed_review_returns_verified_hints_without_durable_text(
         assert report["checks"]["logic"]["status"] == "not_checked"
         if mode == "valid":
             assert report["findings"][0]["evidence"][0]["start"] == 4
-            assert report["findings"][0]["action_policy"] == "operator_review_only_no_insert"
+            assert "action_policy" not in report["findings"][0]
         else:
             assert report["findings"] == []
             assert report["checks"]["language"]["status"] == "partial"
@@ -218,6 +218,8 @@ def test_signed_review_returns_verified_hints_without_durable_text(
             "task_backend": {"enabled": True, "mode": "queue"},
         },
         {"policy": {"allow_fallback": True}},
+        {"contract_version": "article_review_cloud_request.v1"},
+        {"input": {**snapshot(), "instruction": "tampered"}},
         {"input": {**snapshot(), "snapshot_sha256": "0" * 64}},
         {"input": {**snapshot(), "checks": ["logic"]}},
     ],
