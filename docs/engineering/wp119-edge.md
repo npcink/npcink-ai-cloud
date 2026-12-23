@@ -19,3 +19,9 @@ Addon `class-cloud-runtime-client.php` 签名 → WP edge Nginx 精确 POST `/v1
 选择器默认关闭：edge 容器的 `/run/wp119-selector` 正常不存在。仅单次明确获准的合成草稿验收，在项目独占锁内核对站点、版本、价格、累计预算及零重试/备用后，操作机从**已审查的预期输入**计算许可，不从待放行的网络流量自动签发。按 Addon 序列化字段顺序，解析请求和第二条消息 JSON，只将 observation.reference 替为 `article_UUID`，依次对第二条消息及外层做 JS JSON.stringify，UTF-8 SHA256 小写十六进制即文件名。对每个已授权输入只创建一个空文件，专用临时目录 root:nginx 0730，使用容器时钟。禁止通配、复制生产输入、自动重发或在窗口中续期。最大 3200 字节、1200 输出 token、15 秒、no_store、仅一次。10 分钟内由 worker 在转发前 unlink，竞争失败、过期、缺文件或异常拒绝。后端拒绝也不返还许可。收尾删除本次未用文件和空目录，不向 WordPress 提供目录权限。不重载、不向请求加授权头。Cloud 预算仍独立生效。
 
 变更文件须用 `scripts/dev119.py` 的专用锁、校验当前挂载摘要、原位写（单文件绑定）、`nginx -t`、reload、复核。仅当当前与已审候选相同时允许反向恢复。宿主文件不替换 inode，未动 Socket；复验见[119 迁移规范](../119-development-migration-v1.md)。无外发权限时只运行离线用例，不将通过等同于实发模型成功。
+
+## 网关验证回填 · 2026-12-23
+
+- 归档 `e4bafce2` → 候选 `c21ffe93`，挂载 SHA256 `e6ad6b06df3ac4a8416ba93a5629f5ad78d17e5d3bdb0bfbcc126a151b662aba`。初次核对发现另一会话已更新 API，停下复查后按 `f3bf0362c859` / `710a4b40` 验收，不回退 Cloud。119 另存 `~/npcink/p18g-edge-backup/before.js`。仅更新 WP edge 绑定脚本并 reload，无站点权限、生产或账单变更。
+- Node 108 项，包括文章、媒体、删除、状态及回执正反例；119 容器内 nginx 用户 njs 0.8.10 临时隔离目录：文章通过、无许可拒绝、单次通过、重放拒绝。知识库用合成载荷，未真实改索引。切换后 `nginx -t`、18010 新连接、授权 overview、18020、Addon 签名权益 GET、临时编辑登录和移除通过。
+- 真实浏览器 + 合成草稿 + DeepSeek Flash：两轮许可按预期各消费一次，清单原序 3、1、2 → 大于 500KB 原序 3、1。再以六份许可验证时前三次转发，第三次 Cloud 已接收，模型 600/600 后 `provider.output_contract_invalid`，其余三份未用即撤销。无网关重载，未启用转换。**网关验收不代表模型可靠性或替换恢复验收**。细节仅在操作机 `~/.npcink/wp119/p18-516/README.md`。未验证生产或人工验收。
