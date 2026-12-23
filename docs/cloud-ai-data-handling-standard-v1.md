@@ -64,7 +64,7 @@ Current enforcement:
   local.
 - runtime input with obvious secret-like fields or token/private-key patterns is
   rejected before provider execution.
-- runtime input with obvious personal-data indicators must explicitly use
+- outside the public projection defined in §5, personal-data indicators require
   `data_classification=pii`; the `pii` classification then requires
   `storage_mode=no_store`.
 - `full_store_with_ttl` requires a positive `retention_ttl`.
@@ -84,7 +84,7 @@ Before data can be sent to an upstream model/search/embedding/image provider:
   Cloud settings, never from WordPress runtime input;
 - runtime input must not include provider API keys, request headers, WordPress
   credentials, callback secrets, final-write controls, or direct publish controls;
-- PII requires an explicit `pii` classification and `no_store` request posture;
+- Outside the §5 public projection, PII requires an explicit `pii` classification and `no_store` request posture;
 - secrets must be excluded rather than forwarded to hosted providers.
 
 Generic hosted text/vision/embedding requests rely on the caller-provided
@@ -101,6 +101,13 @@ Current examples:
 - Site Knowledge indexes bounded public WordPress content only. Comment indexing
   is opt-in and may only accept approved public comments without author email, IP
   address, user agent, payment/contact identifiers, or credentials.
+  For signed `whole_run_offload` sync with `public_site_content/result_only`,
+  only validated native article changes and published v3 post/page projections
+  carry visitor-visible `title` and `content_excerpt` (plus a matching body
+  prefix as `excerpt` for v3). PII-shaped text in those exact
+  fields is not independently blocked by the generic PII detector; secret fields
+  and secret-like values remain rejected, and this exception does not cover
+  comments, media, metadata, logs, drafts, or other runtime abilities.
 - Web Search requests must be `suggestion_only`; provider keys and WordPress
   write controls are rejected from runtime input.
 - Image Source requests must use Cloud-managed provider keys and must not return
@@ -118,7 +125,7 @@ Current examples:
 | --- | --- | --- | --- |
 | Generic hosted text | Task-specific prompt excerpt, selected context, runtime parameters needed for model execution | Provider keys, WordPress credentials, callback secrets, full logs, full database rows, final-write controls | `internal` + `result_only`; use `pii` + `no_store` when personal data is present |
 | Generic hosted vision | User-selected image reference or bounded visual prompt context needed for the requested operation | Private media credentials, signed admin URLs, provider keys, raw upload secrets, final-write controls | `internal` or `public_reference_media` + `result_only`; use `pii` + `no_store` when identifiable personal data is present |
-| Site Knowledge | Bounded public post/page text and explicitly allowed approved public comments | Author email, IP address, user agent, payment/contact identifiers, private drafts, credentials | `public_site_content` + feature contract storage |
+| Site Knowledge | Bounded public post/page text and explicitly allowed approved public comments | Author email, IP address, user agent, non-body payment/contact identifiers, private drafts, credentials | `public_site_content` + feature contract storage |
 | Web Search | Search query, intent, bounded search context, suggestion-only posture | Provider keys, request headers, WordPress write/apply/publish controls, callback secrets | `public` + `result_only` |
 | Image Source | Search/generation context, visual constraints, public reference metadata needed to source candidates | Provider keys, WordPress write controls, raw prompt text in filenames where hashes are sufficient | `public_reference_media` + `result_only` |
 | Image Generation | Prompt, style/size/options needed by the managed image provider | Provider keys, WordPress import/featured-image/publish controls, callback secrets | `internal` or `public_reference_media` + `result_only`; use `pii` + `no_store` for identifiable source content |

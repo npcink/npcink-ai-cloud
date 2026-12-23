@@ -124,6 +124,20 @@ def validate_site_knowledge_runtime_contract(
             "site_knowledge.input_contract_mismatch",
             "site knowledge input contract_version does not match runtime contract",
         )
+    if ability_name == SITE_KNOWLEDGE_SYNC_ABILITY and "index_surface" not in input_payload:
+        from app.domain.site_knowledge.delivery_evidence import PUBLIC_TEXT_V3
+
+        documents = input_payload.get("documents")
+        for doc in documents if isinstance(documents, list) else ():
+            evidence = doc.get("delivery_evidence") if isinstance(doc, dict) else None
+            if (
+                isinstance(evidence, dict) and evidence.get("projection_version") == PUBLIC_TEXT_V3
+                and not looks_like_media_document(doc) and not looks_like_comment_document(doc)
+                and not valid_projected_text(doc, native=False)
+            ):
+                raise SiteKnowledgeContractViolation(
+                    "site_knowledge.invalid_projection", "Expected public projected text"
+                )
     if str(input_payload.get("write_posture") or "") != "suggestion_only":
         raise SiteKnowledgeContractViolation(
             "site_knowledge.write_posture_required",
@@ -361,10 +375,23 @@ def valid_article_change(payload: dict) -> bool:
     )
 
 
-def valid_projected_text(doc: dict[str, Any]) -> bool:
+def looks_like_comment_document(document: dict[str, Any]) -> bool:
+    return "comment_id" in document or "comment_status" in document
+
+
+def looks_like_media_document(document: dict[str, Any]) -> bool:
+    return (
+        "attachment_id" in document
+        or str(document.get("source_type") or "").strip().lower() == "media"
+        or str(document.get("post_type") or "").strip().lower() == "attachment"
+    )
+
+
+def valid_projected_text(doc: dict[str, Any], *, native: bool = True) -> bool:
     return (
         isinstance(doc.get("title"), str)
         and len(doc["title"]) <= 500
+        and (native or len(doc["title"].encode()) <= 200)
         and isinstance(doc.get("content_excerpt"), str)
         and len(doc["content_excerpt"]) <= 49500
         and not any(
