@@ -292,8 +292,10 @@ deleting the old decision history.
 - [LAN-first M4 Operation Routing](decisions/060-lan-first-m4-operation-routing.md) — current operator priority: office LAN, then Pgy, then Tailscale; select and pin the SSH host before each operation while keeping direct/relay transfer mode separate
 - [119 极简开发环境落地方案与迁移记录](119-development-migration-v1.md) — **从这里开始**：浏览器登录、模型、开发联调、恢复与切换；现用仍为 M4
 - [119 共享机操作手册](119-rootless-development-pilot-v1.md) — dxy、Rootless Docker、资源限制与回退
+- [119 重建与数据恢复](119-recovery.md) — 空环境、快照覆盖、旧模型配置风险及验证顺序
+- [119 本地 Ollama 与 M4 退役回执](119-model-retirement.md) — 当前入口，仅验证连通性
 - [119 与 M4 通道证据](119-m4-ollama-channel-v1.md) — 访问限制、历史验证与模型缺口，非执行队列
-- [M4 Remote Development and Overlay Network Standard](m4-remote-development-and-overlay-network-standard-v1.md) — active operating standard for M5 authoring, M4 Docker/Ollama runtime, overlay routing, mobile SSH, evidence, and recovery
+- [M4 Remote Development and Overlay Network Standard](m4-remote-development-and-overlay-network-standard-v1.md) — historical reference for M5 authoring, retired M4 Docker/Ollama runtime, overlay routing, mobile SSH, evidence, and recovery
 - [Managed Source Relay Closeout and Development Retrospective — 2026-09-04](history/m4/2026/managed-source-relay-closeout-and-development-retrospective-2026-09-04.md) — dated evidence for PRs `#891` and `#892`, relay failure diagnosis, bounded retry corrections, M4 promotion, and reusable development lessons; not current runtime or release authority
 - [Preview sync ≠ deploy session closeout — 2026-10-23](history/m4/2026/preview-sync-ne-deploy-session-closeout-2026-10-23.md) — dated #1200 / sync≠deploy lesson, natural Cron & quota evidence index, #1183 promote gate, portal §1.10 fold-in; not runtime or release authority
 - [Internal New-User Readiness Gate](internal-new-user-readiness-gate-v1.md)

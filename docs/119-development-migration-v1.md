@@ -2,11 +2,12 @@
 
 ## 下一位 AI 从这里开始
 
-**已切换：M5 `http://127.0.0.1:18010` → 119。** M5 负责代码与 Git，119 跑 Cloud，M4 提供 Ollama。开发数据以 119 为准，不重启旧 M4 Cloud，不复跑旧演练脚本。Cloudflare 已放弃。
+**已切换：M5 `http://127.0.0.1:18010` → 119。** M5 负责代码与 Git，119 跑 Cloud 和[隔离 Ollama](119-model-retirement.md)，M4 已退役。开发数据以 119 为准，不重启旧 M4 Cloud，不复跑旧演练脚本。Cloudflare 已放弃。
 
+- [119 重建与数据恢复](119-recovery.md) — 空环境、快照覆盖、旧模型配置风险及验证顺序
 - 切换时前后端均为 `88dbfc0d`（基线 `3a8a5449`）。实时版本用 `pnpm run dev119:status`，不是工作区实时挂载。仅使用指向 `scripts/cloud119.py` 的新命令；缺少此脚本的旧工作树不能同步，勿改用 M4 或旧演练命令。
 - M5：`curl --noproxy '*' -fsS http://127.0.0.1:18010/api/health`。核对前后端 revision 和状态；隧道为 `com.npcink.cloud-119-dev-tunnel`。WordPress 使用 119 的本机转发入口 `http://127.0.0.1:18020`，先用 `wp119 option get home` 核对。Cloud 同步不接管 WordPress 调度或索引。
-- 119：按[共享机限制](119-rootless-development-pilot-v1.md)使用专用身份，`cd ~/npcink/dev119 && docker --context rootless compose -f model.yml -f cloud.json ps`。只查状态，勿打印 `cloud.json`、完整 config 或环境。正式项目 `npcink-cloud-119-dev` 共 9 个服务，无发布端口；`egress` 是普通出站网络，不是域名白名单。API 内[模型代理](119-m4-ollama-channel-v1.md)健康 200，不等于模型推理、向量或付费供应商验收。
+- 119：按[共享机限制](119-rootless-development-pilot-v1.md)使用专用身份，`cd ~/npcink/dev119 && docker --context rootless compose -f model.yml -f cloud.json ps`。只查状态，勿打印 `cloud.json`、完整 config 或环境。正式项目 `npcink-cloud-119-dev` 共 9 个服务，无发布端口；`egress` 是普通出站网络，不是域名白名单。`model` 已替换为断网小模型，旧代理健康检查不再适用。
 - 已有新写入；故障先修 119，必要时停写核对增量，不直接切回旧库。[切换步骤](#data-cutover)只作记录。
 
 ## Cloud 与 WordPress 双入口验收（2026-12-21）
@@ -49,7 +50,7 @@ pnpm run dev119:status         # 核对运行版本及上一组可回退版本
 
 - 119 的 `npcink.slice` 已调整为 12 CPU / 24 GiB，服务自身限额未放宽。`df1172d1` 起构建串行，API 2 CPU / 2880 MiB，前端 4 CPU / 6 GiB。旧试点的 8 CPU / 16 GiB 不是现行值。无应用变化仍跳过构建。
 - 前端相同应用源码、复用依赖及缓存，构建 81.2 → 60.3 秒（资源及编译参数一同变化，单次对照，不含切换）。API 首次 12.5 秒、缓存命中 0.8 秒；同版本禁用构建缓存、仅输出缓存的对照 0.5 / 2 CPU 为 11.5 / 11.4 秒，未见显著改善。不要将缓存命中作为常规改动耗时。
-- M5 从办公网主动连接 119，预热 4 条一次性 SSH 标准流会话，只接 119 私有 Web socket，不开放通用转发。每条新 TCP 连接独占一条流，不重放请求；预热耗尽时按需建立。119 到 M4 不经过 M5；反向访问 M5 上的 WordPress 不能假定可达。
+- M5 从办公网主动连接 119，预热 4 条一次性 SSH 标准流会话，只接 119 私有 Web socket，不开放通用转发。每条新 TCP 连接独占一条流，不重放请求；预热耗尽时按需建立。不再连接 M4；反向访问 M5 上的 WordPress 不能假定可达。
 - 旧入口 / 新备用端口交替测量，丢弃首轮后各 6 次新连接中位数：首页 127.2 → 75.5 ms，API 健康 136.6 → 77.4 ms。切回正式端口使用新程序后为 77.2 / 95.2 ms，首页 6 并发均 200。仅为开发机小样本。M5 私有维护及回退见本机 `.runtime/119/README.md`。
 - PostgreSQL：迁移前 1658 MB，119 业务库 1055 MB，不能按体积推断丢数据。现有 `app/domain/observability/retention.py` 保护各组最新记录，健康快照和成功系统心跳默认至少保留 30 / 90 天。抽查过去 24 小时快照 10735、心跳 4308、订单过期调度 1432 条；分别仅 121 条快照超过 30 天、56 条心跳超过 90 天。订单过期调度有 82652 条超过 90 天，但 `app/workers/ops_cadence.py` 的到期判断及诊断读取审计记录。后续只评估历史空跑成功记录，先区分真实订单、失败和最新调度状态；本轮未清理、未改写入。
 
