@@ -36,6 +36,9 @@ def build_evidence_pack(
         post_id = item.get("post_id")
         if type(post_id) is not int or post_id <= 0:
             continue
+        source_identity = item.get("source_id", post_id)
+        if type(source_identity) is not int or source_identity != post_id:
+            continue
         source = metadata.get(post_id, {})
         source_type = item.get("source_type", item.get("post_type", "post"))
         text = str(item.get("chunk") or "").strip()
