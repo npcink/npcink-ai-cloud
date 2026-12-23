@@ -6,12 +6,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 
 from app.adapters.repositories.commercial_repository import CommercialRepository
 from app.api.main import create_app
 from app.api.routes import entitlements as entitlements_route
 from app.core.config import Settings
-from app.core.db import dispose_engine, get_session, init_schema
+from app.core.db import dispose_engine, get_engine, get_session, init_schema
 from app.core.models import (
     SITE_STATUS_INACTIVE,
     AccountSubscription,
@@ -244,6 +245,14 @@ def test_current_entitlement_uses_gross_consumption_for_ai_credit_summary(
             )
         session.commit()
 
+    meter_reads: list[str] = []
+    engine = get_engine(database_url)
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def capture(_conn: object, _cursor: object, statement: str, *_args: object) -> None:
+        if "from usage_meter_events" in statement.lower():
+            meter_reads.append(statement.lower())
+
     query = "object_type=site&object_id=site_alpha"
     response = client.get(
         f"/v1/entitlements/current?{query}",
@@ -255,6 +264,8 @@ def test_current_entitlement_uses_gross_consumption_for_ai_credit_summary(
         ),
     )
 
+    event.remove(engine, "before_cursor_execute", capture)
+    assert meter_reads == []
     assert response.status_code == 200
     summary = response.json()["data"]["quota_summary"]["ai_credit_usage_detail"][
         "summary"

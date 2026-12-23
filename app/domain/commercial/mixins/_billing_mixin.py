@@ -509,7 +509,9 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             "items": [self._serialize_billing_snapshot(item) for item in snapshots],
         }
 
-    def inspect_commercial_policy(self, site_id: str) -> dict[str, object]:
+    def inspect_commercial_policy(
+        self, site_id: str, *, entitlement_only: bool = False
+    ) -> dict[str, object]:
         now = self.now_factory()
         with get_session(self.database_url) as session:
             repository = CommercialRepository(session)
@@ -526,6 +528,11 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                 subscription_id=subscription.subscription_id if subscription else None,
             )
             plan_version = self._resolve_current_subscription_plan_version(repository, subscription)
+            if entitlement_only:
+                start, end = self._resolve_period(subscription, now)
+                return self._site_entitlement_fields(
+                    site, subscription, snapshot, plan_version, start, end,
+                )
             policy = self._normalize_commercial_policy(getattr(plan_version, "policy_json", None))
             meter = self._read_site_meter(repository, site_id, subscription, now)
             return self._build_site_commercial_policy(
@@ -557,24 +564,15 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             totals=meter.totals,
             period_start_at=meter.period_start_at,
         )
-        batch_limits = self._resolve_runtime_batch_limits(
-            snapshot=None,
-            plan_version=plan_version,
-        )
         return {
+            **self._site_entitlement_fields(
+                site, subscription, snapshot, plan_version,
+                meter.period_start_at, meter.period_end_at,
+            ),
             "site_id": site.site_id,
             "generated_at": self._serialize_datetime(now),
-            "site": cast(Any, self)._serialize_site(site),
-            "subscription": self._serialize_subscription(subscription) if subscription else None,
-            "plan_version": self._serialize_plan_version(plan_version) if plan_version else None,
-            "entitlement_snapshot": (
-                self._serialize_entitlement_snapshot(snapshot) if snapshot else None
-            ),
             "policy": policy,
-            "period_start_at": self._serialize_datetime(meter.period_start_at),
-            "period_end_at": self._serialize_datetime(meter.period_end_at),
             "usage_totals": meter.totals,
-            "batch_limits": batch_limits,
             "subscription_grace": self._build_subscription_grace_state(
                 subscription=subscription,
                 policy=policy,
@@ -582,6 +580,31 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                 now=now,
             ),
             "budget_state": budget_state,
+        }
+
+    def _site_entitlement_fields(
+        self,
+        site: Site,
+        subscription: AccountSubscription | None,
+        snapshot: AccountEntitlementSnapshot | None,
+        plan_version: PlanVersion | None,
+        start: datetime,
+        end: datetime,
+    ) -> dict[str, object]:
+        batch_limits = self._resolve_runtime_batch_limits(
+            snapshot=None,
+            plan_version=plan_version,
+        )
+        return {
+            "site": cast(Any, self)._serialize_site(site),
+            "subscription": self._serialize_subscription(subscription) if subscription else None,
+            "plan_version": self._serialize_plan_version(plan_version) if plan_version else None,
+            "entitlement_snapshot": (
+                self._serialize_entitlement_snapshot(snapshot) if snapshot else None
+            ),
+            "period_start_at": self._serialize_datetime(start),
+            "period_end_at": self._serialize_datetime(end),
+            "batch_limits": batch_limits,
         }
 
     def reconcile_billing_snapshot(self, site_id: str) -> dict[str, object]:

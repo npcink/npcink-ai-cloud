@@ -132,3 +132,11 @@ Changed Python Ruff/targeted mypy, release policy and documentation
 reachability passed. The local `check:fast` Docker wrapper could not run
 because the authoring Mac has no running Docker daemon; required GitHub
 backend integration checks remain the merge authority.
+
+## Signed entitlement reads — 2026-12-23
+
+Baseline `a53bd974`, after inspection retirement. In 119, signed GETs took 3507/2351/2472 ms before narrowing reads; those are not search timings. The site policy read aggregated an entire billing period. The public account quota reader then constructed Admin-only key, concurrency and policy metrics. Neither is required by the signed public projection. Reuse the reviewed fields from the 119 candidate, not its diagnostic logs, migration pairing or runtime admission changes.
+
+Keep signed site matching, snapshot and plan resolution, batch limits, public amounts, reporting periods and resource counts. When a visible credit ledger exists, it alone supplies the public credit breakdown; otherwise retain usage and knowledge estimates. Full Admin and billing reads stay intact. Test SQL reads, no-ledger estimates, cross-site refusal and full Admin summaries. Revert this isolated change on any difference. Do not cache authorization, relax locks, delay billing or copy development timing into runtime. Reopen only on a reproducible mismatch or measured latency regression.
+
+After archive `54223697`, targeted local checks: 276 passed, 9 skipped, Ruff and targeted mypy passed. The signed ledger-backed fixture records zero usage-meter SELECTs while checking gross consumption. This is not a production speed measurement. The 119-only admission simplifications (changing policy, projected credits and conditional batch limits) were not imported: main now has a shared WebP batch credit contract. Keep main's full admission, locks and batch checks unless a new measured bottleneck justifies a separate accounting review.
