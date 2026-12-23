@@ -82,7 +82,20 @@ function selector(p, key, bytes) {
     q.observation.reference = 'article_UUID';
     m[1].content = JSON.stringify(q);
     const digest = crypto.createHash('sha256').update(JSON.stringify(p)).digest('hex');
-    const file = '/run/wp119-selector/' + digest;
+    return consume('/run/wp119-selector/' + digest);
+}
+function review(p, key, body) {
+    if (p.ability_name !== 'npcink-toolbox/review-article' || body.length > 8192 ||
+        !/^toolbox_article_review_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key) ||
+        !keys(p, envelope + ' channel execution_kind profile_id retention_ttl policy') ||
+        p.contract_version !== 'article_review_cloud_request.v2' || p.channel !== 'toolbox_article_review' ||
+        p.execution_pattern !== 'inline' || p.execution_kind !== 'text' || p.profile_id !== 'wp-ai.editorial' ||
+        p.data_classification !== 'pii' || p.storage_mode !== 'no_store' || p.retention_ttl !== 0 ||
+        p.timeout_seconds !== 30 || p.retry_max !== 0 || !keys(p.policy,'allow_fallback') || p.policy.allow_fallback !== false ||
+        !keys(p.input,'instruction snapshot_sha256 language checks offset_unit blocks')) return false;
+    return consume('/run/wp119-review/' + crypto.createHash('sha256').update(body).digest('hex'));
+}
+function consume(file) {
     const grant = fs.statSync(file);
     const age = Date.now() - grant.mtimeMs;
     if (!grant.isFile() || grant.size !== 0 || !(age >= 0 && age < 600000)) return false;
@@ -97,7 +110,7 @@ function gate(r) {
             h['Content-Type'] !== 'application/json' || h['Content-Encoding'] || !key || !signedSite(h) ||
             !h['X-Npcink-Nonce']) return r.return(403);
         const p = JSON.parse(r.requestText);
-        if (knowledge(p, key) || selector(p, key, r.requestBuffer.length)) return r.internalRedirect('@native_article_checked');
+        if (knowledge(p, key) || selector(p, key, r.requestBuffer.length) || review(p, key, r.requestBuffer)) return r.internalRedirect('@native_article_checked');
     } catch (e) { /* No request contents in logs. */ }
     return r.return(403);
 }
