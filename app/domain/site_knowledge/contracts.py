@@ -357,9 +357,15 @@ def valid_article_change(payload: dict) -> bool:
         and doc["post_id"] == ids[0]
         and doc["post_type"] == "post"
         and doc["post_status"] == "publish"
-        and isinstance(doc["title"], str)
+        and valid_projected_text(doc)
+    )
+
+
+def valid_projected_text(doc: dict[str, Any]) -> bool:
+    return (
+        isinstance(doc.get("title"), str)
         and len(doc["title"]) <= 500
-        and isinstance(doc["content_excerpt"], str)
+        and isinstance(doc.get("content_excerpt"), str)
         and len(doc["content_excerpt"]) <= 49500
         and not re.search(
             r"(?i)\[/?(?:content_hide|hide|vip|zrz_file|b2_file)\b|</?[a-z][^>]*>",

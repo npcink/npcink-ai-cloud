@@ -1239,7 +1239,8 @@ def test_remote_capacity_precedes_any_dispatch(pilot, limit):
                 assert not db.query(model).count()
 
 
-def test_remote_metadata_only_republishes_without_charging(pilot):
+@pytest.mark.parametrize("projected", [False, True])
+def test_remote_metadata_only_republishes_without_charging(pilot, projected):
     from app.adapters.providers.registry import resolve_execution_provider_adapters
     from app.core.models import SiteKnowledgeDocument
 
@@ -1250,6 +1251,16 @@ def test_remote_metadata_only_republishes_without_charging(pilot):
     )
     body = safe(_sync_payload())
     doc = body["input"]["documents"][0]
+    if projected:
+        text = doc["content_excerpt"]
+        doc["delivery_evidence"] = {
+            "contract_version": "site_knowledge_delivery_evidence.v1",
+            "projection_version": "wordpress_public_text_bytes.v3",
+            "length_basis": "sanitized_public_text_before_byte_limit",
+            "source_bytes": len(text.encode()), "source_chars": len(text),
+            "delivered_bytes": len(text.encode()), "delivered_chars": len(text),
+            "max_bytes": 48000, "truncated": False,
+        }
     for key in ("original", "link", "taxonomy", "changed"):
         if key == "link":
             doc["url"] = "https://example.test/updated"

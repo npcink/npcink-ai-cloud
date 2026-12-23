@@ -21,6 +21,7 @@ from app.domain.provider_connections.runtime_settings import (
 )
 from app.domain.site_knowledge.backends import build_vector_backend
 from app.domain.site_knowledge.contracts import SITE_KNOWLEDGE_STALE_POST_STATUS
+from app.domain.site_knowledge.delivery_evidence import PUBLIC_TEXT_V3
 from app.domain.site_knowledge.repository import SiteKnowledgeRepository
 from app.domain.site_knowledge.service import _normalize_public_document
 
@@ -159,6 +160,14 @@ def reconcile_source_evidence(
             raise ValueError("evidence must match unchanged current public indexed content")
         if row.post_status != "publish" or row.modified_gmt != normalized["modified_gmt"]:
             raise ValueError("evidence updates do not requalify stale records")
+        # A body version does not prove that the delivered prefix was the whole source.
+        # V3 publishes evidence with the text. Never upgrade it via a legacy backfill.
+        stored = (row.metadata_json or {}).get("delivery_evidence")
+        if normalized["projected_text"] or (
+            isinstance(stored, dict) and stored.get("projection_version") == PUBLIC_TEXT_V3
+        ):
+            if stored != normalized["delivery_evidence"] or row.url != normalized["url"]:
+                raise ValueError("projected evidence changes require a fresh delivery")
         seen.add(key)
         evidence_updates.append((row, normalized["delivery_evidence"]))
     before = _retained_fingerprint(retained, chunks)

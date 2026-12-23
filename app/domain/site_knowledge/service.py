@@ -66,9 +66,10 @@ from app.domain.site_knowledge.contracts import (
     normalize_source_items,
     normalize_source_passages,
     valid_article_change,
+    valid_projected_text,
     validate_site_knowledge_runtime_contract,
 )
-from app.domain.site_knowledge.delivery_evidence import normalize_delivery_evidence
+from app.domain.site_knowledge.delivery_evidence import PUBLIC_TEXT_V3, normalize_delivery_evidence
 from app.domain.site_knowledge.embedding import (
     cosine_similarity,
     embed_text_deterministic,
@@ -1322,7 +1323,7 @@ class SiteKnowledgeService:
             part
             for part in (
                 str(document.get("title") or ""),
-                str(document.get("excerpt") or ""),
+                "" if document.get("projected_text") else str(document.get("excerpt") or ""),
                 str(document.get("content_excerpt") or ""),
             )
             if part.strip()
@@ -2280,9 +2281,20 @@ def _normalize_public_document(
     ):
         return None
 
-    # Only the bound, validated article contract supplies already projected text.
-    # Decoding entities or stripping HTML/CSS here destroys literal tutorial examples.
-    if native_article:
+    delivery_evidence = normalize_delivery_evidence(
+        document.get("delivery_evidence"), document.get("content_excerpt", "")
+    )
+    projected = native_article or bool(
+        delivery_evidence and delivery_evidence["projection_version"] == PUBLIC_TEXT_V3
+    )
+    # Validate already projected text before preserving escaped tutorial examples.
+    if projected:
+        if not valid_projected_text(document) or (
+            not native_article and len(document["title"].encode()) > 200
+        ):
+            raise SiteKnowledgeContractViolation(
+                "site_knowledge.invalid_projection", "Expected public projected text"
+            )
         title = " ".join(document["title"].split())[:500]
         content = " ".join(document["content_excerpt"].split())
     else:
@@ -2299,12 +2311,13 @@ def _normalize_public_document(
     content_excerpt = content[:MAX_DOCUMENT_CONTENT_CHARS]
     source_content_chars = len(content)
     indexed_content_chars = len(content_excerpt)
-    delivery_evidence = normalize_delivery_evidence(
-        document.get("delivery_evidence"), document.get("content_excerpt", "")
-    )
     taxonomies = _normalize_public_taxonomies(document.get("taxonomies"))
     content_hash = str(document.get("content_hash") or "").strip()
-    if not content_hash:
+    if projected:
+        # The summary is derived from this body. It is not a second embedding input.
+        version = json.dumps([title, content_excerpt], ensure_ascii=False, separators=(",", ":"))
+        content_hash = hashlib.sha256(version.encode()).hexdigest()
+    elif not content_hash:
         taxonomy_hash_input = json.dumps(taxonomies, ensure_ascii=False, sort_keys=True)
         content_hash = hashlib.sha256(
             f"{title}|{excerpt}|{content_excerpt}|{taxonomy_hash_input}".encode()
@@ -2321,6 +2334,7 @@ def _normalize_public_document(
         "url": url[:2000],
         "modified_gmt": str(document.get("modified_gmt") or "").strip()[:64],
         "excerpt": excerpt,
+        "projected_text": projected,
         "content_excerpt": content_excerpt,
         "source_content_chars": source_content_chars,
         "indexed_content_chars": indexed_content_chars,
