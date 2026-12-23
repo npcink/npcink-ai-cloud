@@ -117,7 +117,6 @@ class MediaDerivativeBatchRuntime:
         if not idempotency_key:
             raise RuntimeErrorBase(422, "media_batch.key_required", "a submission key is required")
         fingerprint = hashlib.sha256(request.model_dump_json().encode()).hexdigest()
-        now = datetime.now(UTC)
         with get_session(self.database_url) as session:
             repository = RuntimeRepository(session)
             lock_media_admission(session, site_id)
@@ -130,15 +129,6 @@ class MediaDerivativeBatchRuntime:
             )
             if replay is not None:
                 return self._view(session, replay, idempotent_replay=True)
-            for source in request.sources:
-                self._source(
-                    session,
-                    site_id=site_id,
-                    artifact_id=source.artifact_id,
-                    checksum=source.sha256,
-                    now=now,
-                    minimum_remaining=LEASE * MAX_ATTEMPTS + timedelta(seconds=30),
-                )
             queued = repository.count_media_derivative_runs(site_id, status="queued")
             queued += count_queued_batch_items(session, site_id)
             queue_limit = self.runtime.settings.media_derivative_site_queued_limit
@@ -163,6 +153,18 @@ class MediaDerivativeBatchRuntime:
                 run_id=run_id,
                 estimated_ai_credits=run_meter_ai_credits(quantity),
             )
+            # Both site and shared account admission can wait. Check the entire
+            # source lifetime window after those waits, before any run or debit.
+            now = datetime.now(UTC)
+            for source in request.sources:
+                self._source(
+                    session,
+                    site_id=site_id,
+                    artifact_id=source.artifact_id,
+                    checksum=source.sha256,
+                    now=now,
+                    minimum_remaining=LEASE * MAX_ATTEMPTS + timedelta(seconds=30),
+                )
             try:
                 run = self.lifecycle.create_durable_run(
                     repository=repository,
@@ -255,11 +257,17 @@ class MediaDerivativeBatchRuntime:
         now = datetime.now(UTC)
         items = []
         counts = dict.fromkeys(("queued", "running", "succeeded", "failed"), 0)
-        records = session.scalars(
-            select(MediaDerivativeBatchItem)
-            .where(MediaDerivativeBatchItem.run_id == run.run_id)
+        # A worker can commit between lookup and projection under READ COMMITTED.
+        rows = session.execute(
+            select(RunRecord.status, MediaDerivativeBatchItem)
+            .join(MediaDerivativeBatchItem, MediaDerivativeBatchItem.run_id == RunRecord.run_id)
+            .where(RunRecord.run_id == run.run_id, RunRecord.site_id == run.site_id)
+            .execution_options(populate_existing=True)
             .order_by(MediaDerivativeBatchItem.position)
         ).all()
+        if not rows:
+            raise RuntimeRunNotFoundError(run.run_id)
+        records = [row[1] for row in rows]
         artifact_ids = [
             item.result_json["artifact_id"]
             for item in records
@@ -307,7 +315,7 @@ class MediaDerivativeBatchRuntime:
         return {
             "contract_version": "media_preview_batch_result.v1",
             "run_id": run.run_id,
-            "status": run.status,
+            "status": rows[0][0],
             "outcome": outcome,
             "trace_id": run.trace_id,
             "idempotent_replay": idempotent_replay,
@@ -327,18 +335,30 @@ class MediaDerivativeBatchRuntime:
                     MediaDerivativeBatchItem.lease_until <= now,
                 ),
             )
-            candidates = session.execute(
+            # PostgreSQL DISTINCT ON: one contender per site, not a global
+            # item prefix. An occupied site cannot hide another site's work.
+            first_per_site = (
                 select(
                     RunRecord.site_id,
                     MediaDerivativeBatchItem.run_id,
                     MediaDerivativeBatchItem.position,
+                    RunRecord.started_at,
                 )
                 .join(RunRecord, RunRecord.run_id == MediaDerivativeBatchItem.run_id)
                 .where(
                     RunRecord.execution_kind == BATCH_KIND, RunRecord.status.in_(ACTIVE), runnable
                 )
-                .order_by(MediaDerivativeBatchItem.position, RunRecord.started_at, RunRecord.run_id)
-                .limit(128)
+                .distinct(RunRecord.site_id)
+                .order_by(
+                    RunRecord.site_id, RunRecord.started_at, RunRecord.run_id,
+                    MediaDerivativeBatchItem.position,
+                )
+                .subquery()
+            )
+            first = first_per_site.c
+            candidates = session.execute(
+                select(first.site_id, first.run_id, first.position)
+                .order_by(first.started_at, first.run_id)
             ).all()
             for site_id, run_id, position in candidates:
                 if not try_lock_media_execution(session, site_id):
@@ -371,6 +391,7 @@ class MediaDerivativeBatchRuntime:
                     continue
                 item.status = "running"
                 item.attempt += 1
+                now = datetime.now(UTC)
                 item.lease_until = now + LEASE
                 run.status = "running"
                 run.processing_started_at = run.processing_started_at or now

@@ -583,3 +583,91 @@ def test_preview_batch_size(postgres_database: str, tmp_path: Path, count: int) 
         query = select(UsageMeterEvent).where(UsageMeterEvent.run_id == run_id)
         meter = session.scalars(query).one()
         assert meter.quantity == count
+
+
+@pytest.mark.parametrize('replay', [False, True])
+def test_completion_between_lookup_and_receipt(postgres_database, tmp_path, monkeypatch, replay):
+    settings = _settings(postgres_database, tmp_path, 1)
+    client = TestClient(create_app(CloudServices(settings=settings)))
+    batch = RuntimeService(postgres_database, settings=settings).media_derivative_batch
+    body = {'sources': _sources(client, 1)}
+    run_id = _post(client, body).json()['data']['run_id']
+    claim = batch.claim()
+    original = batch._view
+
+    def finish_before_projection(session, run, **kwargs):
+        assert run.status == 'running'
+        assert batch.finish(claim, result=None, error_code='media_batch.test_failed')
+        return original(session, run, **kwargs)
+
+    monkeypatch.setattr(
+        batch_runtime.MediaDerivativeBatchRuntime, '_view', staticmethod(finish_before_projection)
+    )
+    response = _post(client, body) if replay else _get(client, f'{PATH}/{run_id}')
+    data = response.json()['data']
+    assert data['status'] == data['outcome'] == 'failed'
+    assert data['counts']['failed'] == 1 and data['idempotent_replay'] is replay
+
+
+def test_source_window_rechecked_after_credit_lock(postgres_database, tmp_path, monkeypatch):
+    from app.domain.commercial.service import CommercialService
+
+    settings = _settings(postgres_database, tmp_path, 1)
+    client = TestClient(create_app(CloudServices(settings=settings)))
+    sources = _sources(client, 1)
+    start = datetime.now(UTC)
+    with get_session(postgres_database) as session:
+        source = session.get(MediaArtifact, sources[0]['artifact_id'])
+        source.expires_at = start + timedelta(seconds=631)
+        session.commit()
+    original = CommercialService.authorize_runtime_request
+
+    class Clock(datetime):
+        instant = start
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.instant
+
+    def delayed(*args, **kwargs):
+        result = original(*args, **kwargs)
+        Clock.instant += timedelta(seconds=2)
+        return result
+
+    monkeypatch.setattr(batch_runtime, 'datetime', Clock)
+    monkeypatch.setattr(CommercialService, 'authorize_runtime_request', delayed)
+    assert _post(client, {'sources': sources}).status_code == 410
+    with get_session(postgres_database) as session:
+        assert not session.scalar(select(RunRecord).where(RunRecord.execution_kind == BATCH_KIND))
+        assert not session.scalar(select(CreditLedgerEntry))
+        assert not session.scalar(select(UsageMeterEvent))
+
+
+def test_busy_site_cannot_hide_another_sites_expired_lease(postgres_database, tmp_path):
+    settings = _settings(postgres_database, tmp_path, 1)
+    client = TestClient(create_app(CloudServices(settings=settings)))
+    batch = RuntimeService(postgres_database, settings=settings).media_derivative_batch
+    source = _sources(client, 1)[0]
+    run_id = _post(client, {'sources': [source]}).json()['data']['run_id']
+    assert batch.claim().run_id == run_id
+    with get_session(postgres_database) as session:
+        run = session.get(RunRecord, run_id)
+        fields = {c.name: getattr(run, c.name) for c in RunRecord.__table__.columns}
+        items = []
+        for index in range(129):
+            other = index == 128
+            fields.update(
+                run_id=f'run_{uuid4().hex}', site_id='site_beta' if other else 'site_alpha',
+                started_at=run.started_at + timedelta(seconds=index), idempotency_key=None,
+                status='running' if other else 'queued',
+            )
+            session.add(RunRecord(**fields))
+            items.append(MediaDerivativeBatchItem(
+                run_id=fields['run_id'], position=1, source_artifact_id=source['artifact_id'],
+                source_checksum=source['sha256'], status=fields['status'],
+                lease_until=datetime.now(UTC) - timedelta(seconds=1) if other else None,
+            ))
+        session.flush()
+        session.add_all(items)
+        session.commit()
+    assert batch.claim().site_id == 'site_beta'
