@@ -64,6 +64,8 @@ def validate_archive(blob, kind):
             allowed = path.parts[0] == ("app" if kind == "api" else "frontend") or (
                 kind == "frontend" and f.name == "package.json"
             )
+            if kind == "api" and f.isdir() and f.name in ("migrations", "migrations/versions"):
+                allowed = True
             if kind == "api" and f.name == MIGRATION and f.isfile():
                 allowed = (
                     f.size < 65536

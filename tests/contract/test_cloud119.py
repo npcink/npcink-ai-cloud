@@ -463,6 +463,10 @@ def test_only_reviewed_migration_allowed():
     for data in [(cli.Path(cli.__file__).parents[1] / op.MIGRATION).read_bytes(), b"changed"]:
         out = io.BytesIO()
         with tarfile.open(fileobj=out, mode="w:gz") as archive:
+            for parent in ("migrations/", "migrations/versions/"):
+                directory = tarfile.TarInfo(parent)
+                directory.type = tarfile.DIRTYPE
+                archive.addfile(directory)
             f = tarfile.TarInfo(op.MIGRATION)
             f.size = len(data)
             archive.addfile(f, io.BytesIO(data))
