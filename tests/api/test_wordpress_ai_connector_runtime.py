@@ -5249,10 +5249,61 @@ def test_grounded_answer_fails_before_text_provider_and_retains_run(
         assert "private provider" not in str(run.error_message)
 
 
-@pytest.mark.parametrize("complete,forged", [(True, False), (False, False), (True, True)])
+@pytest.mark.parametrize("fault", [
+    "private_chunk", "wrong_chunk", "wrong_document", "wrong_hit", "withdrawn", "stale",
+])
+def test_grounded_answer_rechecks_source_before_model(tmp_path, monkeypatch, fault):
+    from app.core.models import SiteKnowledgeChunk, SiteKnowledgeDocument
+
+    url, client, provider = _build_client(tmp_path, price_text=True)
+    with get_session(url) as db:
+        settings = Settings(_env_file=None, environment="test", database_url=url,
+                            site_knowledge_embedding_provider="deterministic",
+                            site_knowledge_embedding_dimensions=32)
+        document = {"post_id": 42, "post_type": "post", "post_status": "publish",
+                    "title": "蓝鲸计划", "url": "https://alpha.example.test/42",
+                    "content_excerpt": "蓝鲸计划将在明年启动。"}
+        SiteKnowledgeService(db, settings=settings).sync(
+            site_id="site_alpha", input_payload={"sync_mode": "refresh", "documents": [document]},
+            run_id="seed-current-source",
+        )
+        db.flush()
+        chunk = db.query(SiteKnowledgeChunk).one()
+        doc = db.query(SiteKnowledgeDocument).one()
+        hit = {"post_id": 42, "source_type": "post", "source_id": 42, "chunk_index": 0,
+               "chunk": chunk.chunk_text, "score": 0.9}
+        if fault == "private_chunk":
+            chunk.post_status = "private"
+        elif fault == "wrong_chunk":
+            chunk.source_id = 99
+        elif fault == "wrong_document":
+            doc.source_id = 99
+        elif fault == "wrong_hit":
+            hit["source_id"] = 99
+        elif fault == "withdrawn":
+            db.delete(doc)
+        else:
+            chunk.content_hash = "previous-version"
+        db.commit()
+
+    def stale_search(self, **kwargs):
+        return {"status": "ready", "evidence_gate": {"status": "passed"}, "results": [hit]}
+
+    monkeypatch.setattr(SiteKnowledgeService, "search", stale_search)
+    response = _execute(client, _grounded_payload(), idempotency_key="source-" + fault)
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["status"] == "failed" and not provider.requests
+    with get_session(url) as db:
+        assert db.get(RunRecord, data["run_id"]).error_code == "grounded_answer.no_evidence"
+
+
+@pytest.mark.parametrize("complete,forged,kind", [
+    (True, False, "post"), (False, False, "post"), (True, True, "post"), (True, False, "page"),
+])
 @pytest.mark.parametrize("storage_mode", ["result_only", "no_store"])
 def test_grounded_answer_uses_current_public_chunks_and_validates_quotes(
-    tmp_path, monkeypatch, complete, forged, storage_mode,
+    tmp_path, monkeypatch, complete, forged, storage_mode, kind,
 ):
     database_url, client, provider = _build_client(tmp_path, price_text=True)
     passage = "蓝鲸计划将在明年启动，首批覆盖三个城市。"
@@ -5266,7 +5317,7 @@ def test_grounded_answer_uses_current_public_chunks_and_validates_quotes(
             "source_bytes": len(passage.encode()), "source_chars": len(passage),
             "delivered_bytes": len(passage.encode()), "delivered_chars": len(passage),
             "max_bytes": 48000, "truncated": False}
-        document = {"post_id": 42, "post_type": "post", "post_status": "publish",
+        document = {"post_id": 42, "post_type": kind, "post_status": "publish",
             "title": "蓝鲸计划", "url": "https://alpha.example.test/42", "content_excerpt": passage}
         if complete:
             document["delivery_evidence"] = evidence
@@ -5286,13 +5337,13 @@ def test_grounded_answer_uses_current_public_chunks_and_validates_quotes(
     def search(self, **kwargs):
         search_repositories.append(self.repository)
         return {"status": "ready", "evidence_gate": {"status": "passed"}, "results": [{
-            "post_id": 42, "source_type": "post", "chunk_index": 0, "chunk": chunk, "score": 0.9}]}
+            "post_id": 42, "source_type": kind, "chunk_index": 0, "chunk": chunk, "score": 0.9}]}
 
     def execute(request):
         provider.requests.append(request)
         assert "_grounded_context" not in request.input_payload
         assert passage in request.input_payload["input"]
-        source_id = re.search(r'sk:post:42:0:[0-9a-f]+', request.input_payload["input"]).group()
+        source_id = re.search(rf'sk:{kind}:42:0:[0-9a-f]+', request.input_payload["input"]).group()
         text = json.dumps({"answer": "蓝鲸计划明年启动。", "citations": [{
             "id": "forged" if forged else source_id, "quote": passage}]}, ensure_ascii=False)
         return ProviderExecutionResult(output={"output_text": text}, latency_ms=1,
@@ -5319,6 +5370,7 @@ def test_grounded_answer_uses_current_public_chunks_and_validates_quotes(
         output = data["result"]["output"]
         assert output["grounded_evidence"]["status"] == ("available" if complete else "partial")
         source = output["grounded_evidence"]["sources"][0]
+        assert source["source_type"] == kind
         assert source["url"] == "https://alpha.example.test/42"
         assert source["content_hash"]
         assert "text" not in source
