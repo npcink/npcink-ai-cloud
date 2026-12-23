@@ -375,3 +375,83 @@ def test_chunk_limit_reports_only_uncovered_text(length, limit, truncated):
     assert len(chunks) == limit
     assert chunks[-1]["chunk_text"].endswith("尾") is not truncated
     assert all(c["metadata"].get("chunk_limit_truncated", False) is truncated for c in chunks)
+
+
+@pytest.mark.parametrize("kind", ["post", "page"])
+def test_projected_body_is_indexed_once_and_versioned_without_metadata(seeded, kind):
+    settings, _ = seeded
+    text = "蓝鲸 &lt;div&gt;示例&lt;/div&gt; .box { color: red; }"
+    evidence = {
+        **_evidence(), "projection_version": "wordpress_public_text_bytes.v3",
+        "source_bytes": len(text.encode()), "source_chars": len(text),
+        "delivered_bytes": len(text.encode()), "delivered_chars": len(text),
+        "max_bytes": 48000, "truncated": False,
+    }
+    doc = dict(_document(42, text, kind), delivery_evidence=evidence, excerpt="蓝鲸",
+               taxonomies={"category": ["Intro"]}, content_hash="client-supplied")
+    native = _normalize_public_document(_document(42, text), native_article=True)
+    with get_session(settings.database_url) as session:
+        service = SiteKnowledgeService(session, settings=settings)
+        service.sync(site_id="own", input_payload={"sync_mode": "refresh", "documents": [doc]},
+                     run_id="projected")
+        row = session.query(SiteKnowledgeChunk).filter_by(post_id=42).one()
+        assert row.chunk_text == "Article 42 " + text
+        assert row.content_hash == native["content_hash"] != doc["content_hash"]
+        assert row.source_type == kind
+        changed = dict(doc, url="https://example.test/new", taxonomies={}, excerpt="other")
+        assert _normalize_public_document(changed)["content_hash"] == row.content_hash
+        assert _normalize_public_document(dict(doc, content_excerpt=text.replace("鲸", "鱼")))[
+            "content_hash"
+        ] != row.content_hash
+    with pytest.raises(SiteKnowledgeContractViolation):
+        _normalize_public_document(dict(doc, title="<div>raw</div>"))
+    with pytest.raises(SiteKnowledgeContractViolation):
+        _normalize_public_document(dict(doc, delivery_evidence=dict(evidence, delivered_bytes=1)))
+    with pytest.raises(SiteKnowledgeContractViolation):
+        _normalize_public_document(dict(doc, title="汉" * 67))
+
+
+def test_matching_prefix_cannot_upgrade_partial_projection_to_complete(seeded):
+    settings, snapshot = seeded
+    doc = snapshot["documents"][0]
+    doc["content_excerpt"] = "汉" * 16000
+    evidence = doc["delivery_evidence"]
+    evidence.update(
+        projection_version="wordpress_public_text_bytes.v3", max_bytes=48000,
+        delivered_bytes=48000, delivered_chars=16000, source_bytes=48003, source_chars=16001,
+    )
+    with get_session(settings.database_url) as session:
+        SiteKnowledgeService(session, settings=settings).sync(
+            site_id="own", input_payload={"sync_mode": "refresh", "documents": [doc]}, run_id="v3"
+        )
+        session.flush()
+        reconcile_source_evidence(session, settings=settings, snapshot=snapshot, apply=False)
+        evidence.update(source_bytes=48000, source_chars=16000, truncated=False)
+        with pytest.raises(ValueError, match="fresh delivery"):
+            reconcile_source_evidence(session, settings=settings, snapshot=snapshot, apply=True)
+
+
+@pytest.mark.parametrize("kind,native", [("page", False), ("post", False), ("post", True)])
+def test_comparisons_in_separate_fields_are_not_markup(kind, native):
+    text = "若 x > 1，则继续。"
+    doc = dict(_document(42, text, kind), title="判断 a<b")
+    if not native:
+        doc["delivery_evidence"] = dict(
+            _evidence(), projection_version="wordpress_public_text_bytes.v3", max_bytes=48000,
+            source_bytes=len(text.encode()), delivered_bytes=len(text.encode()),
+            source_chars=len(text), delivered_chars=len(text), truncated=False,
+        )
+    result = _normalize_public_document(doc, native_article=native)
+    assert result["title"] == "判断 a&lt;b" and result["content_excerpt"] == text
+    for field in ("title", "content_excerpt"):
+        for unsafe in ("<script>", "[hide]"):
+            invalid = deepcopy(doc)
+            invalid[field] = unsafe
+            if field == "content_excerpt" and not native:
+                invalid["delivery_evidence"].update(
+                    source_bytes=len(unsafe), delivered_bytes=len(unsafe),
+                    source_chars=len(unsafe), delivered_chars=len(unsafe),
+                )
+            with pytest.raises(SiteKnowledgeContractViolation) as error:
+                _normalize_public_document(invalid, native_article=native)
+            assert error.value.error_code == "site_knowledge.invalid_projection"
