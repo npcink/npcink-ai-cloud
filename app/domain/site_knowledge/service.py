@@ -36,9 +36,15 @@ from app.domain.agent_workflow_metadata import (
     get_agent_handoff_metadata,
 )
 from app.domain.provider_connections.runtime_settings import is_local_preview_embedding_connection
+from app.domain.runtime.errors import RuntimeErrorBase
 from app.domain.site_knowledge import article_projection
 from app.domain.site_knowledge.anchor_context import source_prose_for_anchor
-from app.domain.site_knowledge.article_embedding import ARTICLE_SPACE, account_revision
+from app.domain.site_knowledge.article_embedding import (
+    ARTICLE_SPACE,
+    _configured_reader,
+    account_revision,
+    rejects_parallel_write,
+)
 from app.domain.site_knowledge.article_vectors import ArticleVectors
 from app.domain.site_knowledge.backends import (
     SiteKnowledgeBackendError,
@@ -264,6 +270,8 @@ class SiteKnowledgeService:
             )
         # Refuse before maintenance, withdrawals or rebuild can touch an existing index.
         pending: list[dict[str, Any]] | None = None
+        if rejects_parallel_write(self.repository.session, site_id, input_payload):
+            raise SiteKnowledgeBackendError("site_knowledge.scope_invalid", "Use scoped changes")
         article_change = bool(self.article_index and site_id == self.article_index)
         if (self.article_index or "index_surface" in input_payload) and not (
             article_change and valid_article_change(input_payload)
@@ -922,6 +930,21 @@ class SiteKnowledgeService:
             ),
         )
 
+    def text_site(self, site_id: str) -> str:
+        """Resolve storage only. Never borrow a native quote, ability or provider."""
+        if self.settings.environment not in {"development", "test"}:
+            return site_id
+        session = self.repository.session
+        try:
+            reader = _configured_reader(session, site_id)
+        except RuntimeErrorBase as exc:
+            raise SiteKnowledgeBackendError(exc.error_code, "Text index unavailable") from exc
+        if reader is None:
+            return site_id
+        if not reader.owns_index(session, site_id):
+            raise SiteKnowledgeBackendError("site_knowledge.scope_invalid", "Invalid text index")
+        return reader.read_index
+
     def status(self, *, site_id: str, input_payload: dict[str, Any]) -> dict[str, Any]:
         media_page = normalize_media_source_page(
             input_payload, ability_name=SITE_KNOWLEDGE_STATUS_ABILITY
@@ -934,9 +957,10 @@ class SiteKnowledgeService:
             :MAX_SITE_KNOWLEDGE_STATUS_POST_IDS
         ]
         media_attachment_ids = _coerce_post_ids(input_payload.get("media_attachment_ids"))[:20]
-        indexed_posts = self.repository.count_documents(site_id)
-        indexed_chunks = self.repository.count_chunks(site_id)
-        last_sync_at = self.repository.last_sync_at(site_id)
+        text_site = self.text_site(site_id)
+        indexed_posts = self.repository.count_documents(site_id, text_site=text_site)
+        indexed_chunks = self.repository.count_chunks(site_id, text_site=text_site)
+        last_sync_at = self.repository.last_sync_at(site_id, text_site=text_site)
         active_run = self.repository.latest_active_sync(site_id)
         status = "ready" if indexed_chunks > 0 else "empty"
         if active_run is not None:
@@ -944,7 +968,7 @@ class SiteKnowledgeService:
         elif indexed_chunks == 0 and self.repository.latest_failed_sync(site_id) is not None:
             status = "failed"
 
-        coverage_evidence = self.repository.coverage_evidence(site_id)
+        coverage_evidence = self.repository.coverage_evidence(site_id, text_site=text_site)
         post_type_counts = coverage_evidence["post_type_counts"]
         source_type_counts = coverage_evidence["source_type_counts"]
         stale_count = int(coverage_evidence["stale_document_count"])
@@ -954,7 +978,9 @@ class SiteKnowledgeService:
         coverage = {
             "indexed_posts": indexed_posts,
             "indexed_chunks": indexed_chunks,
-            "truncated_documents": self.repository.count_truncated_documents(site_id),
+            "truncated_documents": self.repository.count_truncated_documents(
+                site_id, text_site=text_site,
+            ),
             "last_sync_at": _serialize_datetime(last_sync_at),
             "has_stale_content": (
                 stale_count > 0 if comparable_count > 0 else None
@@ -985,7 +1011,7 @@ class SiteKnowledgeService:
             }
         if requested_post_ids:
             coverage["indexed_post_ids"] = self.repository.indexed_post_ids(
-                site_id,
+                text_site,
                 requested_post_ids,
             )
             coverage["indexed_post_ids_requested"] = len(requested_post_ids)
@@ -1030,7 +1056,7 @@ class SiteKnowledgeService:
                 "observed_at": observed_at,
                 "requested_count": len(source_items),
                 "items": self.repository.source_presence(
-                    site_id=site_id, source_items=source_items
+                    site_id=site_id, source_items=source_items, text_site=text_site
                 ),
             }
         if media_page is not None:
@@ -1092,7 +1118,17 @@ class SiteKnowledgeService:
         current_post_id = _coerce_int(input_payload.get("current_post_id"), default=0)
         source_passages = normalize_source_passages(input_payload.get("source_passages"))
 
-        index_site = self.article_index if native_articles and self.article_index else site_id
+        index_site = site_id
+        if native_articles:
+            index_site = self.article_index or site_id
+        elif {"post", "page"}.intersection(source_types):
+            index_site = self.text_site(site_id)
+            if index_site != site_id and (
+                set(source_types) - {"post", "page"} or self.vector_backend
+            ):
+                raise SiteKnowledgeBackendError(
+                    "site_knowledge.unsupported_search", "Incompatible source spaces"
+                )
         indexed_embedding_models = self.repository.list_embedding_models(
             index_site,
             source_types=source_types,
@@ -1170,7 +1206,7 @@ class SiteKnowledgeService:
             ability_name=SITE_KNOWLEDGE_SEARCH_ABILITY,
         )
         results = None if projection is not None else self._search_vector_backend(
-            site_id=site_id,
+            site_id=index_site,
             query_embedding=query_embedding,
             post_types=post_types,
             statuses=statuses or ["publish"],
@@ -1248,7 +1284,7 @@ class SiteKnowledgeService:
                 query=query, results=results, evidence_policy=evidence_policy, limit=max_results,
             )
         results = self._enrich_search_reference_metadata(
-            site_id=site_id,
+            site_id=index_site,
             intent=intent,
             results=results,
             source_passages=source_passages,

@@ -223,6 +223,7 @@ from app.domain.site_knowledge.article_embedding import (
     ArticleEmbeddingGrant,
     _configured_for_change,
     article_fence,
+    rejects_parallel_write,
 )
 from app.domain.site_knowledge.backends import SiteKnowledgeBackendError
 from app.domain.site_knowledge.contracts import (
@@ -766,6 +767,10 @@ class RuntimeService:
                 merged_policy[native_media.MEDIA] = media_pin
             # Scope a verified shared account to one isolated site, not global Settings.
             vl = None if media else self.article_embedding_grant
+            if (not media and existing is None
+                    and request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
+                    and rejects_parallel_write(session, request.site_id, request.input_payload)):
+                raise RuntimeErrorBase(403, "site_knowledge.scope_invalid", "Use scoped changes")
             change = "index_surface" in request.input_payload
             if change and not (
                 request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY

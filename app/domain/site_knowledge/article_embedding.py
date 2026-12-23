@@ -201,6 +201,28 @@ class ArticleEmbeddingGrant:
         )
 
 
+def rejects_parallel_write(session: Session, site_id: str, payload: dict) -> bool:
+    """A bound site has one text writer, even while the reader is disabled."""
+    if "index_surface" in payload:
+        return False  # These require separate signed admission and worker validation.
+    if session.get(ServiceSetting, reader_key(site_id)) is None:
+        return False
+    mode = payload.get("sync_mode", "refresh")
+    if mode == "delete":
+        items = payload.get("source_items")
+        return not (isinstance(items, list) and items and all(
+            isinstance(item, dict) and item.get("source_type") == "media" for item in items
+        ))
+    media = payload.get("media_items", [])
+    return bool(
+        not isinstance(media, list)
+        or any(not isinstance(item, dict) or "attachment_id" not in item for item in media)
+        or mode != "refresh" or payload.get("documents") or payload.get("comments")
+        or payload.get("withdrawn_post_ids") or payload.get("maintenance")
+        or not (payload.get("media_items") or payload.get("withdrawn_comment_ids"))
+    )
+
+
 def reader_key(site_id: str) -> str:
     return "native_articles_" + sha256(site_id.encode()).hexdigest()[:48]
 

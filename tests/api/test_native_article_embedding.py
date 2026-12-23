@@ -828,18 +828,71 @@ def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False, pages=Fal
         )
         session.commit()
     if pages:
+        legacy = _execute(client, _sync_payload(), idempotency_key="parallel-write")
+        assert legacy["status_code"] == 403 and not sent
+        disguised = _sync_payload()
+        data = disguised["input"]
+        data["media_items"] = data.pop("documents")
+        rejected = _execute(client, disguised, idempotency_key="post-as-media")
+        assert rejected["status_code"] in {400, 403} and not sent
         enqueue("before-switch", "original")
         process(True, 1)
         with get_session(url) as session:
             row = session.get(ServiceSetting, reader_key("site_alpha"))
             row.config_json = dict(row.config_json, pages=True)
             session.commit()
-        enqueue("switch-to-page", "page", fields={"post_type": "page"})
+        text = "升级 WordPress 前应在测试环境完成 PHP 兼容性检查和插件回归。"
+        page = {"post_type": "page", "title": "WordPress 升级前的 PHP 兼容性检查"}
+        enqueue("switch-to-page", text, fields=page)
         process(True, 2, kind="page")
-        enqueue("page-url", "page", fields={"post_type": "page", "url": "https://example.test/new"})
+        enqueue("page-url", text, fields={**page, "url": "https://example.test/new"})
         process(True, 2, kind="page")
+        from app.domain.site_knowledge.service import SiteKnowledgeService
+        from tests.api.test_site_knowledge_runtime import _search_payload, _status_payload
+
+        def check_status(present):
+            payload = _status_payload()
+            payload["input"]["post_ids"] = [123]
+            payload["input"]["source_items"] = [
+                {"source_type": kind, "source_id": 123} for kind in ("post", "page", "media")
+            ]
+            response = _execute(client, payload, idempotency_key=f"status-{revision}")
+            items = response["json"]["data"]["result"]["source_presence"]["items"]
+            assert [item["document_present"] for item in items] == [False, present, False]
+            coverage = response["json"]["data"]["result"]["coverage"]
+            assert coverage["indexed_post_ids"] == ([123] if present else [])
+            assert coverage["indexed_posts"] == coverage["indexed_chunks"] == int(present)
+            assert coverage["source_type_counts"] == ({"page": 1} if present else {})
+
+        check_status(True)
+        # A native quote alone must not start a paid query on another surface.
+        res = _execute(client, _search_payload("page"), idempotency_key="ordinary-search")
+        result = res["json"]["data"]["result"]
+        assert result["retrieval_readiness"]["status"] == "embedding_space_mismatch"
+        assert not result["results"] and len(sent) == 2
+        with get_session(url) as db:
+            # Supply an already-authorized matching query vector, not a provider grant.
+            service = SiteKnowledgeService(db, settings=settings)
+            chunk = db.query(SiteKnowledgeChunk).one()
+            service.embedding_space_id = chunk.embedding_model
+            monkeypatch.setattr(service, "_embed_text", lambda *a, **kw: chunk.embedding_json)
+            for intent in ("internal_links", "related_content", "writing_context"):
+                query = _search_payload(
+                    "WordPress 升级前的 PHP 兼容性检查", intent=intent,
+                    source_passages=["先完成 PHP 兼容性检查，然后逐项验证插件。"],
+                )
+                found = service.search(
+                    site_id="site_alpha", run_id="fixture", input_payload=query["input"],
+                )
+                assert [item["post_id"] for item in found["results"]] == [123], (intent, found)
+                assert found["results"][0]["url"] == "https://example.test/new"
+            meta = service.repository.grounding_metadata_for_post_ids(
+                site_id=service.text_site("site_alpha"), post_ids=[123],
+            )
+            assert meta[123]["url"] == chunk.url and meta[123]["delivery_evidence"]
         enqueue("withdraw-page")
         process(False, 2)
+        check_status(False)
         enqueue("restore-page", "page", fields={"post_type": "page"})
         process(True, 3, kind="page")
         enqueue("back-to-post", "restored")
