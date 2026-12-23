@@ -22,7 +22,7 @@ def test_runtime_composes_inject_deployment_identity_without_build_args() -> Non
         assert "NPCINK_CLOUD_DEPLOYMENT_CREATED_AT" not in source
 
 
-def test_release_and_m4_lanes_derive_identity_from_the_active_source_evidence() -> None:
+def test_release_lane_derives_identity_from_the_active_source_evidence() -> None:
     remote_loader = (ROOT / "deploy" / "remote-load-and-up.sh").read_text(encoding="utf-8")
     assert 'manifest.get("created_at_utc")' in remote_loader
     assert '(manifest.get("source") or {}).get("revision")' in remote_loader
@@ -30,8 +30,3 @@ def test_release_and_m4_lanes_derive_identity_from_the_active_source_evidence() 
         "NPCINK_CLOUD_FRONTEND_REVISION=\"${NPCINK_CLOUD_DEPLOYMENT_SOURCE_REVISION}\""
         in remote_loader
     )
-
-    m4_preview = (ROOT / "scripts" / "m4-preview.sh").read_text(encoding="utf-8")
-    assert 'NPCINK_CLOUD_DEPLOYMENT_SOURCE_REVISION="${source_revision}"' in m4_preview
-    assert 'NPCINK_CLOUD_DEPLOYMENT_SOURCE_DIRTY="${source_dirty}"' in m4_preview
-    assert 'NPCINK_CLOUD_DEPLOYMENT_RELEASE="m4-preview"' in m4_preview

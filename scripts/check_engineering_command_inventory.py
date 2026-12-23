@@ -23,7 +23,6 @@ VALID_ENVIRONMENTS = {
     "authoring_mac",
     "local_docker",
     "local_browser",
-    "shared_m4",
     "remote_host",
     "production",
     "github_ci",

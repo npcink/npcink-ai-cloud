@@ -29,9 +29,9 @@ def test_ai_validation_tiers_are_actionable_and_linked_from_session_entry() -> N
         "Immediate Upward Reclassification",
         "Parallel AI Sessions",
         "local-ready",
-        "m4:preview:sync",
-        "m4:preview:deploy",
-        "accepted on M4",
+        "dev119:sync",
+        "119-manual",
+        "accepted on 119",
         "production validated",
         "Do not repeat the same full contract/domain or visual matrix",
     ):

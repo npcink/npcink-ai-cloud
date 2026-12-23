@@ -47,7 +47,7 @@ Every command inherits these fields from exactly one inventory group:
 The checker also derives `observed_usage` and `observed_evidence` from exact
 `pnpm run ...` / `npm run ...` callers. In a Git worktree, `git ls-files`
 remains the authoritative file list and untracked files do not affect the
-result. In the controlled M4 source bundle, where `.git` is intentionally
+result. In the controlled source bundle, where `.git` is intentionally
 absent, the checker uses a deterministic repository-root-bounded filesystem
 fallback. That fallback excludes dependency, build, cache, test-report, and
 temporary directories; rejects paths that escape the repository or cannot be
@@ -60,7 +60,7 @@ confused.
 
 Profiles must state:
 
-- environment: authoring Mac, local Docker, local browser, shared M4,
+- environment: authoring Mac, local Docker, local browser, shared 119,
   remote host, production, GitHub CI, or external provider;
 - effect: read-only, local-state mutation, source-tree mutation,
   shared-runtime mutation, remote-state mutation, production mutation, or
@@ -130,7 +130,7 @@ python3 scripts/check_engineering_command_inventory.py
 
 `pnpm run check:changed` is the routine single-session local entry point. It classifies the
 current diff, reports its tier and matched domain contracts, runs only focused
-local checks, and reports browser or M4 work as follow-up evidence rather than
+local checks, and reports browser or 119 work as follow-up evidence rather than
 mutating shared or external systems. Domain rules remain declarative and
 fail closed when their schema or command shape is invalid. PR CI reuses the
 same selected specialized commands instead of maintaining a second path map.
@@ -144,7 +144,7 @@ or changes a worktree.
 
 The nine legacy remote-Mac-mini preview aliases and their four dedicated
 scripts were removed after repository search and operator review found no
-current bounded-recovery caller. Governed `m4:preview:*` commands remain the
+current bounded-recovery caller. Governed `dev119:status`, `dev119:sync` and `dev119:rollback` are the
 supported shared Cloud preview interface. Dated evidence continues to describe
 the historical commands without keeping them executable.
 

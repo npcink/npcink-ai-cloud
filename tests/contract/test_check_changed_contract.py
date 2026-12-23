@@ -218,7 +218,7 @@ def test_all_specialized_commands_reference_existing_source_gates() -> None:
                     assert path.is_file()
 
 
-def test_build_runtime_plan_never_mutates_m4_automatically() -> None:
+def test_build_runtime_plan_never_mutates_119_automatically() -> None:
     plan = _plan("Dockerfile", "app/main.py")
 
     assert plan["tier"] == "L2"
@@ -433,13 +433,10 @@ def test_frontend_build_runtime_input_promotes_plan_to_l2() -> None:
     assert plan["tier"] == "L2"
 
 
-def test_m4_fingerprint_inputs_request_deploy_followup() -> None:
+def test_runtime_fingerprint_inputs_request_deploy_followup() -> None:
     for path in (
         ".dockerignore",
         "pnpm-workspace.yaml",
-        "scripts/m4-preview.sh",
-        "scripts/m4-package-proxy.py",
-        "scripts/redact-m4-preview-logs.py",
     ):
         plan = _plan(path)
         assert plan["classification"]["build_runtime"] is True

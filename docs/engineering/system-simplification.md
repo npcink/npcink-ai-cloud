@@ -1,5 +1,7 @@
 # Cloud 全仓简化：单一进度表
 
+> M4 专用命令与自动晋升流程已退役，下文相关内容仅供追溯。开发环境以[119 操作说明](../119-development-migration-v1.md)为准；[移除记录](../paused-capabilities/engineering-closeout-v39.md)。
+
 <a id="simplification-stop"></a>
 ## V42｜停止全仓轮扫，按实际问题重开
 
