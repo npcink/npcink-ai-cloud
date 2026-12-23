@@ -328,6 +328,78 @@ def _sync_payload() -> dict[str, object]:
     }
 
 
+def test_public_projection_ingress(tmp_path: Path) -> None:
+    url, settings, queue, client = _build_client(tmp_path)
+    worker = RuntimeService(url, settings=settings, providers={}, runtime_queue=queue)
+    payload = _sync_payload()
+    doc = payload["input"]["documents"][0]
+    text = "Public event: editor@example.test +1 202-555-0198"
+    doc.update(post_type="page", title=text, excerpt=text, content_excerpt=text)
+    evidence = dict(
+        contract_version="site_knowledge_delivery_evidence.v1",
+        projection_version="wordpress_public_text_bytes.v3",
+        length_basis="sanitized_public_text_before_byte_limit",
+        source_chars=len(text), source_bytes=len(text), delivered_chars=len(text),
+        delivered_bytes=len(text), max_bytes=48000, truncated=False,
+    )
+    for i, changes in enumerate((
+        {}, {"post_status": "draft"}, {"post_type": []}, {"author_email": text},
+        {"excerpt": "other@example.test"}, {" title ": text}, {"source_type": "comment"},
+        {"delivery_evidence": dict(evidence, delivered_chars=0)},
+        {"attachment_id": 123}, {"comment_id": 123}, {"comment_status": "approved"},
+        {"title": "界" * 67},
+    )):
+        trial = dict(doc, delivery_evidence=evidence) if i else doc.copy()
+        trial.update(changes)
+        payload["input"]["documents"] = [trial]
+        result = _execute(client, payload, idempotency_key=f"blocked-{i}")
+        assert result["status_code"] == 400
+        assert result["json"]["error_code"] == "runtime.pii_classification_required"
+    doc["delivery_evidence"] = evidence
+    doc["title"] = "界" * 66 + "ab"
+    payload["input"]["documents"] = [doc]
+    for i, classification in enumerate((None, "internal", "pii", "secret")):
+        request = payload.copy()
+        if classification is None:
+            request.pop("data_classification")
+        else:
+            request["data_classification"] = classification
+        result = _execute(client, request, idempotency_key=f"classification-{i}")
+        assert result["status_code"] == 400
+    private = dict(payload, data_classification="pii", storage_mode="no_store")
+    assert _execute(client, private, idempotency_key="private")['status_code'] == 400
+    for i, fields in enumerate(({"comment_id": 124}, {"attachment_id": 124})):
+        payload["input"]["documents"] = [doc, dict(doc, post_id=124, **fields)]
+        result = _execute(client, payload, idempotency_key=f"mixed-{i}")
+        assert result["status_code"] == 400
+        assert result["json"]["error_code"] == "runtime.pii_classification_required"
+    for i, changes in enumerate(({"title": "-----BEGIN PRIVATE KEY-----"}, {"token": "x"})):
+        payload["input"]["documents"] = [{**doc, **changes}]
+        result = _execute(client, payload, idempotency_key=f"denied-{i}")
+        assert result["status_code"] == 400
+        assert result["json"]["error_code"] == "runtime.secret_input_detected"
+    assert worker.process_next_queued_run(timeout_seconds=0) is None
+    plain = "a" * len(text)
+    plain_doc = dict(doc, excerpt=plain, content_excerpt=plain)
+    payload["input"]["documents"] = [dict(plain_doc, title="界" * 67)]
+    too_long = _execute(client, payload, idempotency_key="over-limit")
+    assert too_long["status_code"] == 400
+    assert too_long["json"]["error_code"] == "site_knowledge.invalid_projection"
+    assert worker.process_next_queued_run(timeout_seconds=0) is None
+    payload["input"]["documents"] = [plain_doc]
+    assert _execute(client, payload, idempotency_key="at-limit")["status_code"] == 200
+    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+    payload["input"]["documents"] = [doc, dict(doc, post_id=124, post_type="post")]
+    payload["input"]["post_ids"] = [123, 124]
+    accepted = _execute(client, payload)
+    assert accepted["status_code"] == 200
+    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+    with get_session(url) as session:
+        assert {r.post_id for r in session.query(SiteKnowledgeChunk) if text in r.chunk_text} == {
+            123, 124
+        }
+
+
 def _search_payload(
     query: str,
     *,

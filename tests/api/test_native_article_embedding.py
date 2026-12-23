@@ -937,6 +937,7 @@ def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False):
             assert not session.get(Site, "site_beta").metadata_json[az.PENDING]
         assert not sent
     tutorial = "a < b > c .box { color: red; } &lt;div&gt;示例&lt;/div&gt; &amp; 正常后文"
+    tutorial += " editor@example.test"
     enqueue("publish", tutorial)
     process(True, 1)
     assert sent[-1] == "Public &amp; examples " + tutorial

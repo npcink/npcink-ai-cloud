@@ -62,6 +62,8 @@ from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_SYNC_ABILITY,
     SiteKnowledgeContractViolation,
     coerce_positive_int,
+    looks_like_comment_document,
+    looks_like_media_document,
     normalize_media_source_page,
     normalize_source_items,
     normalize_source_passages,
@@ -318,7 +320,7 @@ class SiteKnowledgeService:
         media_items = input_payload.get("media_items")
         media_items = media_items if isinstance(media_items, list) else []
         if pending is not None and any(
-            isinstance(item, dict) and _looks_like_media_document(item)
+            isinstance(item, dict) and looks_like_media_document(item)
             for item in [*documents, *comments]
         ):
             raise SiteKnowledgeBackendError(
@@ -524,9 +526,9 @@ class SiteKnowledgeService:
                 skipped_due_to_quota=skipped_due_to_quota,
                 deleted_entries=deleted_entries,
             )
-            if _looks_like_media_document(document):
+            if looks_like_media_document(document):
                 normalized = _normalize_public_media(document)
-            elif _looks_like_comment_document(document):
+            elif looks_like_comment_document(document):
                 normalized = _normalize_public_comment(document)
             else:
                 normalized = _normalize_public_document(document, native_article=article_change)
@@ -2289,9 +2291,7 @@ def _normalize_public_document(
     )
     # Validate already projected text before preserving escaped tutorial examples.
     if projected:
-        if not valid_projected_text(document) or (
-            not native_article and len(document["title"].encode()) > 200
-        ):
+        if not valid_projected_text(document, native=native_article):
             raise SiteKnowledgeContractViolation(
                 "site_knowledge.invalid_projection", "Expected public projected text"
             )
@@ -2647,18 +2647,6 @@ def _remove_markup_noise(text: str) -> str:
             break
         cleaned = next_cleaned
     return cleaned
-
-
-def _looks_like_comment_document(document: dict[str, Any]) -> bool:
-    return "comment_id" in document or "comment_status" in document
-
-
-def _looks_like_media_document(document: dict[str, Any]) -> bool:
-    return (
-        "attachment_id" in document
-        or str(document.get("source_type") or "").strip().lower() == "media"
-        or str(document.get("post_type") or "").strip().lower() == "attachment"
-    )
 
 
 def _coerce_post_ids(value: Any) -> list[int]:

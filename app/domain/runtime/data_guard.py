@@ -72,6 +72,7 @@ def find_runtime_data_guard_finding(
     path: str = "input",
     ability_name: str = "",
     contract_version: str = "",
+    public_projection: bool = False,
 ) -> RuntimeDataGuardFinding | None:
     # Use the existing opaque SHA-256 form only in the scan copy. The signed
     # payload and the media contract still require the original, exact digest.
@@ -99,15 +100,69 @@ def find_runtime_data_guard_finding(
                     for k, v in value["items"].items()
                 },
             }
-    site_knowledge_sync = (
+    sync = (
         ability_name == "npcink-cloud/site-knowledge-sync"
         and contract_version == "site_knowledge_sync.v1"
         and isinstance(value, dict)
-        and value.get("contract_version") == "site_knowledge_sync.v1"
     )
+    site_knowledge_sync = sync and value.get("contract_version") == "site_knowledge_sync.v1"
+    public_fields: set[tuple[str | int, ...]] = set()
+    if sync and public_projection and "media_surface" not in value:
+        from app.domain.site_knowledge.contracts import valid_article_change
+
+        if "index_surface" in value:
+            if valid_article_change(value):
+                public_fields.update(("documents", 0, k) for k in ("title", "content_excerpt"))
+        elif site_knowledge_sync and value.get("sync_mode") in ("refresh", "rebuild"):
+            docs = value.get("documents")
+            if isinstance(docs, list):
+                for i, doc in enumerate(docs):
+                    if _public_projection(doc):
+                        public_fields.update(
+                            ("documents", i, k) for k in ("title", "content_excerpt")
+                        )
+                        excerpt = doc.get("excerpt")
+                        if isinstance(excerpt, str) and doc["content_excerpt"].startswith(excerpt):
+                            public_fields.add(("documents", i, "excerpt"))
     return _find_runtime_data_guard_finding(
-        value, path=path, location=(), site_knowledge_sync=site_knowledge_sync
+        value,
+        path=path,
+        location=(),
+        site_knowledge_sync=site_knowledge_sync,
+        public_fields=public_fields,
     )
+
+
+def _public_projection(doc: Any) -> bool:
+    from app.domain.site_knowledge.contracts import (
+        SiteKnowledgeContractViolation,
+        looks_like_comment_document,
+        looks_like_media_document,
+        valid_projected_text,
+    )
+    from app.domain.site_knowledge.delivery_evidence import (
+        PUBLIC_TEXT_V3,
+        normalize_delivery_evidence,
+    )
+
+    if not (
+        isinstance(doc, dict)
+        and doc.get("post_type") in ("post", "page")
+        and doc.get("post_status") == "publish"
+        and type(doc.get("post_id")) is int
+        and doc["post_id"] > 0
+        and doc.get("source_type", doc["post_type"]) == doc["post_type"]
+        and not looks_like_comment_document(doc)
+        and not looks_like_media_document(doc)
+    ):
+        return False
+    try:
+        if not valid_projected_text(doc, native=False):
+            return False
+        evidence = normalize_delivery_evidence(doc.get("delivery_evidence"), doc["content_excerpt"])
+    except (SiteKnowledgeContractViolation, UnicodeError):
+        return False
+    return bool(evidence and evidence["projection_version"] == PUBLIC_TEXT_V3)
 
 
 def _find_runtime_data_guard_finding(
@@ -116,6 +171,7 @@ def _find_runtime_data_guard_finding(
     path: str,
     location: tuple[str | int, ...],
     site_knowledge_sync: bool,
+    public_fields: set[tuple[str | int, ...]],
 ) -> RuntimeDataGuardFinding | None:
     if isinstance(value, dict):
         for key, item in value.items():
@@ -132,6 +188,7 @@ def _find_runtime_data_guard_finding(
                 path=current_path,
                 location=(*location, str(key)),
                 site_knowledge_sync=site_knowledge_sync,
+                public_fields=public_fields,
             )
             if nested is not None:
                 return nested
@@ -144,6 +201,7 @@ def _find_runtime_data_guard_finding(
                 path=f"{path}[{index}]",
                 location=(*location, index),
                 site_knowledge_sync=site_knowledge_sync,
+                public_fields=public_fields,
             )
             if nested is not None:
                 return nested
@@ -162,7 +220,7 @@ def _find_runtime_data_guard_finding(
             and re.fullmatch(r"[0-9a-f]{64}", value)
         ):
             return None
-        if _contains_pii_value(value):
+        if location not in public_fields and _contains_pii_value(value):
             return RuntimeDataGuardFinding(kind="pii", path=path, code="pii_value")
 
     return None
