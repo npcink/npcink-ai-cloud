@@ -110,6 +110,8 @@ from app.domain.media_artifacts.input_loading import (
     load_artifact_input,
 )
 from app.domain.media_artifacts.projection import project_media_artifact_lifecycle
+from app.domain.media_derivatives.batch_contract import BATCH_KIND
+from app.domain.media_derivatives.batch_runtime import MediaDerivativeBatchRuntime
 from app.domain.routing.errors import RoutingError, RoutingNoCandidatesError
 from app.domain.routing.models import FROZEN_TEXT_ROUTES, RoutingCandidate, RoutingResolution
 from app.domain.routing.service import (
@@ -365,7 +367,16 @@ class RuntimeService:
             execution_provider_ids=set(self.providers),
         )
         self.runtime_queue = runtime_queue
+        self.media_batch_pilot_enabled = (
+            self.settings.media_preview_batch_enabled
+            and self.settings.environment in {"local", "development", "test"}
+            and self.database_url.startswith(("postgresql://", "postgresql+"))
+        )
         self.run_lifecycle_service = RuntimeRunLifecycleService(
+            batch_item_executor=(
+                (lambda: self.media_derivative_batch.process_one())
+                if self.media_batch_pilot_enabled else None
+            ),
             database_url=self.database_url,
             runtime_queue=self.runtime_queue,
             run_projector=self.run_projector,
@@ -373,8 +384,10 @@ class RuntimeService:
             failure_recorder=self.commercial_service.record_runtime_failure,
             media_derivative_site_running_limit=(self.settings.media_derivative_site_running_limit),
         )
+        self.media_derivative_batch = MediaDerivativeBatchRuntime(self)
         self.artifact_coordination_service = RuntimeArtifactCoordinationService(
             config=RuntimeArtifactCoordinationConfig(
+                media_batch_pilot_enabled=self.media_batch_pilot_enabled,
                 media_derivative_site_queued_limit=(
                     self.settings.media_derivative_site_queued_limit
                 ),
@@ -2025,9 +2038,9 @@ class RuntimeService:
             if run is None or (site_id and run.site_id != site_id):
                 raise RuntimeRunNotFoundError(run_id)
 
-            if run.execution_kind == "media_derivative_batch":
+            if run.execution_kind in {"media_derivative_batch", BATCH_KIND}:
                 raise RuntimeExecutionContractError(
-                    "runtime.repair_not_allowed", "media batches have been retired"
+                    "runtime.repair_not_allowed", "media batches cannot be repaired as single runs"
                 )
 
             before = self._serialize_runtime_diagnostic_run(run)

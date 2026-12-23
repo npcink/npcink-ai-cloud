@@ -10,6 +10,10 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.adapters.repositories.media_derivative_batch_slots import (
+    count_queued_batch_items,
+    lock_media_admission,
+)
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.db import get_session
 from app.core.models import MediaArtifact, RunRecord
@@ -71,6 +75,7 @@ class RuntimeArtifactCoordinationConfig:
     image_generation_download_timeout_seconds: float = (
         PROVIDER_IMAGE_DEFAULT_TIMEOUT_SECONDS
     )
+    media_batch_pilot_enabled: bool = False
     media_derivative_site_queued_limit: int = 100
     media_derivative_site_running_limit: int = 2
 
@@ -490,6 +495,8 @@ class RuntimeArtifactCoordinationService:
 
         with get_session(self.dependencies.database_url) as session:
             repository = RuntimeRepository(session)
+            if self.config.media_batch_pilot_enabled:
+                lock_media_admission(session, site_id)
             self.dependencies.active_site_guard(repository, site_id)
             source = self._find_job_artifact(
                 session,
@@ -549,6 +556,8 @@ class RuntimeArtifactCoordinationService:
                     role="watermark",
                 )
             queued = repository.count_media_derivative_runs(site_id, status="queued")
+            if self.config.media_batch_pilot_enabled:
+                queued += count_queued_batch_items(session, site_id)
             if queued >= int(self.config.media_derivative_site_queued_limit):
                 raise MediaJobQueueFullError()
 
