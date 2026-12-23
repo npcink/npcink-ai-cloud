@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from hashlib import sha256
 from pathlib import Path
 
-from sqlalchemy import event, or_, select
+from sqlalchemy import case, event, or_, select
 from sqlalchemy.orm import Session, defer
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.core.config import Settings
 from app.core.models import RunRecord, Site
@@ -281,16 +283,9 @@ def candidates(
         return [], {}
     values = {r.id: scores[r.post_id, r.chunk_index][1] for r in matched}
     # Preserve exact and ordered lexical candidates outside ANN, without a full vector scan.
-    clauses = []
-    for field in (Chunk.title, Chunk.chunk_text):
-        clauses.append(field.icontains(query, autoescape=True))
-        for left, right in pairs:
-            clauses.append(
-                field.icontains(left, autoescape=True) & field.icontains(right, autoescape=True)
-            )
     extra = list(
         session.scalars(
-            eligible.where(~Chunk.id.in_(values.keys()), or_(*clauses))
+            eligible.where(~Chunk.id.in_(values.keys()), _lexical_match(query, pairs))
             .order_by(Chunk.indexed_at.desc(), Chunk.id)
             .limit(16)
         )
@@ -298,3 +293,31 @@ def candidates(
     if extra:
         values.update(ArticleVectors().scores(session, index, extra, vector))
     return matched + extra, values
+
+
+def _lexical_match(query: str, pairs: list[tuple[str, str]]) -> ColumnElement[bool]:
+    # A Han substring needs no case folding. Only guard when every alternative
+    # requires it in the same field, then apply the original escaped predicates.
+    anchor = ""
+    if pairs:
+        for term in pairs[0]:
+            if (
+                re.fullmatch(r"[\u4e00-\u9fff]+", term)
+                and term in query
+                and all(term in left or term in right for left, right in pairs)
+            ):
+                anchor = term
+                break
+    fields = []
+    for field in (Chunk.title, Chunk.chunk_text):
+        clauses = [field.icontains(query, autoescape=True)]
+        for left, right in pairs:
+            clauses.append(
+                field.icontains(left, autoescape=True) & field.icontains(right, autoescape=True)
+            )
+        matched = or_(*clauses)
+        fields.append(
+            case((field.contains(anchor, autoescape=True), matched), else_=False)
+            if anchor else matched
+        )
+    return or_(*fields)
