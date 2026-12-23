@@ -4,6 +4,8 @@ from typing import Any
 
 from app.domain.site_knowledge.contracts import SiteKnowledgeContractViolation
 
+PUBLIC_TEXT_V3 = "wordpress_public_text_bytes.v3"
+
 
 def normalize_delivery_evidence(value: object, received_text: object) -> dict[str, Any] | None:
     if value is None:
@@ -12,7 +14,11 @@ def normalize_delivery_evidence(value: object, received_text: object) -> dict[st
         raise SiteKnowledgeContractViolation(
             "site_knowledge.invalid_delivery_evidence", "Invalid public text delivery evidence"
         )
-    byte_limits = {"wordpress_public_text_bytes.v1": 1800, "wordpress_public_text_bytes.v2": 48000}
+    byte_limits = {
+        "wordpress_public_text_bytes.v1": 1800,
+        "wordpress_public_text_bytes.v2": 48000,
+        PUBLIC_TEXT_V3: 48000,
+    }
     projection = value.get("projection_version")
     max_bytes = byte_limits.get(projection) if isinstance(projection, str) else None
     expected = {
