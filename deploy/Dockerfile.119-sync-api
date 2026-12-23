@@ -2,5 +2,8 @@ FROM npcink-cloud-119-runtime:88dbfc0d72919bbd33a52a30cfa1a25269c5bf63
 USER root
 RUN rm -r /app/app
 COPY app /app/app
+COPY migrations/versions/20261222_0097_index_claim_scope.py /app/migrations/versions/
 USER app
 RUN NPCINK_CLOUD_ENVIRONMENT=development python -B -c "import app.api.main"
+RUN python -B -c "from alembic.script import ScriptDirectory; import sys; sys.exit(ScriptDirectory('/app/migrations').get_heads() != ['20261222_0097'])"
+LABEL ink.npc.schema=20261222_0097
