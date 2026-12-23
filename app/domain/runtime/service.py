@@ -234,6 +234,7 @@ from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_STATUS_ABILITY,
     SITE_KNOWLEDGE_SYNC_ABILITY,
     SiteKnowledgeContractViolation,
+    is_reference_query,
 )
 from app.domain.site_knowledge.index_budget import INDEX_INTENT
 from app.domain.site_knowledge.metrics import (
@@ -771,6 +772,10 @@ class RuntimeService:
                     and request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
                     and rejects_parallel_write(session, request.site_id, request.input_payload)):
                 raise RuntimeErrorBase(403, "site_knowledge.scope_invalid", "Use scoped changes")
+            reference = (request.ability_name == SITE_KNOWLEDGE_SEARCH_ABILITY
+                         and is_reference_query(request.input_payload))
+            if reference and vl and vl.managed and not vl.reference_search:
+                vl = None  # Resolve storage but do not borrow the admin search budget.
             change = "index_surface" in request.input_payload
             if change and not (
                 request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
@@ -793,15 +798,16 @@ class RuntimeService:
                         or request.policy.get("allow_fallback") is not False
                         or (sync and not vl.permits_refresh(request.input_payload))
                         or (not sync and (request.execution_pattern != "inline"
-                            or request.input_payload.get("search_surface")
-                            != NATIVE_ARTICLES_SURFACE))):
+                            or (request.input_payload.get("search_surface")
+                                != NATIVE_ARTICLES_SURFACE
+                                and not (reference and vl.managed and vl.reference_search))))):
                     raise RuntimeErrorBase(403, "site_knowledge.scope_invalid", "Invalid scope")
                 withdrawing = change and bool(request.input_payload["withdrawn_post_ids"])
                 quote = None if withdrawing else vl.quote(session, request.site_id, sync=sync)
                 if quote is None and not withdrawing:
                     raise RuntimeErrorBase(503, "provider.budget_configuration_missing",
                                            "Verified article embedding price required")
-                if not sync and quote and (rank_quote := vl.rank_quote(quote)):
+                if not sync and not reference and quote and (rank_quote := vl.rank_quote(quote)):
                     merged_policy["rerank_price_cny"] = rank_quote
                 merged_policy[ARTICLE_SPACE] = vl.binding
                 if quote:

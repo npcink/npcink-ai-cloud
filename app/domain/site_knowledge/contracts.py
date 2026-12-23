@@ -336,6 +336,23 @@ def coerce_positive_int(value: Any, *, default: int, maximum: int) -> int:
 ARTICLE_CHANGE_VERSION = "native_article_change.v1"
 
 
+def is_reference_query(payload: dict[str, Any]) -> bool:
+    """An ordinary standalone query limited to published WordPress text."""
+    filters = payload.get("filters", {})
+    if filters == []:  # WordPress serializes an empty PHP array as [].
+        filters = {}
+    return (
+        "search_surface" not in payload and "media_surface" not in payload
+        and payload.get("intent") in ("site_search", "internal_links", "related_content",
+                                      "writing_context")
+        and isinstance(filters, dict)
+        and filters.get("status", ["publish"]) == ["publish"]
+        and all(isinstance(filters.get(k, []), list)
+                and all(t in ("post", "page") for t in filters.get(k, []))
+                for k in ("source_types", "post_types"))
+    )
+
+
 def valid_article_change(payload: dict) -> bool:
     if (
         set(payload)

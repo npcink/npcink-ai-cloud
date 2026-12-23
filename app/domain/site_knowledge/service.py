@@ -1119,8 +1119,9 @@ class SiteKnowledgeService:
         source_passages = normalize_source_passages(input_payload.get("source_passages"))
 
         index_site = site_id
-        if native_articles:
-            index_site = self.article_index or site_id
+        if self.article_index:
+            # This run already carries an authenticated, price-frozen index binding.
+            index_site = self.article_index
         elif {"post", "page"}.intersection(source_types):
             index_site = self.text_site(site_id)
             if index_site != site_id and (

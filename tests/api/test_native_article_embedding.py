@@ -871,32 +871,44 @@ def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False, pages=Fal
         assert result["retrieval_readiness"]["status"] == "embedding_space_mismatch"
         assert not result["results"] and len(sent) == 2
         with get_session(url) as db:
-            # Supply an already-authorized matching query vector, not a provider grant.
+            row = db.get(ServiceSetting, reader_key("site_alpha"))
+            row.config_json = dict(row.config_json, reference_search=True)
+            db.commit()
+        unsafe = _execute(client, _search_payload("page"), idempotency_key="fallback-on")
+        assert unsafe["status_code"] == 403 and len(sent) == 2
+        for offset, intent in enumerate(("internal_links", "related_content", "writing_context")):
+            query = safe(_search_payload(
+                "WordPress 升级前的 PHP 兼容性检查", intent=intent,
+                source_passages=["先完成 PHP 兼容性检查，然后逐项验证插件。"]
+                if intent == "internal_links" else None,
+            ))
+            key = f"reference-{intent}"
+            response = _execute(client, query, idempotency_key=key)
+            found = response["json"]["data"]["result"]
+            assert [item["post_id"] for item in found["results"]] == [123], (intent, found)
+            assert found["results"][0]["url"] == "https://example.test/new"
+            replay = _execute(client, query, idempotency_key=key, nonce=f"replay-{intent}")
+            assert replay["json"]["data"]["idempotent_replay"]
+            assert len(sent) == 3 + offset and sent[-1] == query["input"]["query"]
+        with get_session(url) as db:
             service = SiteKnowledgeService(db, settings=settings)
             chunk = db.query(SiteKnowledgeChunk).one()
-            service.embedding_space_id = chunk.embedding_model
-            monkeypatch.setattr(service, "_embed_text", lambda *a, **kw: chunk.embedding_json)
-            for intent in ("internal_links", "related_content", "writing_context"):
-                query = _search_payload(
-                    "WordPress 升级前的 PHP 兼容性检查", intent=intent,
-                    source_passages=["先完成 PHP 兼容性检查，然后逐项验证插件。"],
-                )
-                found = service.search(
-                    site_id="site_alpha", run_id="fixture", input_payload=query["input"],
-                )
-                assert [item["post_id"] for item in found["results"]] == [123], (intent, found)
-                assert found["results"][0]["url"] == "https://example.test/new"
             meta = service.repository.grounding_metadata_for_post_ids(
                 site_id=service.text_site("site_alpha"), post_ids=[123],
             )
             assert meta[123]["url"] == chunk.url and meta[123]["delivery_evidence"]
+            row = db.get(ServiceSetting, reader_key("site_alpha"))
+            row.config_json = dict(row.config_json, reference_search=False)
+            db.commit()
+        revoked = _execute(client, query, idempotency_key="revoked-reference")
+        assert revoked["json"]["data"]["result"]["status"] == "not_ready" and len(sent) == 5
         enqueue("withdraw-page")
-        process(False, 2)
+        process(False, 5)
         check_status(False)
         enqueue("restore-page", "page", fields={"post_type": "page"})
-        process(True, 3, kind="page")
+        process(True, 6, kind="page")
         enqueue("back-to-post", "restored")
-        process(True, 4)
+        process(True, 7)
         return
     if reuse:
         from app.domain.site_knowledge.repository import SiteKnowledgeRepository

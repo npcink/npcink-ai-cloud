@@ -57,6 +57,7 @@ class ArticleEmbeddingGrant:
     managed: bool = False
     incremental: bool = False
     pages: bool = False
+    reference_search: bool = False
     rank_price: float | None = None
     rank_revision: str = ""
     retrieval: str = "postgres_json"
@@ -241,6 +242,7 @@ def _reader(
     incremental: bool,
     retrieval: str,
     pages: bool,
+    reference_search: bool,
 ) -> ArticleEmbeddingGrant:
     return ArticleEmbeddingGrant(
         site,
@@ -251,6 +253,7 @@ def _reader(
         1024,
         incremental=incremental,
         pages=pages,
+        reference_search=reference_search,
         retrieval=retrieval,
         read_index=index,
         manifest=digest,
@@ -306,6 +309,7 @@ def _configured_reader(session: Session, site_id: str) -> ArticleEmbeddingGrant 
         cfg.get("incremental") is True,
         cfg.get("retrieval", "postgres_json"),
         cfg.get("pages") is True,
+        cfg.get("reference_search") is True,
     )
 
 
