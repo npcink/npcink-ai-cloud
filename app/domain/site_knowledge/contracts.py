@@ -354,8 +354,13 @@ def is_reference_query(payload: dict[str, Any]) -> bool:
 
 
 def valid_article_change(payload: dict) -> bool:
+    if "operation_source" in payload and (
+        payload["operation_source"] not in ("admin_start", "admin_continue")
+        or not payload.get("documents")
+    ):
+        return False
     if (
-        set(payload)
+        set(payload) - {"operation_source"}
         != {
             "contract_version",
             "index_surface",

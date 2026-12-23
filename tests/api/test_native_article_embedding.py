@@ -835,8 +835,18 @@ def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False, pages=Fal
         data["media_items"] = data.pop("documents")
         rejected = _execute(client, disguised, idempotency_key="post-as-media")
         assert rejected["status_code"] in {400, 403} and not sent
-        enqueue("before-switch", "original")
-        process(True, 1)
+        from decimal import Decimal
+
+        from app.domain.site_knowledge import index_budget
+
+        with monkeypatch.context() as patch:
+            patch.setattr(index_budget, "INITIAL", Decimal("0"))
+            enqueue("initial-denied", "original", operation_source="admin_start")
+            process(False, 0, "failed")
+            enqueue("before-switch", "original", operation_source="admin_continue")
+            process(True, 1)
+            with get_session(url) as db:
+                assert db.query(ProviderBudgetClaim).filter_by(index_bucket="monthly").count() == 1
         with get_session(url) as session:
             row = session.get(ServiceSetting, reader_key("site_alpha"))
             row.config_json = dict(row.config_json, pages=True)

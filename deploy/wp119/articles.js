@@ -52,13 +52,14 @@ function articles(p) {
     }
     if (p.ability_name !== 'npcink-cloud/site-knowledge-sync' || p.contract_version !== 'site_knowledge_sync.v1' ||
         p.execution_pattern !== 'whole_run_offload' || !within(p.timeout_seconds, 60) ||
-        !keys(i,'contract_version index_surface source_revision sync_mode post_ids documents withdrawn_post_ids write_posture direct_wordpress_write') ||
+        !keys(i,'contract_version index_surface source_revision sync_mode post_ids documents withdrawn_post_ids write_posture direct_wordpress_write' +
+            (i.operation_source === 'admin_start' || i.operation_source === 'admin_continue' ? ' operation_source' : '')) ||
         i.contract_version !== 'native_article_change.v1' || i.index_surface !== surface || i.sync_mode !== 'refresh' ||
         !Number.isSafeInteger(i.source_revision) || i.source_revision <= 0 || !Array.isArray(i.post_ids) || i.post_ids.length !== 1 ||
         !Array.isArray(i.documents) || !Array.isArray(i.withdrawn_post_ids)) return false;
     const id = i.post_ids[0], d = i.documents[0];
     if (!Number.isSafeInteger(id) || id <= 0) return false;
-    if (!i.documents.length) return one(i.withdrawn_post_ids,id);
+    if (!i.documents.length) return !i.operation_source && one(i.withdrawn_post_ids,id);
     return !i.withdrawn_post_ids.length && i.documents.length === 1 &&
         keys(d,'post_id post_type post_status title content_excerpt url modified_gmt taxonomies delivery_evidence') &&
         d.post_id === id && (d.post_type === 'post' || d.post_type === 'page') && d.post_status === 'publish' &&

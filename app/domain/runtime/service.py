@@ -821,8 +821,9 @@ class RuntimeService:
                 # Only after contract, signature and isolated grant checks. Never take a bucket
                 # or an amount from request.policy. Unmarked imports are initial-only.
                 source = request.input_payload.get("operation_source")
-                if change or (not media and ARTICLE_SPACE not in merged_policy
-                              and source == "change_bridge"):
+                if (change and source is None) or (
+                    not media and ARTICLE_SPACE not in merged_policy and source == "change_bridge"
+                ):
                     merged_policy[INDEX_INTENT] = "incremental"
                 elif source == "admin_continue":
                     merged_policy[INDEX_INTENT] = "manual"

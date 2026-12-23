@@ -149,6 +149,12 @@ try {
   const update = (fields) => ({
     ...change, input: { ...change.input, withdrawn_post_ids: [], documents: [{ ...document, ...fields }] }
   });
+  for (const source of ['admin_start', 'admin_continue', 'admin_rebuild', null]) {
+    const request = update({});
+    request.input.operation_source = source;
+    check(request, source === 'admin_start' || source === 'admin_continue');
+    check({ ...change, input: { ...change.input, operation_source: source } }, false);
+  }
   for (const fields of [
     { post_status: 'draft' }, { post_type: 'attachment' }, { delivery_evidence: null },
     { taxonomies: { private: [] } }, { comment_id: 4 }, { extra: 'x' }
