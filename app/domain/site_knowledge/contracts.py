@@ -124,6 +124,20 @@ def validate_site_knowledge_runtime_contract(
             "site_knowledge.input_contract_mismatch",
             "site knowledge input contract_version does not match runtime contract",
         )
+    if ability_name == SITE_KNOWLEDGE_SYNC_ABILITY and "index_surface" not in input_payload:
+        from app.domain.site_knowledge.delivery_evidence import PUBLIC_TEXT_V3
+
+        documents = input_payload.get("documents")
+        for doc in documents if isinstance(documents, list) else ():
+            evidence = doc.get("delivery_evidence") if isinstance(doc, dict) else None
+            if (
+                isinstance(evidence, dict) and evidence.get("projection_version") == PUBLIC_TEXT_V3
+                and not looks_like_media_document(doc) and not looks_like_comment_document(doc)
+                and not valid_projected_text(doc, native=False)
+            ):
+                raise SiteKnowledgeContractViolation(
+                    "site_knowledge.invalid_projection", "Expected public projected text"
+                )
     if str(input_payload.get("write_posture") or "") != "suggestion_only":
         raise SiteKnowledgeContractViolation(
             "site_knowledge.write_posture_required",

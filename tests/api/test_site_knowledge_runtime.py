@@ -379,6 +379,16 @@ def test_public_projection_ingress(tmp_path: Path) -> None:
         assert result["status_code"] == 400
         assert result["json"]["error_code"] == "runtime.secret_input_detected"
     assert worker.process_next_queued_run(timeout_seconds=0) is None
+    plain = "a" * len(text)
+    plain_doc = dict(doc, excerpt=plain, content_excerpt=plain)
+    payload["input"]["documents"] = [dict(plain_doc, title="界" * 67)]
+    too_long = _execute(client, payload, idempotency_key="over-limit")
+    assert too_long["status_code"] == 400
+    assert too_long["json"]["error_code"] == "site_knowledge.invalid_projection"
+    assert worker.process_next_queued_run(timeout_seconds=0) is None
+    payload["input"]["documents"] = [plain_doc]
+    assert _execute(client, payload, idempotency_key="at-limit")["status_code"] == 200
+    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
     payload["input"]["documents"] = [doc, dict(doc, post_id=124, post_type="post")]
     payload["input"]["post_ids"] = [123, 124]
     accepted = _execute(client, payload)
