@@ -35,11 +35,11 @@ export function localizeUsageBand(t: TranslateFn, tierId: string, fallback?: str
     case 'free':
       return t('admin.plan_usage_band_free', {}, fallback || '300 AI credits per month.');
     case 'pro':
-      return t('admin.plan_usage_band_pro', {}, fallback || '10,000 AI credits and 30 Pro Nightly Inspection runs per month.');
+      return t('admin.plan_usage_band_pro', {}, fallback || '10,000 AI credits per month.');
     case 'plus':
       return t('admin.plan_usage_band_plus', {}, fallback || '3,000 AI credits per month.');
     case 'agency':
-      return t('admin.plan_usage_band_agency', {}, fallback || '150,000 AI credits and 150 Pro Nightly Inspection runs per month.');
+      return t('admin.plan_usage_band_agency', {}, fallback || '150,000 AI credits per month.');
     default:
       return fallback || '';
   }
