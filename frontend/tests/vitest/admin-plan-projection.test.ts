@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildInitialForm, formParameters, readPlanConfirmation, requirePlanCatalog, requirePlanDetail, requirePlanWrite, type PlanIntent } from '@/features/admin/plans/plan-projection';
-import { localizePackageFitCue } from '@/lib/admin-plan-copy';
+import { localizePackageFitCue, localizeUsageBand } from '@/lib/admin-plan-copy';
 import { translate } from '@/lib/i18n';
 
 import { readPlanIntent } from '@/features/admin/plans/use-plan-editor';
@@ -8,6 +8,12 @@ import { parameters, planCatalog, planConfirmation, planDetail, planRevision, pl
 const intent: PlanIntent = { plan_id: 'pro', plan_version_id: 'pro_v1', operation_id: 'original-key', revision: planRevision(), values: parameters, form: buildInitialForm(planDetail()) };
 
 describe('plan evidence contracts', () => {
+  it.each([['pro', '10,000'], ['agency', '150,000']])('only advertises monthly credits for %s', (tier, amount) => {
+    const english = `${amount} AI credits per month.`;
+    expect(localizeUsageBand(translate.bind(null, 'en'), tier)).toBe(english);
+    expect(localizeUsageBand(translate.bind(null, 'zh-CN'), tier)).toBe(`每月 ${amount} AI 积分。`);
+    expect(localizeUsageBand((_key, _params, fallback) => fallback ?? '', tier)).toBe(english);
+  });
   it('preserves distinct edited sales price and internal cost budget in the submitted snapshot', () => {
     const form = { ...buildInitialForm(planDetail()), sales_price_cny: '88.88', max_cost_cny_per_period: '12.34' };
     const submitted = formParameters(form);

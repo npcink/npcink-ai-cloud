@@ -19,11 +19,6 @@
       "max_active_runs": 2
     },
     "max_batch_items": 15,
-    "nightly_inspection_runs_per_period": 0,
-    "nightly_inspection_retention_days": 14,
-    "nightly_inspection_payload_modes": [
-      "metadata_only"
-    ],
     "automation_enabled": true,
     "api_enabled": true,
     "openclaw_enabled": true,
@@ -99,11 +94,6 @@
         "max_vector_documents": 800,
         "max_media_images": 1000,
         "max_batch_items": 15,
-        "nightly_inspection_runs_per_period": 0,
-        "nightly_inspection_retention_days": 14,
-        "nightly_inspection_payload_modes": [
-          "metadata_only"
-        ],
         "automation_enabled": true,
         "api_enabled": true,
         "openclaw_enabled": true
@@ -135,12 +125,6 @@
       "max_active_runs": 2
     },
     "max_batch_items": 15,
-    "nightly_inspection_runs_per_period": 0,
-    "nightly_inspection_retention_days": 14,
-    "nightly_inspection_payload_modes": [
-      "metadata_only",
-      "excerpt"
-    ],
     "automation_enabled": true,
     "api_enabled": true,
     "openclaw_enabled": true,
@@ -216,12 +200,6 @@
         "max_vector_documents": 800,
         "max_media_images": 1000,
         "max_batch_items": 15,
-        "nightly_inspection_runs_per_period": 0,
-        "nightly_inspection_retention_days": 14,
-        "nightly_inspection_payload_modes": [
-          "metadata_only",
-          "excerpt"
-        ],
         "automation_enabled": true,
         "api_enabled": true,
         "openclaw_enabled": true
@@ -253,12 +231,6 @@
       "max_active_runs": 2
     },
     "max_batch_items": 15,
-    "nightly_inspection_runs_per_period": 0,
-    "nightly_inspection_retention_days": 14,
-    "nightly_inspection_payload_modes": [
-      "metadata_only",
-      "excerpt"
-    ],
     "automation_enabled": true,
     "api_enabled": true,
     "openclaw_enabled": true,
@@ -334,12 +306,6 @@
         "max_vector_documents": 800,
         "max_media_images": 1000,
         "max_batch_items": 15,
-        "nightly_inspection_runs_per_period": 0,
-        "nightly_inspection_retention_days": 14,
-        "nightly_inspection_payload_modes": [
-          "metadata_only",
-          "excerpt"
-        ],
         "automation_enabled": true,
         "api_enabled": true,
         "openclaw_enabled": true
@@ -371,12 +337,6 @@
       "max_active_runs": 10
     },
     "max_batch_items": 100,
-    "nightly_inspection_runs_per_period": 0,
-    "nightly_inspection_retention_days": 30,
-    "nightly_inspection_payload_modes": [
-      "metadata_only",
-      "excerpt"
-    ],
     "automation_enabled": true,
     "api_enabled": true,
     "openclaw_enabled": true,
@@ -452,12 +412,6 @@
         "max_vector_documents": 10000,
         "max_media_images": 25000,
         "max_batch_items": 100,
-        "nightly_inspection_runs_per_period": 0,
-        "nightly_inspection_retention_days": 30,
-        "nightly_inspection_payload_modes": [
-          "metadata_only",
-          "excerpt"
-        ],
         "automation_enabled": true,
         "api_enabled": true,
         "openclaw_enabled": true

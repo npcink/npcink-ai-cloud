@@ -561,10 +561,6 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             snapshot=None,
             plan_version=plan_version,
         )
-        pro_cloud_runtime = self._build_pro_cloud_runtime_state(
-            meter.events,
-            batch_limits=batch_limits,
-        )
         return {
             "site_id": site.site_id,
             "generated_at": self._serialize_datetime(now),
@@ -579,7 +575,6 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             "period_end_at": self._serialize_datetime(meter.period_end_at),
             "usage_totals": meter.totals,
             "batch_limits": batch_limits,
-            "pro_cloud_runtime": pro_cloud_runtime,
             "subscription_grace": self._build_subscription_grace_state(
                 subscription=subscription,
                 policy=policy,
@@ -1570,17 +1565,6 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                     baseline.get("monthly_included_points")
                 ),
                 "max_batch_items": self._coerce_int(baseline.get("max_batch_items")),
-                "nightly_inspection_runs_per_period": self._coerce_int(
-                    baseline.get("nightly_inspection_runs_per_period")
-                ),
-                "nightly_inspection_retention_days": max(
-                    1,
-                    self._coerce_int(baseline.get("nightly_inspection_retention_days") or 14),
-                ),
-                "nightly_inspection_payload_modes": self._normalize_list(
-                    baseline.get("nightly_inspection_payload_modes"),
-                    default=["metadata_only"],
-                ),
                 "automation_enabled": bool(baseline.get("automation_enabled")),
                 "api_enabled": bool(baseline.get("api_enabled")),
                 "openclaw_enabled": bool(baseline.get("openclaw_enabled")),
@@ -1623,6 +1607,11 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             baseline.get("package_alias") or baseline.get("label") or tier_id.title()
         )
 
+        index_limits: dict[str, object] = {
+            key: baseline[key]
+            for key in ("max_vector_documents", "max_media_images")
+            if key in baseline
+        }
         repository.upsert_plan(
             plan_id=plan_id,
             name=package_alias,
@@ -1655,20 +1644,8 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                     baseline.get("monthly_included_points")
                 ),
                 "site_limit": self._coerce_int(baseline.get("site_limit")),
-                **{key: baseline[key] for key in ("max_vector_documents", "max_media_images")
-                   if key in baseline},
+                **index_limits,
                 "max_batch_items": self._coerce_int(baseline.get("max_batch_items")),
-                "nightly_inspection_runs_per_period": self._coerce_int(
-                    baseline.get("nightly_inspection_runs_per_period")
-                ),
-                "nightly_inspection_retention_days": max(
-                    1,
-                    self._coerce_int(baseline.get("nightly_inspection_retention_days") or 14),
-                ),
-                "nightly_inspection_payload_modes": self._normalize_list(
-                    baseline.get("nightly_inspection_payload_modes"),
-                    default=["metadata_only"],
-                ),
                 "automation_enabled": bool(baseline.get("automation_enabled")),
                 "api_enabled": bool(baseline.get("api_enabled")),
                 "openclaw_enabled": bool(baseline.get("openclaw_enabled")),
@@ -2252,47 +2229,6 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             + cost_events_without_provider_call + unlinked_metered_calls,
         }
 
-    def _build_pro_cloud_runtime_state(
-        self,
-        events: Sequence[object],
-        *,
-        batch_limits: dict[str, object],
-    ) -> dict[str, object]:
-        max_runs = max(
-            0,
-            self._coerce_int(batch_limits.get("nightly_inspection_runs_per_period")),
-        )
-        used_runs = 0
-        for event in events:
-            if str(getattr(event, "meter_key", "") or "") != "runs":
-                continue
-            if str(getattr(event, "ability_family", "") or "") != "automation":
-                continue
-            if str(getattr(event, "execution_kind", "") or "") != "nightly_site_inspection":
-                continue
-            used_runs += int(float(getattr(event, "quantity", 0.0) or 0.0))
-
-        return {
-            "contract_version": "pro-cloud-runtime-entitlement-v1",
-            "feature_id": "nightly_site_inspection",
-            "execution_pattern": "whole_run_offload",
-            "meter_key": "ai_credits",
-            "limit_enforced": False,
-            "max_nightly_inspection_runs_per_period": max_runs,
-            "used_nightly_inspection_runs": used_runs,
-            "remaining_nightly_inspection_runs": 0,
-            "max_batch_items": max(0, self._coerce_int(batch_limits.get("max_batch_items"))),
-            "result_retention_days": max(
-                0,
-                self._coerce_int(batch_limits.get("nightly_inspection_retention_days")),
-            ),
-            "payload_modes": self._normalize_list(
-                batch_limits.get("nightly_inspection_payload_modes"),
-                default=["metadata_only", "excerpt"],
-            ),
-            "quota_exhausted": False,
-        }
-
     def _build_billing_snapshot_id(
         self,
         site_id: str,
@@ -2492,21 +2428,6 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
 
         return {
             "max_batch_items": max(0, self._coerce_int(metadata.get("max_batch_items"))),
-            "nightly_inspection_runs_per_period": max(
-                0,
-                self._coerce_int(
-                    metadata.get("nightly_inspection_runs_per_period")
-                    or metadata.get("max_nightly_inspection_runs_per_period")
-                ),
-            ),
-            "nightly_inspection_retention_days": max(
-                1,
-                self._coerce_int(metadata.get("nightly_inspection_retention_days") or 14),
-            ),
-            "nightly_inspection_payload_modes": self._normalize_list(
-                metadata.get("nightly_inspection_payload_modes"),
-                default=["metadata_only", "excerpt"],
-            ),
         }
 
     def _resolve_account_vector_documents_limit(
@@ -2716,17 +2637,6 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             "budgets_template": budgets_template,
             "concurrency_template": concurrency_template,
             "max_batch_items": self._coerce_int(baseline.get("max_batch_items")),
-            "nightly_inspection_runs_per_period": self._coerce_int(
-                baseline.get("nightly_inspection_runs_per_period")
-            ),
-            "nightly_inspection_retention_days": max(
-                1,
-                self._coerce_int(baseline.get("nightly_inspection_retention_days") or 14),
-            ),
-            "nightly_inspection_payload_modes": self._normalize_list(
-                baseline.get("nightly_inspection_payload_modes"),
-                default=["metadata_only"],
-            ),
             "automation_enabled": bool(baseline.get("automation_enabled")),
             "api_enabled": bool(baseline.get("api_enabled")),
             "openclaw_enabled": bool(baseline.get("openclaw_enabled")),
@@ -2749,17 +2659,6 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                     "max_vector_documents": self._coerce_int(baseline.get("max_vector_documents")),
                     "max_media_images": self._coerce_int(baseline.get("max_media_images")),
                     "max_batch_items": self._coerce_int(baseline.get("max_batch_items")),
-                    "nightly_inspection_runs_per_period": self._coerce_int(
-                        baseline.get("nightly_inspection_runs_per_period")
-                    ),
-                    "nightly_inspection_retention_days": max(
-                        1,
-                        self._coerce_int(baseline.get("nightly_inspection_retention_days") or 14),
-                    ),
-                    "nightly_inspection_payload_modes": self._normalize_list(
-                        baseline.get("nightly_inspection_payload_modes"),
-                        default=["metadata_only"],
-                    ),
                     "automation_enabled": bool(baseline.get("automation_enabled")),
                     "api_enabled": bool(baseline.get("api_enabled")),
                     "openclaw_enabled": bool(baseline.get("openclaw_enabled")),
