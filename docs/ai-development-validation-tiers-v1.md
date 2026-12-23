@@ -7,12 +7,12 @@ answer to three questions:
 
 1. how soon a change may be shown for feedback;
 2. which evidence is required before publication and merge;
-3. when shared M4 runtime ownership and a cold rebuild are actually justified.
+3. when shared 119 runtime ownership and a cold rebuild are actually justified.
 
 This standard refines, but does not weaken,
 [ADR-024](decisions/024-risk-tiered-development-validation-authority.md), the
 [Development and Validation Operating Model](development-validation-operating-model-v1.md),
-the [M4 Preview AI Development Standard](m4-preview-ai-development-standard-v1.md),
+the [119 development guide](119-development-migration-v1.md),
 or GitHub required checks. It does not authorize production, Cloudflare, DNS,
 Access, Tunnel, secret, data, or Cloud/WordPress ownership changes.
 
@@ -24,7 +24,7 @@ Every task has two independent clocks:
 - **closeout clock**: the evidence required to publish, merge, promote, or
   release the chosen change.
 
-A visible preview is a candidate, not proof of merge, M4 acceptance,
+A visible preview is a candidate, not proof of merge, 119 acceptance,
 production release, or human acceptance. Do not delay an eligible L0 or L1
 preview on unrelated backend CI, a full visual matrix, PR merge, or accepted
 promotion. Do not use that speed to mislabel the later evidence state.
@@ -37,9 +37,9 @@ before editing the higher-risk seam.
 
 | Tier | Typical scope | Preview gate | Closeout gate |
 | --- | --- | --- | --- |
-| **L0: appearance only** | copy, color, icon, local spacing, or other presentation that does not change layout geometry, actions, state, interaction, shared primitives, or runtime inputs | exact source/static check plus one target-route PC browser check | relevant source contract and required PR checks; no M4 by default |
+| **L0: appearance only** | copy, color, icon, local spacing, or other presentation that does not change layout geometry, actions, state, interaction, shared primitives, or runtime inputs | exact source/static check plus one target-route PC browser check | relevant source contract and required PR checks; no 119 by default |
 | **L1: route composition** | page layout, fold/disclosure, filter presentation, column visibility/order, action placement, responsive composition, or route-local interaction | focused route contract/behavior check plus focused PC browser receipt | `check:admin-ui` for Admin work, relevant focused interaction test, required PR checks, and the complete visual matrix once only when the changed seam requires it |
-| **L2: shared or runtime-sensitive** | API/data semantics, auth, credentials, destructive behavior, shared primitives/tokens, dependencies, persistence, migration, worker, proxy, Compose, Dockerfile, deployment scripts, or runtime configuration | focused source/contract evidence, then the appropriate isolated candidate runtime | full relevant chain, candidate M4 where in scope, required PR checks, merge, clean-master promotion, status, and relevant smoke |
+| **L2: shared or runtime-sensitive** | API/data semantics, auth, credentials, destructive behavior, shared primitives/tokens, dependencies, persistence, migration, worker, proxy, Compose, Dockerfile, deployment scripts, or runtime configuration | focused source/contract evidence, then the appropriate isolated candidate runtime | full relevant chain, candidate 119 where in scope, required PR checks, merge, authorized update, status, and relevant smoke |
 
 The older Admin labels map as follows: `low` is L0, `material` route layout is
 L1, and `shared` or behavioral/runtime-sensitive work is L2. Other historical
@@ -82,7 +82,7 @@ and runtime response-header evidence; it does not automatically need every
 domain test. A migration or shared credential primitive needs a broader chain.
 
 Dependency, lock, Dockerfile, Compose, proxy, and deployment-script changes
-use `m4:preview:deploy`; ordinary source uses `m4:preview:sync`. Never choose a
+require `119-manual` review; ordinary source uses the `dev119:sync` plan. Never choose a
 cold build merely as reassurance.
 
 ## 3. Immediate Upward Reclassification
@@ -114,7 +114,7 @@ In that mode:
 2. L0/L1 frontend candidates use owned frontend slots when runtime rendering
    is needed, without mutating the accepted primary runtime;
 3. one integrator owns the human-authored PR lane, current-base integration,
-   and primary M4 operations;
+   and primary 119 operations;
 4. keep at most one item in the merge/runtime lane and at most two accepted
    `local-ready` items waiting;
 5. builders do not independently publish merge-ready PRs, chase `master`, or
@@ -132,16 +132,16 @@ Every completion report records:
 - changed module and named files;
 - preview evidence, if any, with route, viewport, and observed state;
 - gates run, exact result, and intentionally omitted gates;
-- highest evidence state actually reached: `local verified`, `candidate validated on M4`,
+- highest evidence state actually reached: `local verified`, `candidate validated on 119`,
   `PR verified`, `merged into master`,
-  `accepted on M4`, or `production validated`;
-- M4 or tunnel state when either was used;
+  `accepted on 119`, or `production validated`;
+- 119 or tunnel state when either was used;
 - rollback.
 
 Parallel-only handoffs add the owner, `local-ready`, merge-lane, runtime-lane,
 and frontend-slot fields required by the parallel standard.
 
-HTTP `200`, a screenshot, a pushed branch, merged source, M4 acceptance,
+HTTP `200`, a screenshot, a pushed branch, merged source, 119 acceptance,
 production deployment, and human approval are never interchangeable.
 
 ## 6. Anti-Duplication Rules
@@ -149,11 +149,11 @@ production deployment, and human approval are never interchangeable.
 - Run the narrowest useful check in the edit loop.
 - Do not repeat the same full contract/domain or visual matrix for one revision
   without recording the distinct question answered by the repeat.
-- GitHub required checks remain merge authority; M4 proves runtime facts that
+- GitHub required checks remain merge authority; 119 proves runtime facts that
   source and hosted CI cannot.
-- Post-merge M4 acceptance normally needs promotion, status, and relevant
+- Post-merge 119 acceptance needs verified revisions, status, and relevant
   smoke, not another automatic full suite.
-- A protected public browser path and direct M4 loopback are separate consumer
+- A protected public browser path and direct 119 loopback are separate consumer
   paths. If they disagree, inspect source revision, response headers, asset
   identity, browser cache, and edge behavior separately before rebuilding.
 
@@ -167,8 +167,8 @@ production deployment, and human approval are never interchangeable.
 | Replace two ambiguous `全部` selects with labeled filters | L1 | route-local control presentation change |
 | Remove or relocate a destructive action | L2 | destructive behavior/discoverability changes |
 | Change `AdminWorkbenchDialog` for several routes | L2 | shared primitive blast radius |
-| Add no-store headers to the M4 preview proxy | L2 | proxy/runtime input change |
-| Change only this document | documentation-only | link, policy contract, and docs gate; no M4 |
+| Add no-store headers to the 119 preview proxy | L2 | proxy/runtime input change |
+| Change only this document | documentation-only | link, policy contract, and docs gate; no 119 |
 
 ## 8. Default Decision
 

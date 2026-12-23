@@ -96,7 +96,6 @@ def test_development_bootstrap_consumes_the_locked_dependency_graph() -> None:
 def test_uv_toolchain_pin_is_coordinated_across_build_and_validation_paths() -> None:
     dockerfile = (ROOT / "Dockerfile").read_text()
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
-    m4_preview = (ROOT / "scripts" / "m4-preview.sh").read_text()
     image_smoke = (ROOT / "scripts" / "production-python-extras-smoke.sh").read_text()
     image_lock = json.loads(
         (ROOT / "deploy" / "image-lock" / "production-images.json").read_text()
@@ -116,8 +115,6 @@ def test_uv_toolchain_pin_is_coordinated_across_build_and_validation_paths() -> 
     assert workflow.count("python -m pip install uv==") == 3
     assert image_smoke.count(f'UV_VERSION="{UV_VERSION}"') == 1
     assert image_smoke.count("UV_VERSION=") == 1
-    assert m4_preview.count(f"astral-sh/uv:{UV_VERSION}@{UV_DIGEST}") == 3
-    assert m4_preview.count(UV_DIGEST) == 4
 
 
 def test_ci_blocks_backend_and_keeps_production_deploy_separate() -> None:

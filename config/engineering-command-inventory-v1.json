@@ -61,16 +61,6 @@
       "effect": "production_mutation",
       "approval": "production_approval_required"
     },
-    "m4_read": {
-      "environments": ["authoring_mac", "shared_m4"],
-      "effect": "read_only",
-      "approval": "coordinate_if_occupied"
-    },
-    "m4_state": {
-      "environments": ["authoring_mac", "shared_m4"],
-      "effect": "shared_runtime_mutation",
-      "approval": "shared_runtime_owner_required"
-    },
     "ci_read": {
       "environments": ["authoring_mac", "github_ci"],
       "effect": "read_only",
@@ -488,20 +478,6 @@
     },
     {
       "package": "root",
-      "profile": "m4_read",
-      "owner_doc": "docs/m4-preview-ai-development-standard-v1.md",
-      "used_by": ["runbook"],
-      "status": "active",
-      "evidence": ["docs/m4-preview-ai-development-standard-v1.md", "docs/m4-preview-development-v1.md"],
-      "commands": {
-        "m4:preview:status": "Inspect shared M4 preview state and acceptance metadata.",
-        "m4:preview:logs": "Inspect bounded shared M4 preview logs.",
-        "m4:preview:test": "Run a focused or explicitly broader test inside M4.",
-        "m4:preview:ollama:status": "Inspect the M4 Ollama runtime status."
-      }
-    },
-    {
-      "package": "root",
       "profile": "remote_read",
       "owner_doc": "docs/119-development-migration-v1.md",
       "used_by": ["runbook", "contract"],
@@ -521,54 +497,6 @@
       "commands": {
         "dev119:sync": "Plan or apply committed Cloud 119 app changes using cached dependencies.",
         "dev119:rollback": "Plan or restore the previous Cloud 119 application images."
-      }
-    },
-    {
-      "package": "root",
-      "profile": "m4_state",
-      "owner_doc": "docs/m4-preview-ai-development-standard-v1.md",
-      "used_by": ["runbook", "contract", "automation"],
-      "status": "active",
-      "evidence": ["AGENTS.md", "docs/m4-preview-ai-development-standard-v1.md", "docs/m4-preview-development-v1.md"],
-      "commands": {
-        "m4:preview:prepare": "Prepare the governed M4 preview environment.",
-        "m4:preview:deploy": "Deploy an M4 candidate with the required image rebuild.",
-        "m4:preview:sync": "Synchronize a source-only M4 candidate.",
-        "m4:preview:promote": "Promote clean merged master to accepted M4 state.",
-        "m4:preview:tunnel": "Open the foreground local connector tunnel to M4.",
-        "m4:preview:auto": "Open the bounded auto-routed M4 preview tunnel.",
-        "m4:preview:recover": "Recover the expected M4 preview containers and state.",
-        "m4:preview:ollama:install": "Install the governed Ollama runtime on M4.",
-        "m4:preview:ollama:configure": "Configure the governed Ollama runtime on M4.",
-        "m4:preview:ollama:restart": "Restart the governed Ollama runtime on M4.",
-        "m4:preview:restart": "Restart the shared M4 preview stack.",
-        "m4:preview:stop": "Stop the shared M4 preview stack."
-      }
-    },
-    {
-      "package": "root",
-      "profile": "m4_read",
-      "owner_doc": "docs/m4-preview-ai-development-standard-v1.md",
-      "used_by": ["runbook"],
-      "status": "active",
-      "evidence": ["README.md", "docs/m4-preview-development-v1.md"],
-      "commands": {
-        "m4:frontend:status": "Inspect an owned read-only M4 frontend slot.",
-        "m4:frontend:logs": "Inspect logs for an owned M4 frontend slot."
-      }
-    },
-    {
-      "package": "root",
-      "profile": "m4_state",
-      "owner_doc": "docs/m4-preview-ai-development-standard-v1.md",
-      "used_by": ["runbook", "automation"],
-      "status": "active",
-      "evidence": ["README.md", "docs/m4-preview-ai-development-standard-v1.md", "docs/m4-preview-development-v1.md"],
-      "commands": {
-        "m4:frontend:up": "Start an owned read-only M4 frontend slot.",
-        "m4:frontend:sync": "Synchronize source to an owned M4 frontend slot.",
-        "m4:frontend:tunnel": "Open the foreground browser tunnel for an M4 frontend slot.",
-        "m4:frontend:release": "Release an owned M4 frontend slot."
       }
     },
     {

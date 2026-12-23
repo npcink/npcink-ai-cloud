@@ -36,7 +36,7 @@ pnpm run check:changed
 
 Add `-- --plan` to preview the selected gates or `-- --doctor` to check local
 prerequisites. Use the commands below directly only when a plan, runbook, or
-specific verification need calls for them. Browser and M4 follow-up is reported
+specific verification need calls for them. Browser and 119 follow-up is reported
 separately; this command does not publish or mutate a shared environment.
 
 Implementation: `scripts/check_changed.py` (also uses
@@ -119,9 +119,7 @@ Do not treat readiness alone as adoption-quality proof.
 
 ## TODO / look elsewhere
 
-- Full M4 preview and slot procedures: root
-  [agents-session-protocol-detail.md](agents-session-protocol-detail.md) and
-  [m4-preview-ai-development-standard-v1.md](../m4-preview-ai-development-standard-v1.md)
+- Shared preview: [119 commands and authorization](../119-development-migration-v1.md)
 - Cross-repo matrix: owned by Workflow Toolbox (`composer quality:matrix`); not
   duplicated here
 - Live-site / production smoke scripts under `scripts/live-site-*.py` and
