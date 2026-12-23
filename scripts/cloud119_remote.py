@@ -18,6 +18,9 @@ import time
 from pathlib import Path
 
 BASE = "88dbfc0d72919bbd33a52a30cfa1a25269c5bf63"
+SCHEMA = "20261222_0097"
+MIGRATION = "migrations/versions/20261222_0097_index_claim_scope.py"
+MIGRATION_SHA = "1a4aedc9384b3aa95accd0e2d1564f4f8089326d7c01f4aa69270f10c532e196"
 PROJECT = "npcink-cloud-119-dev"
 DIR = Path.home() / "npcink/dev119"
 CONF = DIR / "cloud.json"
@@ -61,6 +64,13 @@ def validate_archive(blob, kind):
             allowed = path.parts[0] == ("app" if kind == "api" else "frontend") or (
                 kind == "frontend" and f.name == "package.json"
             )
+            if kind == "api" and f.isdir() and f.name in ("migrations", "migrations/versions"):
+                allowed = True
+            if kind == "api" and f.name == MIGRATION and f.isfile():
+                allowed = (
+                    f.size < 65536
+                    and hashlib.sha256(files.extractfile(f).read()).hexdigest() == MIGRATION_SHA
+                )
             check(
                 allowed
                 and not path.is_absolute()
@@ -364,6 +374,31 @@ def idle():
         )
 
 
+def check_schema(target):
+    label = docker(
+        "image",
+        "inspect",
+        "-f",
+        '{{index .Config.Labels "ink.npc.schema"}}',
+        TAGS["api"] + target["api"],
+    )
+    check(label == SCHEMA, "API 镜像未通过迁移头检查，禁止切换或回退")
+    version = docker(
+        "exec",
+        PROJECT + "-postgres-1",
+        "psql",
+        "-X",
+        "-w",
+        "-U",
+        "npcink",
+        "-d",
+        "npcink_ai_cloud",
+        "-Atc",
+        "SELECT version_num FROM alembic_version",
+    )
+    check(version == label, "数据库与镜像迁移头不一致，禁止切换或回退")
+
+
 def switch(config, names, original):
     write(CONF, config)
     compose(
@@ -382,13 +417,21 @@ def switch(config, names, original):
     check(all(now[k] == v for k, v in original.items() if k not in names), "非目标服务已变化")
     probe = (
         "import http.client,json;"
+        "a=http.client.HTTPConnection('api',8000,timeout=5);"
+        "a.request('GET','/setup/v1/state');"
+        "state=json.load(a.getresponse())['data']['installation_state'];"
         "c=http.client.HTTPConnection('proxy',8080,timeout=8);"
         "c.request('GET','/api/health',headers={'Host':'127.0.0.1'});"
-        "d=json.load(c.getresponse());print(d['status'],"
+        "d=json.load(c.getresponse());"
+        "c.request('GET','/portal/connect',headers={'Host':'127.0.0.1'});"
+        "r=c.getresponse();from urllib.parse import urlsplit;"
+        "print(state,r.status,urlsplit(r.getheader('Location','')).path,d['status'],"
         "d['deployment']['frontend_revision'],d['deployment']['backend_revision'])"
     )
     # Nginx can retain the previous upstream address for ten seconds.
-    expected = "healthy " + revisions["frontend"] + " " + revisions["api"][:12]
+    expected = (
+        "complete 307 /portal/login healthy " + revisions["frontend"] + " " + revisions["api"][:12]
+    )
     for attempt in range(5):
         if attempt:
             time.sleep(3)
@@ -397,7 +440,7 @@ def switch(config, names, original):
                 return
         except subprocess.CalledProcessError:
             continue
-    raise Stop("代理健康或版本检查失败")
+    raise Stop("代理健康、Portal 登录跳转或版本检查失败")
 
 
 def apply(config, target, original):
@@ -417,6 +460,7 @@ def apply(config, target, original):
             == target[k],
             "目标镜像版本不符",
         )
+    check_schema(target)
     if "api" in names:
         idle()
     print("update", *names)

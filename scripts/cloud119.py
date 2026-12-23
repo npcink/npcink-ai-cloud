@@ -18,7 +18,7 @@ else:
     from dev119 import git, transport
 
 PATHS = {
-    "api": ["app"],
+    "api": ["app", ops.MIGRATION],
     "frontend": [
         "frontend/src",
         "frontend/public",
@@ -86,6 +86,10 @@ def check_source(head, current, *, preparing=False):
             raise ValueError("版本格式不符")
         git("merge-base", "--is-ancestor", prev, head)
     fixed = git("diff", "--name-only", ops.BASE, head, "--", *FIXED)
+    if not preparing and fixed == (PROXY + "\n" + ops.MIGRATION + "\n").encode():
+        if hashlib.sha256(git("show", head + ":" + ops.MIGRATION)).hexdigest() != ops.MIGRATION_SHA:
+            raise ValueError("0097 迁移文件与审核版本不符")
+        fixed = (PROXY + "\n").encode()
     if preparing:
         if fixed != (PROXY + "\n").encode():
             raise ValueError("专项准备只允许代理模板这一项固定配置变化")

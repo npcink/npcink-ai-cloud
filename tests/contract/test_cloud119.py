@@ -82,9 +82,11 @@ def test_target_and_rollback(monkeypatch, tmp_path, kind):
         op,
         "docker",
         lambda *args: (
-            args[-1][-40:]
+            op.SCHEMA
+            if "ink.npc.schema" in str(args) or "psql" in args
+            else args[-1][-40:]
             if args[0] == "image"
-            else f"healthy {versions['frontend']} {versions['api'][:12]}"
+            else f"complete 307 /portal/login healthy {versions['frontend']} {versions['api'][:12]}"
         ),
     )
     monkeypatch.setattr(op, "idle", lambda: calls.append("idle"))
@@ -111,6 +113,7 @@ def test_failure_recovers_original(monkeypatch):
         if len(seen) == 1:
             raise op.Stop("probe")
 
+    monkeypatch.setattr(op, "check_schema", lambda _: None)
     monkeypatch.setattr(op, "switch", switch)
     monkeypatch.setattr(op, "docker", lambda *args: args[-1][-40:])
     target = {**CURRENT, "frontend": HEAD}
@@ -418,3 +421,82 @@ def test_proxy_preparation_only_removes_adoption(monkeypatch):
     files[HEAD] = new.replace(b"|agent-feedback", b"")
     with pytest.raises(ValueError, match="代理模板"):
         cli.proxy_delta(HEAD, op.PRE_CUTOVER)
+
+
+@pytest.mark.parametrize(
+    "label,db",
+    [
+        ("", "20261222_0097"),
+        ("20261220_0096", op.SCHEMA),
+        (op.SCHEMA, "20261220_0096"),
+        (op.SCHEMA, op.SCHEMA + "\nother"),
+    ],
+)
+def test_schema_drift_blocks_before_switch(monkeypatch, label, db):
+    def docker(*args):
+        if "psql" in args:
+            return db
+        return label if "ink.npc.schema" in str(args) else args[-1][-40:]
+
+    monkeypatch.setattr(op, "docker", docker)
+    monkeypatch.setattr(op, "switch", lambda *_: pytest.fail("changed live config"))
+    with pytest.raises(op.Stop, match="迁移头"):
+        op.apply(config(), {**CURRENT, "api": HEAD}, {})
+
+
+def test_health_alone_is_not_readiness(monkeypatch):
+    monkeypatch.setattr(op, "write", lambda *_: None)
+    monkeypatch.setattr(op, "compose", lambda *_: None)
+    monkeypatch.setattr(op, "snapshot", lambda _: (CURRENT, {}))
+    monkeypatch.setattr(op.time, "sleep", lambda _: None)
+
+    def docker(*args):
+        assert "/portal/connect" in args[-1]
+        return f"complete 503  healthy {op.BASE} {op.BASE[:12]}"
+
+    monkeypatch.setattr(op, "docker", docker)
+    with pytest.raises(op.Stop, match="Portal"):
+        op.switch(config(), [], {})
+
+
+def test_only_reviewed_migration_allowed():
+    for data in [(cli.Path(cli.__file__).parents[1] / op.MIGRATION).read_bytes(), b"changed"]:
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w:gz") as archive:
+            for parent in ("migrations/", "migrations/versions/"):
+                directory = tarfile.TarInfo(parent)
+                directory.type = tarfile.DIRTYPE
+                archive.addfile(directory)
+            f = tarfile.TarInfo(op.MIGRATION)
+            f.size = len(data)
+            archive.addfile(f, io.BytesIO(data))
+        if data == b"changed":
+            with pytest.raises(op.Stop):
+                op.validate_archive(out.getvalue(), "api")
+        else:
+            op.validate_archive(out.getvalue(), "api")
+
+
+@pytest.mark.parametrize("bad", ["none", "content", "extra"])
+def test_exact_schema_delta_triggers_api_build(monkeypatch, bad):
+    migration = (cli.Path(cli.__file__).parents[1] / op.MIGRATION).read_bytes()
+
+    def git(*args):
+        if args[0] == "diff" and cli.PROXY in args:
+            extra = "migrations/extra.py\n" if bad == "extra" else ""
+            return f"{cli.PROXY}\n{op.MIGRATION}\n{extra}".encode()
+        if args[0] == "show":
+            if args[1].endswith(op.MIGRATION):
+                return b"changed" if bad == "content" else migration
+            return b"{}"
+        if args[0] == "diff" and op.MIGRATION in args:
+            return op.MIGRATION.encode()
+        return b""
+
+    monkeypatch.setattr(cli, "git", git)
+    monkeypatch.setattr(cli, "require_paired_templates", lambda *_: None)
+    if bad == "none":
+        assert cli.check_source(HEAD, CURRENT) == ["api"]
+    else:
+        with pytest.raises(ValueError, match="迁移"):
+            cli.check_source(HEAD, CURRENT)
