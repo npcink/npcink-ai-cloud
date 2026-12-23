@@ -475,3 +475,28 @@ def test_only_reviewed_migration_allowed():
                 op.validate_archive(out.getvalue(), "api")
         else:
             op.validate_archive(out.getvalue(), "api")
+
+
+@pytest.mark.parametrize("bad", ["none", "content", "extra"])
+def test_exact_schema_delta_triggers_api_build(monkeypatch, bad):
+    migration = (cli.Path(cli.__file__).parents[1] / op.MIGRATION).read_bytes()
+
+    def git(*args):
+        if args[0] == "diff" and cli.PROXY in args:
+            extra = "migrations/extra.py\n" if bad == "extra" else ""
+            return f"{cli.PROXY}\n{op.MIGRATION}\n{extra}".encode()
+        if args[0] == "show":
+            if args[1].endswith(op.MIGRATION):
+                return b"changed" if bad == "content" else migration
+            return b"{}"
+        if args[0] == "diff" and op.MIGRATION in args:
+            return op.MIGRATION.encode()
+        return b""
+
+    monkeypatch.setattr(cli, "git", git)
+    monkeypatch.setattr(cli, "require_paired_templates", lambda *_: None)
+    if bad == "none":
+        assert cli.check_source(HEAD, CURRENT) == ["api"]
+    else:
+        with pytest.raises(ValueError, match="迁移"):
+            cli.check_source(HEAD, CURRENT)
