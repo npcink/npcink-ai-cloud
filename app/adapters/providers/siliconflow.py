@@ -28,7 +28,13 @@ from app.domain.site_knowledge.vector_profile_contract import RERANK_MODEL, VL_D
 def _direct_pool(pid: int) -> httpx.HTTPTransport:
     # Never borrow sockets opened by a parent worker.
     pool = httpx.HTTPTransport(trust_env=False, retries=0)
-    atexit.register(pool.close)
+
+    def close_owned_pool() -> None:
+        # A forked child inherits callbacks, but not the threads owning parent locks.
+        if os.getpid() == pid:
+            pool.close()
+
+    atexit.register(close_owned_pool)
     return pool
 
 

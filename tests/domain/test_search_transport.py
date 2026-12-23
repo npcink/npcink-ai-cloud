@@ -71,3 +71,18 @@ def test_pool_creation_is_serial_but_requests_overlap(monkeypatch: pytest.Monkey
             200,
             200,
         ]
+
+
+def test_inherited_exit_callback_never_closes_parent_pool(monkeypatch: pytest.MonkeyPatch) -> None:
+    callbacks = []
+    closed = []
+    monkeypatch.setattr(sf.atexit, "register", callbacks.append)
+    monkeypatch.setattr(httpx.HTTPTransport, "close", lambda pool: closed.append(pool))
+    owner = os.getpid()
+    pool = sf._direct_pool.__wrapped__(owner)
+    with monkeypatch.context() as child:
+        child.setattr(sf.os, "getpid", lambda: owner + 1)
+        callbacks[-1]()
+        assert closed == []
+    callbacks[-1]()
+    assert closed == [pool]
