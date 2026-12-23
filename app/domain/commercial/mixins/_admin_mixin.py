@@ -2133,6 +2133,11 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
         }
 
     def get_admin_account_quota_summary(self, account_id: str) -> dict[str, object]:
+        return self._account_quota_summary(account_id, public_only=False)
+
+    def _account_quota_summary(
+        self, account_id: str, *, public_only: bool,
+    ) -> dict[str, object]:
         now = self.now_factory()
         with get_session(self.database_url) as session:
             lifecycle_repository = CommercialSubscriptionLifecycleRepository(session)
@@ -2179,13 +2184,6 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
                 primary_subscription,
                 now,
             )
-            meter_events = cast(Any, self)._list_account_period_meter_events(
-                usage_repository,
-                account_id=account_id,
-                subscription=primary_subscription,
-                period_start_at=period_start_at,
-                period_end_at=period_end_at,
-            )
             credit_ledger_entries = credit_repository.list_credit_ledger_entries(
                 account_ids=[account_id],
                 subscription_id=(
@@ -2206,50 +2204,64 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
                 account_id=account_id,
                 now=now,
             )
+            # Only ledger-less accounts need usage-based estimates on the public path.
+            meter_events = []
+            if not public_only or not credit_ledger_entries:
+                meter_events = cast(Any, self)._list_account_period_meter_events(
+                    usage_repository,
+                    account_id=account_id,
+                    subscription=primary_subscription,
+                    period_start_at=period_start_at,
+                    period_end_at=period_end_at,
+                )
+            if not credit_ledger_entries:
+                knowledge_index_usage = (
+                    runtime_knowledge_queries.summarize_site_knowledge_index_usage(
+                        account_id=account_id,
+                        subscription_id=(
+                            primary_subscription.subscription_id
+                            if primary_subscription is not None
+                            else None
+                        ),
+                        since=period_start_at,
+                        until=period_end_at,
+                    )
+                )
             totals = cast(Any, self)._aggregate_meter_events(meter_events)
             budgets = cast(Any, self)._resolve_effective_subscription_budgets(
                 plan_version=plan_version,
                 subscription=primary_subscription,
             )
-            policy = cast(Any, self)._normalize_commercial_policy(
-                getattr(plan_version, "policy_json", None)
-            )
-            budget_state = cast(Any, self)._build_budget_policy_state(
-                repository=decision_repository,
-                subscription=primary_subscription,
-                policy=policy,
-                budgets=budgets,
-                totals=totals,
-                period_start_at=period_start_at,
-            )
-            active_key_counts = site_key_repository.count_site_keys_by_site(
-                site_ids=site_ids,
-                statuses=[SITE_API_KEY_STATUS_ACTIVE],
-            )
-            interactive_runs_by_site = runtime_knowledge_queries.count_active_runs_by_site(
-                site_ids=site_ids,
-                execution_patterns=("inline",),
-            )
-            background_runs_by_site = runtime_knowledge_queries.count_active_runs_by_site(
-                site_ids=site_ids,
-                execution_patterns=("step_offload", "whole_run_offload"),
-            )
+            if not public_only:
+                policy = cast(Any, self)._normalize_commercial_policy(
+                    getattr(plan_version, "policy_json", None)
+                )
+                budget_state = cast(Any, self)._build_budget_policy_state(
+                    repository=decision_repository,
+                    subscription=primary_subscription,
+                    policy=policy,
+                    budgets=budgets,
+                    totals=totals,
+                    period_start_at=period_start_at,
+                )
+                active_key_counts = site_key_repository.count_site_keys_by_site(
+                    site_ids=site_ids,
+                    statuses=[SITE_API_KEY_STATUS_ACTIVE],
+                )
+                interactive_runs_by_site = runtime_knowledge_queries.count_active_runs_by_site(
+                    site_ids=site_ids,
+                    execution_patterns=("inline",),
+                )
+                background_runs_by_site = runtime_knowledge_queries.count_active_runs_by_site(
+                    site_ids=site_ids,
+                    execution_patterns=("step_offload", "whole_run_offload"),
+                )
+                batch_limits = cast(Any, self)._resolve_runtime_batch_limits(
+                    snapshot=None,
+                    plan_version=plan_version,
+                )
             knowledge_counts = runtime_knowledge_queries.summarize_site_knowledge_current_counts(
                 site_ids=account_site_repository.knowledge_storage_ids(account_id)
-            )
-            knowledge_index_usage = runtime_knowledge_queries.summarize_site_knowledge_index_usage(
-                account_id=account_id,
-                subscription_id=(
-                    primary_subscription.subscription_id
-                    if primary_subscription is not None
-                    else None
-                ),
-                since=period_start_at,
-                until=period_end_at,
-            )
-            batch_limits = cast(Any, self)._resolve_runtime_batch_limits(
-                snapshot=None,
-                plan_version=plan_version,
             )
             session.commit()
 
@@ -2258,14 +2270,15 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
         active_site_count = sum(
             1 for site in sites if str(getattr(site, "status", "") or "") == SITE_STATUS_ACTIVE
         )
-        active_key_site_count = sum(
-            1 for site_id in site_ids if int(active_key_counts.get(site_id, 0) or 0) > 0
-        )
-        active_run_count = sum(
-            int(value or 0)
-            for runs_by_site in (interactive_runs_by_site, background_runs_by_site)
-            for value in runs_by_site.values()
-        )
+        if not public_only:
+            active_key_site_count = sum(
+                1 for site_id in site_ids if int(active_key_counts.get(site_id, 0) or 0) > 0
+            )
+            active_run_count = sum(
+                int(value or 0)
+                for runs_by_site in (interactive_runs_by_site, background_runs_by_site)
+                for value in runs_by_site.values()
+            )
         indexed_total_document_count = sum(
             int(item.get("documents") or 0) for item in knowledge_counts.values()
         )
@@ -2283,14 +2296,15 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
             plan_version=plan_version,
             subscription=primary_subscription,
         )
-        concurrency = service._normalize_concurrency(
-            getattr(plan_version, "concurrency_json", None)
-        )
-        active_run_capacity = (
-            service._coerce_int(concurrency.get("max_active_runs"))
-            * active_site_count
-            * 2
-        )
+        if not public_only:
+            concurrency = service._normalize_concurrency(
+                getattr(plan_version, "concurrency_json", None)
+            )
+            active_run_capacity = (
+                service._coerce_int(concurrency.get("max_active_runs"))
+                * active_site_count
+                * 2
+            )
         vector_document_limit = cast(Any, self)._resolve_account_vector_documents_limit(
             snapshot=None,
             plan_version=plan_version,
@@ -2358,28 +2372,30 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
                 limit=site_limit,
                 unit="site",
             ),
-            self._quota_metric(
-                key="active_api_key_sites",
-                label="Sites with active API keys",
-                used=active_key_site_count,
-                limit=site_count,
-                unit="site",
-                status="ok" if active_key_site_count >= site_count else "limited",
-            ),
-            self._quota_metric(
-                key="concurrent_runs",
-                label="Concurrent runs",
-                used=active_run_count,
-                limit=active_run_capacity,
-                unit="run",
-            ),
-            self._quota_metric(
-                key="batch_items",
-                label="Batch items per request",
-                used=0,
-                limit=service._coerce_int(batch_limits.get("max_batch_items")),
-                unit="item",
-            ),
+            *([] if public_only else [
+                self._quota_metric(
+                    key="active_api_key_sites",
+                    label="Sites with active API keys",
+                    used=active_key_site_count,
+                    limit=site_count,
+                    unit="site",
+                    status="ok" if active_key_site_count >= site_count else "limited",
+                ),
+                self._quota_metric(
+                    key="concurrent_runs",
+                    label="Concurrent runs",
+                    used=active_run_count,
+                    limit=active_run_capacity,
+                    unit="run",
+                ),
+                self._quota_metric(
+                    key="batch_items",
+                    label="Batch items per request",
+                    used=0,
+                    limit=service._coerce_int(batch_limits.get("max_batch_items")),
+                    unit="item",
+                ),
+            ]),
             self._quota_metric(
                 key="vector_documents",
                 label="Vector indexed articles",
@@ -2423,7 +2439,7 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
                 unit="chunk",
             ),
         ]
-        internal_limits = [
+        internal_limits = [] if public_only else [
             self._quota_metric(
                 key="tokens",
                 label="Tokens",
@@ -2507,8 +2523,8 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
             "breakdown": credit_breakdown,
             "ai_credit_ledger_summary": ai_credit_ledger_summary,
             "totals": totals,
-            "budget_state": budget_state,
-            "coverage": {
+            "budget_state": {} if public_only else budget_state,
+            "coverage": {} if public_only else {
                 "site_count": site_count,
                 "active_site_count": active_site_count,
                 "active_key_site_count": active_key_site_count,
@@ -2831,7 +2847,7 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
         }
 
     def get_portal_account_quota_summary(self, account_id: str) -> dict[str, object]:
-        summary = self.get_admin_account_quota_summary(account_id)
+        summary = self._account_quota_summary(account_id, public_only=True)
         raw_breakdown = summary.get("breakdown")
         breakdown: list[object] = raw_breakdown if isinstance(raw_breakdown, list) else []
         raw_credit = summary.get("ai_credits")

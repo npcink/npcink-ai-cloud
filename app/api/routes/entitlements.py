@@ -265,7 +265,9 @@ async def get_current_entitlement(
         )
 
     try:
-        policy = get_commercial_service(request).inspect_commercial_policy(auth.site_id)
+        policy = get_commercial_service(request).inspect_commercial_policy(
+            auth.site_id, entitlement_only=True
+        )
     except CommercialServiceError as error:
         return _error_response(
             request,

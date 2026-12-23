@@ -328,6 +328,7 @@ def test_admin_cross_domain_flows_use_explicit_transaction_and_query_owners() ->
     selected_methods = {
         "get_admin_account",
         "get_admin_account_quota_summary",
+        "_account_quota_summary",
     }
     methods = {
         node.name: node
