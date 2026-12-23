@@ -1,5 +1,7 @@
 # Article language review runtime v1
 
+> v1 为历史实现。当前开发契约为 v2，三仓配套，见[职责调整归档](engineering/runtime-simplification.md)（2026-12-23）。
+
 For the compatible logic/risk extension candidate, see [context runtime](article-review-context-runtime-v1.md). The language-only behavior below remains the compatibility baseline.
 
 Historical source checkpoint, 2026-10-30. Cloud backend only; not merged or

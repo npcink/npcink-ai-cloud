@@ -95,7 +95,6 @@ def summarize_provider_runtime_evidence(
         "lanes": lanes[: max(1, lane_limit)],
         "lanes_total": len(lanes),
         "lanes_truncated": len(lanes) > max(1, lane_limit),
-        "decision_support": _build_decision_support(summary),
         "boundary": {
             "surface": "internal_operator_runtime_evidence",
             "cloud_role": "runtime_detail",
@@ -319,46 +318,6 @@ def _cache_monetary_status(
     if cache_cost_modes and all(mode in _EXPLICIT_CACHE_COST_MODES for mode in cache_cost_modes):
         return "confirmed"
     return "blocked_unknown_cost_mode"
-
-
-def _build_decision_support(summary: dict[str, object]) -> dict[str, object]:
-    cache = _dict(summary.get("cache"))
-    cost = _dict(summary.get("cost"))
-    preflight = _dict(summary.get("context_preflight"))
-    metering = _dict(summary.get("metering"))
-    reason_codes: list[str] = []
-    if (_nonnegative_int(summary.get("evidence_records_total")) or 0) == 0:
-        reason_codes.append("provider_evidence.no_records")
-    if float(metering.get("completeness_ratio") or 0.0) < 1.0:
-        reason_codes.append("provider_evidence.metering_incomplete")
-    if int(cache.get("read_records") or 0) == 0:
-        reason_codes.append("provider_evidence.cache_read_not_observed")
-    monetary_status = str(cost.get("cache_monetary_evidence_status") or "")
-    if monetary_status.startswith("blocked_"):
-        reason_codes.append("provider_evidence.cache_cost_unconfirmed")
-    if (
-        int(preflight.get("accepted_records") or 0) == 0
-        and int(preflight.get("rejected_records") or 0) == 0
-    ):
-        reason_codes.append("provider_evidence.context_metadata_missing")
-    if int(preflight.get("rejected_usage_violation_records") or 0) > 0:
-        reason_codes.append("provider_evidence.preflight_usage_violation")
-    if int(preflight.get("rejected_usage_unknown_records") or 0) > 0:
-        reason_codes.append("provider_evidence.preflight_usage_unknown")
-    return {
-        "cache_runtime_evidence_status": (
-            "observed" if int(cache.get("read_records") or 0) > 0 else "not_observed"
-        ),
-        "cache_monetary_evidence_status": monetary_status,
-        "context_preflight_evidence_status": (
-            "observed"
-            if int(preflight.get("accepted_records") or 0) > 0
-            or int(preflight.get("rejected_records") or 0) > 0
-            else "not_observed"
-        ),
-        "reason_codes": reason_codes,
-        "thresholds_are_external_acceptance_policy": True,
-    }
 
 
 def _dict(value: object) -> dict[str, Any]:

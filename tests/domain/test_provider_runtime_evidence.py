@@ -131,13 +131,7 @@ def test_provider_runtime_evidence_summarizes_cache_cost_and_preflight_truth() -
     assert summary["context_preflight"]["false_rejects_observable"] is False
     assert summary["context_preflight"]["calibration"]["sample_count"] == 2
     assert summary["context_preflight"]["calibration"]["underestimated_records"] == 1
-    assert result["decision_support"] == {
-        "cache_runtime_evidence_status": "observed",
-        "cache_monetary_evidence_status": "blocked_missing_explicit_cache_rates",
-        "context_preflight_evidence_status": "observed",
-        "reason_codes": ["provider_evidence.cache_cost_unconfirmed"],
-        "thresholds_are_external_acceptance_policy": True,
-    }
+    assert "decision_support" not in result
     assert result["boundary"]["read_only"] is True
     assert result["boundary"]["contains_prompt_or_result_payloads"] is False
 

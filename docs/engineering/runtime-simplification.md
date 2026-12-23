@@ -451,3 +451,39 @@ P14（基线 `a3c0ce90`，Toolbox 审查 `0ec5c5f`）：将上述固定双图收
 **离线回填（跟进 #1631）**：校验普通 `wordpress_public_text_bytes.v3` 与已绑定原生文章文本后，按规范 JSON `[标题, 正文]` 计算内容版本，摘要不重复入块。旧普通 v1/v2 保留旧算法；原生下次投递重算版本，不批量改库。内容版本不代表来源完整性，禁止用旧补录流程按相同前缀替换 v3 证据或冒用新 URL。模拟远程文章首次、仅改链接、仅改分类、更改标题的累计向量请求为 1/1/1/2，SQL 元数据随投递更新；不推断页面或跨空间也免计费。7 组 PHP → Cloud 对照通过：短文、转义教程及隐藏节点正文/版本/分块一致，超限中文、ASCII 明确区分，密码不发，页面仅普通。相关四套测试 508 通过，私有预算 PostgreSQL 未配置跳过 1 项，Ruff 和 mypy 通过。无现场部署、付费或索引迁移。原生仍缺 URL、修改时间、完整性证据，不能用作公开问答授权或完整来源；先部署读取端，禁止单独切换发送端。
 
 **审查 F1**：标题 `判断 a<b` 与正文 `若 x > 1` 不应跨字段组合成标签。分别校验，拼接有歧义时转义标题中的开角符；普通 post/page 与原生 post 均覆盖正例、真实标签及隐藏短代码拒收，反例使用匹配的字节与字符计数。
+
+## 2026-12-23 文章审阅 v2：职责调整归档（实施前）
+
+基线 Cloud 6aa041fd、Addon dc9911a、Toolbox 2e068de5。原发布前检查由
+Rest_Editor_Content_Support 经 Addon normalize_toolbox_article_review_request
+签名到 `/v1/runtime/execute`，Cloud `article_review/contract.py` v1 持有两份提示词，
+按 kind 分类、审核跨度、生成严重度与操作策略，Toolbox 又按原文、类别和跨度复核。
+无外部用户，决定删除重复实现而非停用审阅。通用文本调用不能替代现有的快照定位和隔离策略。
+
+计划：Toolbox PHP 固定生成指令（非 REST 入参），Addon 校验、签名，不解释业务。
+`article_review_cloud_request.v2` 哈希绑定 [版本,语言,checks,instruction,块三元组列表]，
+指令最多 4096 UTF-8 字节。扩展模型输出每条声明 check，纯语言保持原模型格式。
+Cloud 保留严格 JSON、所选类别覆盖、UTF-16 引文定位和资源限制；
+`article_review_cloud_result.v2` 不再赋予 id、严重度、不确定性或操作权限。
+Toolbox 判定类别、语境和证据充分性并生成原只读报告；不搜索、改稿、保存或发布。
+保持 wp-ai.editorial、pii/no_store、30 秒、零重试、禁回退和既有预算计费。
+
+验证计划：离线三仓往返、单项和组合、错版/伪造/拒绝、无写入与脱敏测试。
+经另行授权后同窗按 Cloud → Addon → Toolbox 切换，错版仅审阅不可用，本地检查继续；
+不做双读。若错判、外发或计费异常，停用调用并反序整组还原上述基线对应变更，
+仅凭真实任务失败或上游协议变化重开，不从历史 v1 文档复原第二份提示词。
+
+同批独立诊断减法：`provider_evidence.py` 的 `_build_decision_support` 从已有汇总再推断状态，
+本地空样本复现 no_records 同时报 metering_incomplete 等；仓内及联调仓未见业务消费者。
+拟删 `decision_support`，保留内部 provider-evidence/summary 鉴权、范围、截断、lane、
+缓存报价、预检和计量事实供本地 AI 判断。验证零样本和非空契约；若有必需消费者再评估，
+可独立恢复该函数和字段。防滥用及供应商刷新有操作调用方，不在此范围。
+
+### v2 本地实施回填（归档 70133b69 后）
+
+已移除两份 Cloud 指令、kind 对照表、跨段/语境业务判断、展示字段和 `decision_support`；
+内部汇总 revision m2，非 Admin 新读面。Cloud 仅校验有界标签、已请求且未拒绝的类别、
+状态配对与逐字引用，错误引文只降级对应类别。Toolbox 复核语义和原文后才能展示。
+本机定向 pytest 185 通过、8 跳过，含签名、无存储、计量、旧版拒绝、空样本契约和健康检查；
+Ruff/mypy 通过。三仓 `article-review-cross-repo-contract.py --extended` 六例通过。
+未在共享站切换，未证明真实模型遵守新增 check 字段或完成人工验收。
