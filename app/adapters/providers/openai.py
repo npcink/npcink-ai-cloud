@@ -708,6 +708,9 @@ class OpenAIProviderAdapter:
                 extensions=streamed_response.extensions,
             )
 
+    def _request_transport(self, endpoint_variant: str) -> httpx.BaseTransport | None:
+        return self.transport
+
     def _build_client(self, request_timeout_ms: int, endpoint_variant: str = "") -> httpx.Client:
         timeout_seconds = min(
             max(request_timeout_ms / 1000, 0.001),
@@ -727,7 +730,7 @@ class OpenAIProviderAdapter:
             base_url=base_url,
             headers=headers,
             timeout=timeout_seconds,
-            transport=self.transport,
+            transport=self._request_transport(endpoint_variant),
             trust_env=not (
                 (
                     endpoint_variant == "ollama_embeddings"
