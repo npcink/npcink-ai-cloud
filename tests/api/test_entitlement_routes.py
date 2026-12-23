@@ -115,42 +115,7 @@ def test_current_entitlement_returns_site_scoped_public_contract(tmp_path: Path)
         "max_batch_items": 15,
         "execution_tiers": ["cloud"],
     }
-    assert data["entitlement"]["pro_cloud_runtime"] == {
-        "contract_version": "pro-cloud-runtime-entitlement-v1",
-        "feature_id": "nightly_site_inspection",
-        "available": False,
-        "availability_state": "paused",
-        "execution_pattern": "whole_run_offload",
-        "meter_key": "ai_credits",
-        "limit_enforced": False,
-        "max_nightly_inspection_runs_per_period": 0,
-        "used_nightly_inspection_runs": 0,
-        "remaining_nightly_inspection_runs": 0,
-        "quota_exhausted": False,
-        "max_batch_items": 15,
-        "result_retention_days": 14,
-        "payload_modes": ["metadata_only", "excerpt"],
-        "cloud_role": "runtime_detail",
-        "local_truth": {
-            "schedule_owner": "wordpress_wp_cron_or_local_runtime",
-            "runtime_owner": "npcink-local-automation-runtime",
-            "final_write_path": "core_proposal_required",
-            "direct_wordpress_write": False,
-        },
-        "contract_reuse": {
-            "cloud_role": "runtime_detail",
-            "toolbox_role": "product_surface",
-            "core_role": "proposal_handoff",
-            "adapter_role": "execution_profiles",
-            "toolkit_role": "ability_contracts",
-            "addon_role": "signed_transport",
-            "adds_registry": False,
-            "adds_scheduler_truth": False,
-            "adds_approval_store": False,
-            "adds_queue": False,
-            "adds_write_executor": False,
-        },
-    }
+    assert "pro_cloud_runtime" not in data["entitlement"]
     ai_credit_usage_detail = data["quota_summary"]["ai_credit_usage_detail"]
     assert ai_credit_usage_detail["default_visibility"] == "cloud_portal_only"
     assert ai_credit_usage_detail["local_addon_policy"] == "summary_and_link_only"
@@ -302,7 +267,7 @@ def test_current_entitlement_uses_gross_consumption_for_ai_credit_summary(
     dispose_engine(database_url)
 
 
-def test_current_entitlement_returns_pro_cloud_runtime_usage_detail(
+def test_current_entitlement_ignores_legacy_inspection_usage(
     tmp_path: Path,
 ) -> None:
     database_url, client = _build_client(tmp_path)
@@ -357,31 +322,12 @@ def test_current_entitlement_returns_pro_cloud_runtime_usage_detail(
     )
 
     assert response.status_code == 200
-    pro_runtime = response.json()["data"]["entitlement"]["pro_cloud_runtime"]
-    assert pro_runtime["available"] is False
-    assert pro_runtime["availability_state"] == "paused"
-    assert pro_runtime["meter_key"] == "ai_credits"
-    assert pro_runtime["limit_enforced"] is False
-    assert pro_runtime["max_nightly_inspection_runs_per_period"] == 3
-    assert pro_runtime["used_nightly_inspection_runs"] == 1
-    assert pro_runtime["remaining_nightly_inspection_runs"] == 0
-    assert pro_runtime["quota_exhausted"] is False
-    assert pro_runtime["max_batch_items"] == 25
-    assert pro_runtime["result_retention_days"] == 21
-    assert pro_runtime["payload_modes"] == ["metadata_only"]
-    assert pro_runtime["contract_reuse"] == {
-        "cloud_role": "runtime_detail",
-        "toolbox_role": "product_surface",
-        "core_role": "proposal_handoff",
-        "adapter_role": "execution_profiles",
-        "toolkit_role": "ability_contracts",
-        "addon_role": "signed_transport",
-        "adds_registry": False,
-        "adds_scheduler_truth": False,
-        "adds_approval_store": False,
-        "adds_queue": False,
-        "adds_write_executor": False,
-    }
+    entitlement = response.json()["data"]["entitlement"]
+    assert "pro_cloud_runtime" not in entitlement
+    assert entitlement["hosted_runtime_quota"]["max_batch_items"] == 25
+    with get_session(database_url) as session:
+        history = CommercialRepository(session).list_usage_meter_events("site_alpha")
+        assert any(row.dedupe_key == "run:nightly-used-001:runs" for row in history)
 
     dispose_engine(database_url)
 

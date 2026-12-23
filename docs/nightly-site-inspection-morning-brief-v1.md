@@ -1,6 +1,6 @@
 # Nightly Intelligence / Morning Brief v1
 
-Status: active planning contract
+Status: historical. [Inspection retirement and recovery criteria](inspection-retirement-2026-12-23.md) supersede nightly scheduling and quota examples. Shared runtime and refusal safeguards remain.
 
 Date: 2026-06-15
 

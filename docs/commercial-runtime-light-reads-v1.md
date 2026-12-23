@@ -9,20 +9,16 @@ needed by their existing calculations. Administrative and billing detail
 readers continue to return full rows. This changes no public API, schema,
 entitlement policy, transaction boundary, runtime ownership, or callback owner.
 
-`CommercialUsageQueries.list_runtime_usage_facts` loads the primary key plus
-`meter_key`, `ability_family`, `execution_kind`, and `quantity`.
+The inspection-only period event query was [removed](inspection-retirement-2026-12-23.md).
 `CommercialCreditLedgerQueries.list_runtime_credit_facts` loads the primary
-key plus `source_type` and `ai_credit_delta`. Large `payload_json` and
-`metadata_json` values are excluded from these SELECT lists. Deferred-column
+key plus `source_type` and `ai_credit_delta`. Large `metadata_json` values are excluded. Deferred-column
 access raises rather than silently issuing per-row queries. Consumers needing
 full detail must use the existing full reader.
 
 ## Invariants
 
-- Site/account, subscription, inclusive period boundaries, event types, and
+- Account, subscription, inclusive period boundaries, event types, and
   descending timestamp/primary-key ordering match the previous readers.
-- Nightly usage still truncates each qualifying quantity with `int(float(...))`
-  before adding. There is no SQL SUM or extra SQL nightly-only predicate.
 - Package credits still skip purchase/refund sources, accumulate floats in
   the original order, and round the result to six decimal places.
 - The ORM identity map remains authoritative for attributes already loaded in
@@ -41,7 +37,7 @@ full detail must use the existing full reader.
 
 `tests/domain/test_commercial_runtime_light_reads.py` compares the full and
 light readers, inclusive boundaries, tied-row ordering, cancellation-sensitive
-float addition, fractional nightly quantities, deferred JSON, identity-map
+float addition, deferred JSON, identity-map
 changes, unflushed inserts, flushed evidence, and rollback. Existing commercial
 quota/paid-allocation and runtime transaction tests cover the consuming paths.
 

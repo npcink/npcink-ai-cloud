@@ -85,40 +85,6 @@ An entitlement snapshot must express these fields only for the v1 contract:
     "max_active_runs": 0,
     "max_batch_items": 0,
     "execution_tiers": ["cloud"]
-  },
-  "pro_cloud_runtime": {
-    "contract_version": "pro-cloud-runtime-entitlement-v1",
-    "feature_id": "nightly_site_inspection",
-    "execution_pattern": "whole_run_offload",
-    "meter_key": "ai_credits",
-    "limit_enforced": false,
-    "max_nightly_inspection_runs_per_period": 0,
-    "used_nightly_inspection_runs": 7,
-    "remaining_nightly_inspection_runs": 0,
-    "quota_exhausted": false,
-    "max_batch_items": 25,
-    "result_retention_days": 21,
-    "payload_modes": ["metadata_only", "excerpt"],
-    "cloud_role": "runtime_detail",
-    "local_truth": {
-      "schedule_owner": "wordpress_wp_cron_or_local_runtime",
-      "runtime_owner": "npcink-local-automation-runtime",
-      "final_write_path": "core_proposal_required",
-      "direct_wordpress_write": false
-    },
-    "contract_reuse": {
-      "cloud_role": "runtime_detail",
-      "toolbox_role": "product_surface",
-      "core_role": "proposal_handoff",
-      "adapter_role": "execution_profiles",
-      "toolkit_role": "ability_contracts",
-      "addon_role": "signed_transport",
-      "adds_registry": false,
-      "adds_scheduler_truth": false,
-      "adds_approval_store": false,
-      "adds_queue": false,
-      "adds_write_executor": false
-    }
   }
 }
 ```
@@ -137,16 +103,7 @@ Field rules:
   while requests within the same pool still share the configured limit. An
   account-level Admin summary reports the combined use and combined capacity
   across both pools and all active sites.
-- `pro_cloud_runtime` is a read-only detail surface for Toolbox Pro controls. It
-  reports Nightly Site Inspection quota, usage, remaining count, batch item cap,
-  result-retention guidance, and payload modes. It does not create a Cloud
-  scheduler, local write permission, or second approval truth.
-- `pro_cloud_runtime.contract_reuse` is a read-only boundary projection. It
-  states that Cloud owns runtime/detail, Toolbox owns product surface, Core owns
-  proposal handoff, Adapter owns execution profiles, Toolkit owns ability
-  contracts, and Cloud Addon owns signed transport. It must keep
-  `adds_registry`, `adds_scheduler_truth`, `adds_approval_store`, `adds_queue`,
-  and `adds_write_executor` false.
+- Legacy `pro_cloud_runtime` is retired; see [decision](inspection-retirement-2026-12-23.md).
 - Entitlement may restrict hosted execution, but it must not expand local
   plugin contracts, WordPress write permissions, approvals, router truth,
   prompt truth, or profile truth.
@@ -245,40 +202,6 @@ Response:
         "max_active_runs": 0,
         "max_batch_items": 25,
         "execution_tiers": ["cloud"]
-      },
-      "pro_cloud_runtime": {
-        "contract_version": "pro-cloud-runtime-entitlement-v1",
-        "feature_id": "nightly_site_inspection",
-        "execution_pattern": "whole_run_offload",
-        "meter_key": "ai_credits",
-        "limit_enforced": false,
-        "max_nightly_inspection_runs_per_period": 0,
-        "used_nightly_inspection_runs": 0,
-        "remaining_nightly_inspection_runs": 0,
-        "quota_exhausted": false,
-        "max_batch_items": 25,
-        "result_retention_days": 14,
-        "payload_modes": ["metadata_only", "excerpt"],
-        "cloud_role": "runtime_detail",
-        "local_truth": {
-          "schedule_owner": "wordpress_wp_cron_or_local_runtime",
-          "runtime_owner": "npcink-local-automation-runtime",
-          "final_write_path": "core_proposal_required",
-          "direct_wordpress_write": false
-        },
-        "contract_reuse": {
-          "cloud_role": "runtime_detail",
-          "toolbox_role": "product_surface",
-          "core_role": "proposal_handoff",
-          "adapter_role": "execution_profiles",
-          "toolkit_role": "ability_contracts",
-          "addon_role": "signed_transport",
-          "adds_registry": false,
-          "adds_scheduler_truth": false,
-          "adds_approval_store": false,
-          "adds_queue": false,
-          "adds_write_executor": false
-        }
       }
     }
   }

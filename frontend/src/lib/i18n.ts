@@ -3847,9 +3847,9 @@ export const translations: Record<Locale, TranslationMap> = {
     'admin.plan_package_alias_plus': 'Plus',
     'admin.plan_package_alias_agency': 'Agency',
     'admin.plan_usage_band_free': '300 AI credits per month.',
-    'admin.plan_usage_band_pro': '10,000 AI credits and 30 Pro Nightly Inspection runs per month.',
+    'admin.plan_usage_band_pro': '10,000 AI credits per month.',
     'admin.plan_usage_band_plus': '3,000 AI credits per month.',
-    'admin.plan_usage_band_agency': '150,000 AI credits and 150 Pro Nightly Inspection runs per month.',
+    'admin.plan_usage_band_agency': '150,000 AI credits per month.',
     'admin.plan_positioning_free':
       'Conservative single-site package with a small monthly AI credit grant and separate resource boundaries.',
     'admin.plan_positioning_pro':
@@ -10050,9 +10050,9 @@ export const translations: Record<Locale, TranslationMap> = {
     'admin.plan_package_alias_plus': 'Plus',
     'admin.plan_package_alias_agency': 'Agency',
     'admin.plan_usage_band_free': '每月 300 AI 积分。',
-    'admin.plan_usage_band_pro': '每月 10,000 AI 积分，并包含 30 次 Pro 夜间巡检。',
+    'admin.plan_usage_band_pro': '每月 10,000 AI 积分。',
     'admin.plan_usage_band_plus': '每月 3,000 AI 积分。',
-    'admin.plan_usage_band_agency': '每月 150,000 AI 积分，并包含 150 次 Pro 夜间巡检。',
+    'admin.plan_usage_band_agency': '每月 150,000 AI 积分。',
     'admin.plan_positioning_free': '保守的单站点套餐，提供少量月度 AI 积分，并保留独立资源边界。',
     'admin.plan_positioning_pro': '标准商业 Pro 套餐，用月度 AI 积分控制托管 AI 消耗，同时保留独立资源边界。',
     'admin.plan_positioning_plus': '面向已经超过 Free、但暂不需要完整 Pro 月度AI 积分余量的入门付费 Plus 套餐。',

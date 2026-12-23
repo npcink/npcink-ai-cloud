@@ -506,12 +506,6 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
             session.commit()
             raise error
 
-        meter_events = repository.list_runtime_usage_facts(
-            site_id,
-            subscription_id=subscription.subscription_id,
-            period_start_at=period_start_at,
-            period_end_at=period_end_at,
-        )
         budgets = service._resolve_effective_subscription_budgets(
             plan_version=plan_version,
             subscription=subscription,
@@ -647,11 +641,6 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
             policy_actions.append(budget_action)
             break
 
-        pro_cloud_runtime = service._build_pro_cloud_runtime_state(
-            meter_events,
-            batch_limits=batch_limits,
-        )
-
         effective_runtime_policy_overrides: dict[str, object] = {}
         for action in policy_actions:
             effective_runtime_policy_overrides = self._merge_runtime_policy_overrides(
@@ -688,7 +677,6 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
             },
             "concurrency": concurrency,
             "batch_limits": batch_limits,
-            "pro_cloud_runtime": pro_cloud_runtime,
             "policy": policy,
             "policy_actions": policy_actions,
             "runtime_policy_overrides": effective_runtime_policy_overrides,
@@ -726,7 +714,6 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
                 },
                 "concurrency": concurrency,
                 "batch_limits": batch_limits,
-                "pro_cloud_runtime": pro_cloud_runtime,
                 "active_runs": active_runs,
                 "execution_pattern": execution_pattern,
                 "policy": policy,
