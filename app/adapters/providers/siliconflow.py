@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import atexit
 import math
+import os
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from functools import lru_cache
+from threading import Lock
 from typing import Any
+from urllib.request import getproxies
 
 import httpx
 
@@ -17,6 +22,41 @@ from app.adapters.providers.compatibility import NormalizedProviderUsage, read_o
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.domain.provider_response import response_too_large
 from app.domain.site_knowledge.vector_profile_contract import RERANK_MODEL, VL_DIMENSIONS, VL_MODEL
+
+
+@lru_cache(maxsize=1)
+def _direct_pool(pid: int) -> httpx.HTTPTransport:
+    # Never borrow sockets opened by a parent worker.
+    pool = httpx.HTTPTransport(trust_env=False, retries=0)
+
+    def close_owned_pool() -> None:
+        # A forked child inherits callbacks, but not the threads owning parent locks.
+        if os.getpid() == pid:
+            pool.close()
+
+    atexit.register(close_owned_pool)
+    return pool
+
+
+_pool_lock = Lock()
+
+
+def _reset_pool_lock() -> None:
+    global _pool_lock
+    _pool_lock = Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_pool_lock)
+
+
+class _BorrowedTransport(httpx.BaseTransport):
+    # BaseTransport.close is a no-op: clients own headers/cookies, not the pool.
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        # lru_cache alone can construct several pools on simultaneous misses.
+        with _pool_lock:
+            pool = _direct_pool(os.getpid())
+        return pool.handle_request(request)
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +99,20 @@ class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
 
         return raw, norm
 
+    def _request_transport(self, endpoint_variant: str) -> httpx.BaseTransport | None:
+        if self.transport is not None or self.base_url != self.direct_image_origin:
+            return self.transport
+        if endpoint_variant == "embeddings":
+            # Explicit transports disable HTTPX environment discovery. Preserve
+            # its original behavior for proxies and custom certificate stores.
+            if getproxies().keys() - {"no"} or any(
+                os.getenv(key) for key in ("SSL_CERT_FILE", "SSL_CERT_DIR")
+            ):
+                return None
+        elif endpoint_variant not in ("media_embedding", "article_rerank"):
+            return self.transport
+        return _BorrowedTransport()
+
     def embed_media(
         self, source: str | dict[str, str]
     ) -> tuple[list[float], NormalizedProviderUsage]:
@@ -70,7 +124,8 @@ class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
             raise invalid
         try:
             with httpx.Client(
-                transport=self.transport, trust_env=False, timeout=15, follow_redirects=False
+                transport=self._request_transport("media_embedding"), trust_env=False,
+                timeout=15, follow_redirects=False,
             ) as client:
                 response = client.post(
                     self.direct_image_origin + "/embeddings",
@@ -109,7 +164,9 @@ class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
 
     def rank_articles(self, query: str, documents: list[str]) -> httpx.Response:
         """Only called after the managed reader's independent rerank budget claim."""
-        with httpx.Client(transport=self.transport, trust_env=False, timeout=0.8) as client:
+        with httpx.Client(
+            transport=self._request_transport("article_rerank"), trust_env=False, timeout=0.8
+        ) as client:
             return client.post(
                 f"{self.direct_image_origin}/rerank", headers=self._build_http_headers(),
                 follow_redirects=False, json={"model": RERANK_MODEL, "query": query,
