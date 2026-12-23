@@ -698,18 +698,34 @@ class SiteKnowledgeRepository:
         metadata = self.reference_metadata_for_post_ids(site_id=site_id, post_ids=post_ids)
         if not metadata:
             return {}
-        chunks = self.session.scalars(select(SiteKnowledgeChunk).where(
-            SiteKnowledgeChunk.site_id == site_id,
-            SiteKnowledgeChunk.post_id.in_(list(metadata)),
-            SiteKnowledgeChunk.source_type.in_(("post", "page")),
-        ))
-        for chunk in chunks:
-            source = metadata[chunk.post_id]
-            if (
-                chunk.content_hash == source["content_hash"]
-                and chunk.source_type == source["source_type"]
-            ):
-                source.setdefault("chunks", {})[chunk.chunk_index] = chunk.chunk_text
+        # Only current SQL rows may supply evidence, never document metadata or
+        # an ORM instance cached by the earlier candidate search.
+        for source in metadata.values():
+            source["chunks"] = {}
+        doc, chunk = SiteKnowledgeDocument, SiteKnowledgeChunk
+        rows = self.session.execute(
+            select(chunk.post_id, chunk.source_type, chunk.content_hash,
+                   chunk.chunk_index, chunk.chunk_text)
+            .join_from(chunk, doc, (doc.site_id == chunk.site_id)
+                       & (doc.source_type == chunk.source_type)
+                       & (doc.source_id == chunk.source_id)
+                       & (doc.content_hash == chunk.content_hash))
+            .where(
+                chunk.site_id == site_id,
+                chunk.post_id.in_(list(metadata)),
+                chunk.source_type.in_(("post", "page")),
+                chunk.source_id == chunk.post_id,
+                doc.source_id == doc.post_id,
+                chunk.post_type == chunk.source_type,
+                doc.post_type == doc.source_type,
+                chunk.post_status == "publish",
+                doc.post_status == "publish",
+            )
+        )
+        for post_id, kind, digest, index, text in rows:
+            source = metadata[post_id]
+            if digest == source["content_hash"] and kind == source["source_type"]:
+                source["chunks"][index] = text
         return metadata
 
     def last_sync_at(self, site_id: str) -> datetime | None:
