@@ -522,13 +522,12 @@ def test_saved_budget_receipt_does_not_retry_or_fall_back(
                     session.scalars(select(ProviderBudgetClaim))} == before_claims
 
 
-@pytest.mark.parametrize("image_stage", ["translation", "planner"])
 @pytest.mark.parametrize("case", ["stale-chat", "stale-ollama", "stale-host", None, {
     "unit": CNY_TEXT_PRICE_UNIT, "source": "fixture", "revision": "fixture",
     "price_input": 0, "price_output": 0,
 }], ids=["stale-chat", "stale-ollama", "stale-host", "damaged", "explicit-zero"])
 def test_image_prompt_unsafe_candidate_is_unavailable_without_dispatch(
-    tmp_path: Path, image_stage: str, case: str | dict[str, object] | None,
+    tmp_path: Path, case: str | dict[str, object] | None,
 ) -> None:
     primary = provider()
     primary.endpoint_variant = "responses"
@@ -590,27 +589,18 @@ def test_image_prompt_unsafe_candidate_is_unavailable_without_dispatch(
             run.policy_json = {**run.policy_json, IMAGE_PROMPT_ROUTE: snapshot}
             session.commit()
             repository = RuntimeRepository(session)
-            if image_stage == "translation":
-                source = {
-                    "prompt": "办公室插图",
-                    "review": {
-                        "prompt_translation_mode": "required",
-                        "source_prompt_reviewed_by_operator": True,
-                    },
-                }
-                assert service._translate_reviewed_image_prompt(
-                    run, repository=repository, input_payload=source,
-                ) == source
-                assert run.status == "failed"
-                assert run.error_code == "image_generation.prompt_translation_unavailable"
-            else:
-                assert service._build_image_source_llm_prompt_plan(
-                    run, repository=repository, input_payload={"query": "editorial room"},
-                    site_knowledge_context={},
-                ) == {
-                    "status": "unavailable", "error_code": "routing.no_candidates",
-                    "fallback": "rule_prompt_candidates", "prompt_candidates": [],
-                }
+            source = {
+                "prompt": "办公室插图",
+                "review": {
+                    "prompt_translation_mode": "required",
+                    "source_prompt_reviewed_by_operator": True,
+                },
+            }
+            assert service._translate_reviewed_image_prompt(
+                run, repository=repository, input_payload=source,
+            ) == source
+            assert run.status == "failed"
+            assert run.error_code == "image_generation.prompt_translation_unavailable"
             session.commit()
             assert not primary.attempts and not backup.attempts
             assert not list(session.scalars(select(ProviderCallRecord)))
@@ -642,7 +632,7 @@ def test_image_prompt_unsafe_candidate_is_unavailable_without_dispatch(
                     **run.policy_json,
                     IMAGE_PROMPT_ROUTE: snapshot,
                 }
-                candidate, chosen, _, _ = service._resolve_image_prompt_planner_candidate(
+                candidate, chosen, _, _ = service._resolve_image_translation_candidate(
                     run, RuntimeRepository(session)
                 )
                 assert chosen is primary and candidate.endpoint_variant == "responses"
@@ -651,9 +641,8 @@ def test_image_prompt_unsafe_candidate_is_unavailable_without_dispatch(
                 ]
 
 
-@pytest.mark.parametrize("image_stage", ["translation", "planner"])
 def test_replayed_image_prompt_stage_never_records_a_provider_call(
-    tmp_path: Path, image_stage: str,
+    tmp_path: Path,
 ) -> None:
     adapter = provider()
     adapter.before_execute = lambda _: pytest.fail("replayed image prompt dispatch")
@@ -671,7 +660,7 @@ def test_replayed_image_prompt_stage_never_records_a_provider_call(
             run.ability_name = "npcink-cloud/generate-image"
             snapshot = service._image_prompt_snapshot()
             run.policy_json = {**run.policy_json, IMAGE_PROMPT_ROUTE: snapshot}
-            candidate, chosen, _, _ = service._resolve_image_prompt_planner_candidate(
+            candidate, chosen, _, _ = service._resolve_image_translation_candidate(
                 run, RuntimeRepository(session)
             )
             assert chosen is adapter
@@ -681,7 +670,7 @@ def test_replayed_image_prompt_stage_never_records_a_provider_call(
                     **snapshot, "profile_id": old,
                 }}
                 with pytest.raises(RoutingNoCandidatesError):
-                    service._resolve_image_prompt_planner_candidate(run, RuntimeRepository(session))
+                    service._resolve_image_translation_candidate(run, RuntimeRepository(session))
             run.policy_json = {**run.policy_json, IMAGE_PROMPT_ROUTE: snapshot}
             _, seed_request = _budget_run(run.run_id)
             run.execution_kind = "image_generation"
@@ -696,28 +685,19 @@ def test_replayed_image_prompt_stage_never_records_a_provider_call(
             assert receipt and not receipt.replayed
             session.commit()
             repository = RuntimeRepository(session)
-            if image_stage == "translation":
-                source = {
-                    "prompt": "办公室插图",
-                    "review": {
-                        "prompt_translation_mode": "required",
-                        "source_prompt_reviewed_by_operator": True,
-                    },
-                }
-                assert service._translate_reviewed_image_prompt(
-                    run, repository=repository, input_payload=source,
-                ) == source
-                assert run.status == "failed" and run.error_code == (
-                    "image_generation.prompt_translation_failed"
-                )
-            else:
-                result = service._build_image_source_llm_prompt_plan(
-                    run, repository=repository, input_payload={"query": "editorial room"},
-                    site_knowledge_context={},
-                )
-                assert result["status"] == "failed"
-                assert result["error_code"] == "provider.budget_dispatch_replayed"
-                assert result["fallback"] == "rule_prompt_candidates"
+            source = {
+                "prompt": "办公室插图",
+                "review": {
+                    "prompt_translation_mode": "required",
+                    "source_prompt_reviewed_by_operator": True,
+                },
+            }
+            assert service._translate_reviewed_image_prompt(
+                run, repository=repository, input_payload=source,
+            ) == source
+            assert run.status == "failed" and run.error_code == (
+                "image_generation.prompt_translation_failed"
+            )
             session.commit()
             assert not list(session.scalars(select(ProviderCallRecord)))
             claims = list(session.scalars(select(ProviderBudgetClaim)))

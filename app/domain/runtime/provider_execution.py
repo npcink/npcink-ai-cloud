@@ -404,12 +404,8 @@ class RuntimeProviderExecutionService:
                     raise ValueError("CNY settlement has no matching call evidence")
                 return prior
             context: dict[str, object] = {}
-            if not image and run.execution_kind in ("image_generation", "image_source"):
-                context["source_type"] = (
-                    "image_prompt_translation"
-                    if run.execution_kind == "image_generation"
-                    else "image_prompt_planner"
-                )
+            if not image and run.execution_kind == "image_generation":
+                context["source_type"] = "image_prompt_translation"
             if image and isinstance(outcome, ProviderExecutionResult):
                 context["image_model_evidence"] = outcome.image_model_evidence
             if usage is not None:

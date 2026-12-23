@@ -90,7 +90,6 @@ class ImageSourceService:
         execution: RuntimeProviderExecutionService,
         input_payload: dict[str, Any],
         site_knowledge_context: dict[str, Any] | None = None,
-        llm_prompt_plan: dict[str, Any] | None = None,
     ) -> ImageSourceExecutionResult:
         validate_image_source_runtime_contract(
             ability_name=run.ability_name,
@@ -106,7 +105,6 @@ class ImageSourceService:
         options = _build_options(
             input_payload,
             site_knowledge_context=site_knowledge_context,
-            llm_prompt_plan=llm_prompt_plan,
         )
         provider = _build_provider(_resolve_provider(self.settings, options["provider"]), self.settings)
         session = repository.session
@@ -368,7 +366,6 @@ def _build_options(
     input_payload: dict[str, Any],
     *,
     site_knowledge_context: dict[str, Any] | None = None,
-    llm_prompt_plan: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     provider = str(input_payload.get("provider", "auto")).strip().lower()
     if provider not in ALLOWED_IMAGE_SOURCE_PROVIDERS:
@@ -403,7 +400,6 @@ def _build_options(
         "enhancement_mode": _normalize_token(input_payload.get("enhancement_mode"), limit=40),
         "visual_context": _normalize_visual_context(raw_visual_context),
         "site_knowledge_context": _normalize_site_knowledge_context(site_knowledge_context),
-        "llm_prompt_plan": _normalize_llm_prompt_plan(llm_prompt_plan),
     }
 
 
@@ -681,15 +677,9 @@ def _build_result(
     candidates = _select_candidates(candidates, int(options["per_page"]))
     query_hash = _hash_text(query)
     visual_brief = _build_visual_brief(query=query, options=options)
-    prompt_candidates = _build_prompt_candidates(
-        query=query,
-        options=options,
-        visual_brief=visual_brief,
-    )
     ai_generation_handoff = _build_ai_generation_handoff(
         query_hash=query_hash,
         options=options,
-        prompt_candidates=prompt_candidates,
     )
     result_json = {
         "artifact_type": "image_source_candidates",
@@ -716,7 +706,6 @@ def _build_result(
         "visual_brief": visual_brief,
         "optimized_query": visual_brief["primary_query"],
         "query_suggestions": visual_brief["query_suggestions"],
-        "prompt_candidates": prompt_candidates,
         "images": candidates,
         "candidates": candidates,
         "ai_generation_handoff": ai_generation_handoff,
@@ -736,7 +725,6 @@ def _build_ai_generation_handoff(
     *,
     query_hash: str,
     options: dict[str, Any],
-    prompt_candidates: list[dict[str, Any]],
 ) -> dict[str, Any]:
     return {
         "action_id": "ai_generate_image",
@@ -764,15 +752,12 @@ def _build_ai_generation_handoff(
         },
         "required_local_fields": ["prompt"],
         "local_prompt_sources": [
-            "cloud_llm_prompt_planner.prompt_candidates",
-            "cloud_visual_brief.prompt_candidates",
             "image_source_runtime_input.query",
             "post_title",
             "post_excerpt",
             "selected_text_context",
         ],
-        "prompt_prefill_plan": _build_prompt_prefill_plan(options),
-        "prompt_candidates": prompt_candidates,
+        "prompt_prefill_plan": _build_prompt_prefill_plan(),
         "batch_generation_plan": _build_batch_generation_plan(options),
         "source_context": {
             "query_hash": query_hash,
@@ -787,10 +772,8 @@ def _build_ai_generation_handoff(
 def _build_visual_brief(*, query: str, options: dict[str, Any]) -> dict[str, Any]:
     context = _dict(options.get("visual_context"))
     site_context = _dict(options.get("site_knowledge_context"))
-    llm_prompt_plan = _dict(options.get("llm_prompt_plan"))
     evidence_refs = _site_context_evidence_refs(site_context)
     site_context_status = str(site_context.get("status") or "not_requested")
-    llm_status = str(llm_prompt_plan.get("status") or "not_requested")
     latency_mode = str(options.get("latency_mode") or "complete").strip().lower()
     use_site_knowledge_vectors = site_context_status not in {"deferred", "skipped"}
     selected_context = _normalize_text(
@@ -827,7 +810,6 @@ def _build_visual_brief(*, query: str, options: dict[str, Any]) -> dict[str, Any
             "site_context_status": site_context_status,
             "site_context_owner": "cloud_site_knowledge",
             "site_context_result_count": len(evidence_refs),
-            "llm_prompt_planner_status": llm_status,
             "latency_mode": latency_mode or "complete",
         },
         "site_context": {
@@ -836,14 +818,6 @@ def _build_visual_brief(*, query: str, options: dict[str, Any]) -> dict[str, Any
             "evidence_gate": _dict(site_context.get("evidence_gate")),
             "rerank": _dict(site_context.get("rerank")),
             "evidence_refs": evidence_refs,
-        },
-        "llm_prompt_planner": {
-            "status": llm_status,
-            "profile_id": str(llm_prompt_plan.get("profile_id") or ""),
-            "provider_id": str(llm_prompt_plan.get("provider_id") or ""),
-            "model_id": str(llm_prompt_plan.get("model_id") or ""),
-            "candidate_count": len(_list(llm_prompt_plan.get("prompt_candidates"))),
-            "fallback": str(llm_prompt_plan.get("fallback") or ""),
         },
         "avoid": [
             "visible text",
@@ -859,7 +833,6 @@ def _build_visual_brief(*, query: str, options: dict[str, Any]) -> dict[str, Any
             "direct_wordpress_write": False,
         },
         "site_context_status": site_context_status,
-        "llm_prompt_planner_status": llm_status,
         "rerank_status": str(_dict(site_context.get("rerank")).get("status") or "not_requested"),
         "write_posture": "suggestion_only",
         "direct_wordpress_write": False,
@@ -881,137 +854,6 @@ def _build_visual_brief(*, query: str, options: dict[str, Any]) -> dict[str, Any
             }
         )
     return brief
-
-
-def _build_prompt_candidates(
-    *,
-    query: str,
-    options: dict[str, Any],
-    visual_brief: dict[str, Any],
-) -> list[dict[str, Any]]:
-    llm_prompt_plan = _dict(options.get("llm_prompt_plan"))
-    llm_candidates = _prompt_candidates_from_llm_plan(
-        llm_prompt_plan,
-        evidence_refs=_site_context_evidence_refs(_dict(options.get("site_knowledge_context"))),
-        locale=str(options.get("locale") or ""),
-    )
-    if llm_candidates:
-        return llm_candidates
-
-    context = _dict(options.get("visual_context"))
-    selected_context = _normalize_text(
-        context.get("selected_text") or context.get("selected_block_text"),
-        limit=MAX_VISUAL_CONTEXT_CHARS,
-    )
-    article_title = _normalize_text(context.get("title"), limit=160)
-    excerpt = _normalize_text(context.get("excerpt"), limit=240)
-    subject = selected_context or article_title or excerpt or "the article section"
-    site_evidence = _site_context_prompt_evidence(_dict(options.get("site_knowledge_context")))
-    primary_query = str(visual_brief.get("primary_query") or query)
-    aspect_ratio = _default_generation_aspect_ratio(str(options.get("orientation") or ""))
-    evidence_sentence = (
-        f" Related site context: {site_evidence}. "
-        if site_evidence
-        else " Related site context was unavailable or insufficient; avoid unsupported site-specific claims. "
-    )
-    prompts = [
-        (
-            "editorial_scene",
-            "Editorial scene",
-            "editorial_scene",
-            "Concrete editorial scene",
-            "Best when the selected paragraph needs a natural article image that illustrates the idea without turning it into a diagram.",
-            (
-                "Create an original editorial image for a WordPress article. "
-                f"Semantic context: {subject}. "
-                f"{evidence_sentence}"
-                f"Visual direction: {primary_query}. "
-                "Translate the idea into a concrete scene or metaphor. "
-                f"Composition: {aspect_ratio}. "
-                "Style: realistic editorial photo illustration, natural light, high quality. "
-                "No visible text, letters, numbers, labels, logos, watermarks, screenshots, UI panels, or copied article wording."
-            ),
-        ),
-        (
-            "conceptual_metaphor",
-            "Conceptual metaphor",
-            "conceptual_metaphor",
-            "Abstract idea through objects",
-            "Best for SEO/AEO/GEO or strategy concepts that are too abstract for literal photography.",
-            (
-                "Create an original conceptual editorial image for the selected paragraph. "
-                f"Topic context: {subject}. "
-                f"{evidence_sentence}"
-                "Show the underlying idea through objects, spatial relationships, and human-scale context, not through written words. "
-                f"Composition: {aspect_ratio}. "
-                "Clean professional style, natural light, no text, no logos, no interface mockups, no watermarks."
-            ),
-        ),
-        (
-            "workspace_detail",
-            "Workspace detail",
-            "workflow_detail",
-            "Grounded workflow detail",
-            "Best when the image should support a paragraph as a quiet contextual detail rather than a hero image.",
-            (
-                "Create a grounded editorial workspace image that supports this article section. "
-                f"Context to interpret: {subject}. "
-                f"{evidence_sentence}"
-                "Use subtle objects, planning materials, and visual hierarchy to imply analysis and decision-making. "
-                f"Composition: {aspect_ratio}. "
-                "No readable text, no brand marks, no screenshots, no copied paragraph content."
-            ),
-        ),
-    ]
-    return [
-        _localize_prompt_candidate(
-            {
-                "id": prompt_id,
-                "label": label,
-                "direction_type": direction_type,
-                "visual_strategy": visual_strategy,
-                "reason": reason,
-                "prompt": _normalize_text(prompt, limit=1200),
-                "localized_prompt": _localized_generation_prompt(
-                    direction_type=direction_type,
-                    subject=subject,
-                    primary_query=primary_query,
-                    aspect_ratio=aspect_ratio,
-                ),
-                "source": "cloud_visual_brief",
-                "evidence_refs": _site_context_evidence_refs(
-                    _dict(options.get("site_knowledge_context"))
-                ),
-                "requires_operator_review": True,
-                "write_posture": "candidate_only",
-                "direct_wordpress_write": False,
-            },
-            locale=str(options.get("locale") or ""),
-        )
-        for prompt_id, label, direction_type, visual_strategy, reason, prompt in prompts
-    ]
-
-
-def _localized_generation_prompt(
-    *, direction_type: str,
-    subject: str,
-    primary_query: str,
-    aspect_ratio: str,
-) -> str:
-    direction = {
-        "editorial_scene": "自然、具体的编辑场景",
-        "conceptual_metaphor": "通过物件和空间关系表达概念的编辑画面",
-        "workflow_detail": "安静、真实的工作流程细节",
-    }.get(direction_type, "原创编辑配图")
-    return _normalize_text(
-        (
-            f"为 WordPress 文章生成一张{direction}。主题：{subject}。"
-            f"视觉方向：{primary_query}。构图比例：{aspect_ratio}。"
-            "画面自然、专业、光线真实，不出现可读文字、字母、数字、标签、"
-            "Logo、水印、截图、界面面板或照搬文章原句。"
-        ),
-        limit=1200,
-    )
 
 
 def _build_batch_generation_plan(options: dict[str, Any]) -> dict[str, Any]:
@@ -1039,9 +881,7 @@ def _build_batch_generation_plan(options: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _build_prompt_prefill_plan(options: dict[str, Any]) -> dict[str, Any]:
-    orientation = str(options.get("orientation") or "").strip().lower()
-    purpose = str(options.get("purpose") or "image_reference_candidate").strip()
+def _build_prompt_prefill_plan() -> dict[str, Any]:
     return {
         "mode": "local_context_prefill",
         "owner": "local_plugin_ui",
@@ -1054,46 +894,6 @@ def _build_prompt_prefill_plan(options: dict[str, Any]) -> dict[str, Any]:
             "post_excerpt",
             "selected_text_context",
         ],
-        "local_prompt_fields": [
-            {
-                "field": "subject",
-                "required": True,
-                "sources": ["user_edited_prompt", "image_source_runtime_input.query"],
-                "max_chars": 220,
-            },
-            {
-                "field": "context",
-                "required": False,
-                "sources": ["post_title", "post_excerpt", "selected_text_context"],
-                "max_chars": 420,
-            },
-            {
-                "field": "composition",
-                "required": False,
-                "default": _composition_hint(orientation),
-                "max_chars": 180,
-            },
-            {
-                "field": "style",
-                "required": False,
-                "default": _style_hint(purpose),
-                "max_chars": 180,
-            },
-            {
-                "field": "constraints",
-                "required": False,
-                "default": (
-                    "No text overlays, no logos, no direct trademark use unless "
-                    "supplied by the user."
-                ),
-                "max_chars": 180,
-            },
-        ],
-        "assembly": {
-            "format": "plain_text_sections",
-            "section_order": ["subject", "context", "composition", "style", "constraints"],
-            "joiner": ". ",
-        },
         "safety": {
             "must_review_before_execute": True,
             "do_not_autorun": True,
@@ -1102,24 +902,6 @@ def _build_prompt_prefill_plan(options: dict[str, Any]) -> dict[str, Any]:
             "direct_wordpress_write": False,
         },
     }
-
-
-def _composition_hint(orientation: str) -> str:
-    normalized = str(orientation or "").strip().lower()
-    if normalized == "portrait":
-        return "Portrait composition, clear central subject, editorial crop."
-    if normalized in {"square", "squarish"}:
-        return "Square composition, balanced subject placement, clean margins."
-    return "Wide editorial hero composition, clear focal point, usable negative space."
-
-
-def _style_hint(purpose: str) -> str:
-    normalized = str(purpose or "").strip().lower()
-    if "product" in normalized:
-        return "Professional product photography, natural lighting, realistic materials."
-    if "featured" in normalized or "hero" in normalized:
-        return "Editorial hero image, polished but realistic, publication-ready."
-    return "Realistic editorial image, natural lighting, high visual clarity."
 
 
 def _default_generation_aspect_ratio(orientation: str) -> str:
@@ -1202,7 +984,6 @@ def _normalize_visual_context(value: Any) -> dict[str, Any]:
             "rewrite_abstract_terms": bool(query_intent.get("rewrite_abstract_terms")),
             "prefer_concrete_visual_scene": bool(query_intent.get("prefer_concrete_visual_scene")),
             "return_alternate_queries": bool(query_intent.get("return_alternate_queries")),
-            "generate_keywords": bool(query_intent.get("generate_keywords")),
         }
     return context
 
@@ -1238,156 +1019,6 @@ def _normalize_site_knowledge_context(value: Any) -> dict[str, Any]:
     }
 
 
-def _normalize_llm_prompt_plan(value: Any) -> dict[str, Any]:
-    source = _dict(value)
-    if not source:
-        return {}
-    candidates = []
-    for index, item in enumerate(_list(source.get("prompt_candidates"))[:3], start=1):
-        candidate = _dict(item)
-        prompt = _normalize_text(candidate.get("prompt"), limit=1200)
-        localized_prompt = _normalize_text(candidate.get("localized_prompt"), limit=1200)
-        if not prompt or not _contains_cjk(localized_prompt):
-            continue
-        candidates.append(
-            {
-                "id": _normalize_token(candidate.get("id"), limit=80) or f"llm_prompt_{index}",
-                "label": _normalize_text(candidate.get("label"), limit=80) or f"LLM prompt {index}",
-                "prompt": prompt,
-                "localized_prompt": localized_prompt,
-                "direction_type": _normalize_token(
-                    candidate.get("direction_type"),
-                    limit=80,
-                ),
-                "visual_strategy": _normalize_text(
-                    candidate.get("visual_strategy"),
-                    limit=160,
-                ),
-                "reason": _normalize_text(candidate.get("reason"), limit=220),
-                "image_use": _normalize_token(candidate.get("image_use"), limit=80),
-            }
-        )
-    return {
-        "status": _normalize_token(source.get("status"), limit=40) or "unavailable",
-        "profile_id": _normalize_text(source.get("profile_id"), limit=120),
-        "provider_id": _normalize_text(source.get("provider_id"), limit=120),
-        "model_id": _normalize_text(source.get("model_id"), limit=160),
-        "fallback": _normalize_text(source.get("fallback"), limit=160),
-        "prompt_candidates": candidates,
-    }
-
-
-_ZH_DIRECTION_DISPLAY: dict[str, tuple[str, str, str]] = {
-    "workspace_detail": (
-        "工作区细节",
-        "用工作区中的具体物件承载文章主题。",
-        "适合用安静、真实的细节辅助段落理解。",
-    ),
-    "workflow_detail": (
-        "流程细节",
-        "呈现分析、规划或执行流程中的关键细节。",
-        "适合把段落内容转成可理解的操作过程。",
-    ),
-    "hero_editorial": (
-        "特色图方向",
-        "用自然的编辑场景概括文章重点。",
-        "适合需要一张可作为特色图的文章配图。",
-    ),
-    "editorial_scene": (
-        "特色图方向",
-        "用自然的编辑场景概括文章重点。",
-        "适合需要一张可作为特色图的文章配图。",
-    ),
-    "article_cover": (
-        "特色图方向",
-        "用自然的编辑场景概括文章重点。",
-        "适合需要一张可作为特色图的文章配图。",
-    ),
-    "concept_metaphor": (
-        "概念隐喻",
-        "用物件、空间关系和人物状态表达抽象概念。",
-        "适合把抽象策略或方法论转成可视化画面。",
-    ),
-    "conceptual_metaphor": (
-        "概念隐喻",
-        "用物件、空间关系和人物状态表达抽象概念。",
-        "适合把抽象策略或方法论转成可视化画面。",
-    ),
-    "product_context": (
-        "产品场景",
-        "把产品或服务放进真实使用场景中呈现。",
-        "适合展示产品价值、使用环境或服务触点。",
-    ),
-}
-
-
-def _localize_prompt_candidate(candidate: dict[str, Any], *, locale: str) -> dict[str, Any]:
-    if not _is_zh_cn_locale(locale):
-        return candidate
-    direction_type = _normalize_token(candidate.get("direction_type"), limit=80)
-    display = _ZH_DIRECTION_DISPLAY.get(direction_type) or (
-        "配图方向",
-        "围绕文章上下文生成可审核的配图方案。",
-        "适合作为人工审核前的备选配图方向。",
-    )
-    candidate["localized_label"] = display[0]
-    candidate["localized_strategy"] = display[1]
-    candidate["localized_reason"] = display[2]
-    return candidate
-
-
-def _prompt_candidates_from_llm_plan(
-    llm_prompt_plan: dict[str, Any],
-    *,
-    evidence_refs: list[dict[str, Any]],
-    locale: str,
-) -> list[dict[str, Any]]:
-    if str(llm_prompt_plan.get("status") or "") != "ready":
-        return []
-    candidates = []
-    for item in _list(llm_prompt_plan.get("prompt_candidates"))[:3]:
-        candidate = _dict(item)
-        prompt = _normalize_text(candidate.get("prompt"), limit=1200)
-        localized_prompt = _normalize_text(candidate.get("localized_prompt"), limit=1200)
-        if not prompt or not _contains_cjk(localized_prompt):
-            continue
-        candidates.append(
-            _localize_prompt_candidate(
-                {
-                    "id": _normalize_token(candidate.get("id"), limit=80)
-                    or _hash_text(prompt)[:12],
-                    "label": _normalize_text(candidate.get("label"), limit=80)
-                    or "LLM visual prompt",
-                    "prompt": prompt,
-                    "localized_prompt": localized_prompt,
-                    "direction_type": _normalize_token(
-                        candidate.get("direction_type"),
-                        limit=80,
-                    ),
-                    "visual_strategy": _normalize_text(
-                        candidate.get("visual_strategy"),
-                        limit=160,
-                    ),
-                    "reason": _normalize_text(candidate.get("reason"), limit=220),
-                    "image_use": _normalize_token(candidate.get("image_use"), limit=80),
-                    "source": "cloud_llm_prompt_planner",
-                    "planner_profile_id": str(llm_prompt_plan.get("profile_id") or ""),
-                    "planner_model_id": str(llm_prompt_plan.get("model_id") or ""),
-                    "evidence_refs": evidence_refs,
-                    "requires_operator_review": True,
-                    "write_posture": "candidate_only",
-                    "direct_wordpress_write": False,
-                },
-                locale=locale,
-            )
-        )
-    return candidates
-
-
-def _contains_cjk(value: str) -> bool:
-    return any("\u3400" <= character <= "\u9fff" for character in value)
-
-
 def _site_context_evidence_refs(site_context: dict[str, Any]) -> list[dict[str, Any]]:
     refs = []
     for item in _list(site_context.get("results"))[:4]:
@@ -1405,21 +1036,6 @@ def _site_context_evidence_refs(site_context: dict[str, Any]) -> list[dict[str, 
             }
         )
     return refs
-
-
-def _site_context_prompt_evidence(site_context: dict[str, Any]) -> str:
-    snippets = []
-    for item in _list(site_context.get("results"))[:2]:
-        result = _dict(item)
-        title = _normalize_text(result.get("title"), limit=100)
-        context = _normalize_text(result.get("match_context"), limit=180)
-        if title and context:
-            snippets.append(f"{title}: {context}")
-        elif title:
-            snippets.append(title)
-        elif context:
-            snippets.append(context)
-    return " | ".join(snippets)[:420]
 
 
 def _visual_query_from_context(value: Any) -> str:
