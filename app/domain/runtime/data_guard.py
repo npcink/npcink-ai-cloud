@@ -116,8 +116,17 @@ def _find_runtime_data_guard_finding(
     path: str,
     location: tuple[str | int, ...],
     site_knowledge_sync: bool,
+    allow_public_article_text: bool = False,
 ) -> RuntimeDataGuardFinding | None:
     if isinstance(value, dict):
+        public_article_document = (
+            site_knowledge_sync
+            and len(location) == 2
+            and location[0] == "documents"
+            and isinstance(location[1], int)
+            and value.get("post_type") in {"post", "page"}
+            and value.get("post_status") == "publish"
+        )
         for key, item in value.items():
             key_text = str(key or "").strip()
             current_path = f"{path}.{key_text}" if key_text else path
@@ -132,6 +141,11 @@ def _find_runtime_data_guard_finding(
                 path=current_path,
                 location=(*location, str(key)),
                 site_knowledge_sync=site_knowledge_sync,
+                allow_public_article_text=(
+                    public_article_document
+                    and key_text in {"title", "content_excerpt", "excerpt"}
+                    and isinstance(item, str)
+                ),
             )
             if nested is not None:
                 return nested
@@ -144,6 +158,7 @@ def _find_runtime_data_guard_finding(
                 path=f"{path}[{index}]",
                 location=(*location, index),
                 site_knowledge_sync=site_knowledge_sync,
+                allow_public_article_text=allow_public_article_text,
             )
             if nested is not None:
                 return nested
@@ -163,6 +178,8 @@ def _find_runtime_data_guard_finding(
         ):
             return None
         if _contains_pii_value(value):
+            if allow_public_article_text:
+                return None
             return RuntimeDataGuardFinding(kind="pii", path=path, code="pii_value")
 
     return None

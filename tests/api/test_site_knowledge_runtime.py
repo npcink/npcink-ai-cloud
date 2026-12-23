@@ -328,6 +328,34 @@ def _sync_payload() -> dict[str, object]:
     }
 
 
+def test_public_article_text_passes_ingress_but_secret_like_text_does_not(
+    tmp_path: Path,
+) -> None:
+    database_url, settings, queue, client = _build_client(tmp_path)
+    public = _sync_payload()
+    public["input"]["documents"][0]["content_excerpt"] = (
+        "Public event contact: " + "editor@" + "example.com, " + "+1 " + "202-555-0198."
+    )
+    accepted = _execute(client, public, idempotency_key="public-contact-text")
+    assert accepted["status_code"] == 200
+    worker = RuntimeService(
+        database_url, settings=settings, providers={}, runtime_queue=queue
+    )
+    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+
+    blocked_dir = tmp_path / "blocked"
+    blocked_dir.mkdir()
+    _, _, _, blocked_client = _build_client(blocked_dir)
+    blocked = _sync_payload()
+    blocked["input"]["documents"][0]["content_excerpt"] = (
+        "Tutorial placeholder: -----BEGIN " + "PRIVATE KEY-----"
+    )
+    rejected = _execute(blocked_client, blocked, idempotency_key="x")
+    assert rejected["status_code"] == 400
+    assert rejected["json"]["error_code"] == "runtime.secret_input_detected"
+
+
+
 def _search_payload(
     query: str,
     *,

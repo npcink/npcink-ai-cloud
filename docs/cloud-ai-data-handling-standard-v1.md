@@ -101,6 +101,11 @@ Current examples:
 - Site Knowledge indexes bounded public WordPress content only. Comment indexing
   is opt-in and may only accept approved public comments without author email, IP
   address, user agent, payment/contact identifiers, or credentials.
+  Published `post`/`page` `title`, `excerpt`, and `content_excerpt` are the
+  anonymous visitor-visible article body contract. PII-shaped text in those exact
+  fields is not independently blocked by the generic PII detector; secret fields
+  and secret-like values remain rejected, and this exception does not cover
+  comments, media, metadata, logs, drafts, or other runtime abilities.
 - Web Search requests must be `suggestion_only`; provider keys and WordPress
   write controls are rejected from runtime input.
 - Image Source requests must use Cloud-managed provider keys and must not return
