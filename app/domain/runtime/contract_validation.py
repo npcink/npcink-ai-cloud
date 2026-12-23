@@ -106,6 +106,11 @@ class RuntimeContractValidator:
             request.input_payload,
             ability_name=request.ability_name,
             contract_version=request.contract_version,
+            public_projection=(
+                request.data_classification == "public_site_content"
+                and request.storage_mode == RUNTIME_STORAGE_MODE_RESULT_ONLY
+                and request.execution_pattern == "whole_run_offload"
+            ),
         )
         if finding is not None and finding.kind == "secret":
             raise RuntimeExecutionContractError(
