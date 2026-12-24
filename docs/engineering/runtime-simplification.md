@@ -527,3 +527,7 @@ Ruff/mypy 通过。三仓 `article-review-cross-repo-contract.py --extended` 六
 基线 a2bef465。旧 Addon 的 start/continue 走普通 sync 批量写，受管站点会拒绝；直接改投 native_article_change 又会在 runtime/service.py 被当作月度增量。弃用这条并行首建路径，改为同一单篇版本、同一投影与回执，首建只用初始额度，只有显式继续才允许使用月度额度。仅严格签名且受管的写入可标 admin_start/admin_continue，撤回不接收这两个标记，不接收客户端额度；不开放自动重建或整库删除。测试网关、授权、初始不足、继续与免费撤回；上线需双方及网关配对。异常停发，按配对基线回退，不清库或自动重放。只有真实的新消费方与独立权限需求才重议。
 
 离线验证：签名 API + worker 模拟初始额度为零时首建不发模型、明确继续才占月度额度；原生文章套件 90 通过，edge 132 项通过。仅本地候选，未更新共享网关。
+
+### 2026-12-24 关闭知识库评论导入和检索开关（待验证）
+
+`ece83f4a`：Addon `b1818a6` 已无评论采集、恢复和普通文章写入。Cloud 仍可通过 settings.site_knowledge_comments_enabled → SiteKnowledgeService.sync/_normalize_public_comment → search 维护另一种未经当前用户需求授权的来源。移除示例和部署模板的开关、评论写入和检索分支。拒绝在 documents/media_items 夹带评论，限定评论的查询不能自动扩大到正文。保留已存数据的精确存在性检查、身份冲突保护与父项撤回边界；不自动迁移、清理、重建或修改现场配置。FAQ 等仍使用公开文章证据。验证签名入口、worker、历史同 ID 隔离、混合写、媒体路径及 FAQ。若真实用户提出独立评论场景，先明确授权和删除边界；回退本组代码即可，无数据迁移。
