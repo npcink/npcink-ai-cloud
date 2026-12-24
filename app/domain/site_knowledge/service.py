@@ -522,6 +522,20 @@ class SiteKnowledgeService:
                     raise SiteKnowledgeBackendError(
                         "site_knowledge.refresh_incomplete", "duplicate source in remote refresh"
                     )
+                # Publication removes the opposite WordPress type for this ID under
+                # lock. Credit its occupancy, never its content or embedding.
+                if article_change and source_type in ("post", "page"):
+                    other = "page" if source_type == "post" else "post"
+                    occupied, active = self.repository.document_occupancy(
+                        site_id=site_id, source_type=other, source_id=source_id,
+                    )
+                    if occupied:
+                        existing_document = True
+                        counted = counted or active
+                        existing_chunks += self.repository.count_chunks_for_source(
+                            site_id=site_id, source_type=other, source_id=source_id,
+                            include_stale=True,
+                        )
                 staged_sources.add((source_type, source_id))
             if remaining_run_documents <= 0:
                 skipped_documents += 1

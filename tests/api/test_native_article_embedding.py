@@ -734,7 +734,12 @@ def test_article_segment_reuse(pilot, monkeypatch, projection):
 
 
 @pytest.mark.parametrize("projection", [False, True])
-def test_page_and_post_use_one_wordpress_identity(pilot, monkeypatch, projection):
+@pytest.mark.parametrize("limit", [None, "documents", "chunks"])
+def test_page_and_post_use_one_wordpress_identity(pilot, monkeypatch, projection, limit):
+    if limit:
+        url, settings, *rest = pilot
+        settings = settings.model_copy(update={f"site_knowledge_max_indexed_{limit}_per_site": 1})
+        pilot = (url, settings, *rest)
     _article_lifecycle(pilot, monkeypatch, projection, pages=True)
 
 
