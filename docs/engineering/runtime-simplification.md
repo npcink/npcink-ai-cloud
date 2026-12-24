@@ -539,3 +539,7 @@ Ruff/mypy 通过。三仓 `article-review-cross-repo-contract.py --extended` 六
 基线 01728c8e。SiteKnowledgeService.sync 的 delete 在没有 source_items 时按 post_ids 甚至整站删除，rebuild 先清旧索引。Addon b1818a6 仅以 source_items 撤回附件，受管正文走单 ID 变更；Toolbox 已无该写入，119 edge 同样只发精确选择器。删除上述无消费者的运行时分支，在签名入口和直接 worker 都拒绝，不删除媒体投影仍用的底层清理原语。验证空选择器、旧 ID、重建均不改数据，保留精确撤回与同号隔离。若真实调用方被阻断，暂停该调用并查明用途，必要时回退本组；不得自动重建、清库或用空清单推定撤回。
 
 本地验证：签名运行时、刷新安全及精确生命周期 257 通过、1 跳过，Ruff 通过。旧整库重建不入队；旧无类型删除在入口与服务均拒绝，现有数据保持。未部署。
+
+### 2026-12-24 去掉媒体字段的正文回退（实施前）
+
+60491fbd：sync 将 documents 和 media_items 拼起来猜类型，未绑定站点能把文章放在媒体列表送入正文处理；_normalize_public_media 还允许用 post_id 冒充附件。Addon change-bridge 与 Cloud 识图均明确发送正整数 attachment_id。取消这种回退，准入与直接 worker 校验媒体身份，拒绝混入正文；保留正式图片、同 ID 隔离、识图及已有撤回。验证伪装、真实媒体、额度与存量保护。回退用前述 Git 点，只有实际合法消费者给出新的身份契约才重开。
