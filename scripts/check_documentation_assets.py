@@ -80,7 +80,7 @@ def changed_documents(base: str | None = None) -> list[Path]:
 def scan_links(documents: list[Path] | None = None) -> tuple[list[tuple[Path, str]], list[tuple[Path, str]]]:
     errors: list[tuple[Path, str]] = []
     warnings: list[tuple[Path, str]] = []
-    for document in documents or sorted(DOCS.rglob("*.md")):
+    for document in sorted(DOCS.rglob("*.md")) if documents is None else documents:
         body = strip_code_fences(document.read_text(encoding="utf-8", errors="replace"))
         targets = INLINE_LINK.findall(body) + REFERENCE_LINK.findall(body)
         for raw_target in targets:
@@ -100,7 +100,7 @@ def scan_links(documents: list[Path] | None = None) -> tuple[list[tuple[Path, st
 
 def lifecycle_inventory(documents: list[Path] | None = None) -> Counter[str]:
     statuses: Counter[str] = Counter()
-    for document in documents or sorted(DOCS.rglob("*.md")):
+    for document in sorted(DOCS.rglob("*.md")) if documents is None else documents:
         head = "\n".join(document.read_text(encoding="utf-8", errors="replace").splitlines()[:30])
         match = STATUS.search(head)
         if not match:
