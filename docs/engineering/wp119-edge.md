@@ -67,3 +67,7 @@ Cloud `contract_validation.py` 核实站点和执行范围，`wordpress_ai_conne
 ### 只读媒体清单补充归档（实施前）
 
 Addon `read_media_source_page` 用已有 `site_knowledge_status.v1` 读取媒体 ID（游标、100 条），Cloud `normalize_media_source_page` 及 `service.status` 已按站点执行，`4b0bc983` 只接纳单媒体状态和覆盖率。采纳投递补漏会话的分页反例，合并三个读操作的状态信封，单媒体删除仍走原有独立 sync、来源键及策略。不得因返回空页、失败或清单不完整推断可撤回；不启动补漏任务。验证读写混用、跨站、边界、缺字段、原有删除与回执；回退同上。只在正式读取合同变更或真实调用阻塞时再调整。
+
+### 标准文本回执缺口（实施前）
+
+`execute_with_receipt_recovery` 发现未确认时保存原键，`recover_text_result` → `get_run_by_idempotency` 只查原运行。现场 `edge.conf` 只有 article、site_knowledge_source 及独立的 ask_media_batch 入口，前两者走 `articles.receipt`。仅改 POST 会导致响应丢失后无法恢复。Cloud `app/api/routes/runs.py` 已要求 `runtime:read`，按签名站点查询，不触发运行。计划扩展已有 UUID 回执校验到 `wp_ai_connector_`，仅 GET；原有文章及媒体路径不变，不允许任意键或附加查询参数。缺失/错误均不能授权重发。共享切换必须同时备份并复核 edge.conf 与 JS，先验证只读再启用新许可；有在途先禁新许可、保留查询直至终态，不直接撤回查询。回退恢复两份原件。若签名或站点隔离失败立即停用新增授权。
