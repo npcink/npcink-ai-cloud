@@ -6,7 +6,11 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'edge-'));
 const source = fs.readFileSync(new URL('../../deploy/wp119/articles.js', import.meta.url), 'utf8');
+const daily = path.join(dir, 'daily.key');
 const code = source
+  .replace('/run/wp119-daily.key', daily)
+  .replace('/run/wp119-text/', dir + '/text-')
+  .replace('/run/wp119-workspace/', dir + '/workspace-')
   .replace('/run/wp119-review/', dir + '/review-')
   .replace('/run/wp119-selector/', dir + '/')
   .replace("from 'fs'", "from 'node:fs'")
@@ -103,6 +107,8 @@ const coverage = {
   input: { ...posture, contract_version: status.contract_version, include_coverage: true, post_ids: [1,2,4] }
 };
 const coverageKey = 'site_knowledge_site_knowledge_status_v1_' + uuid;
+const page = { ...status, input: { ...posture, contract_version: status.contract_version,
+    media_source_page: { after_source_id: 0, limit: 100 } } };
 const selector = {
   ...base,
   ability_name: 'npcink-toolbox/ai-content-support',
@@ -137,6 +143,18 @@ const review = {
   timeout_seconds: 30,
   input: { instruction: '审阅', snapshot_sha256: sha, language: 'zh-CN', checks: ['logic'], offset_unit: 'utf16_code_units', blocks: [] }
 };
+const workspace = {
+  site_id: site['X-Npcink-Site-Id'], ability_name: 'npcink-cloud/connector-runtime', ability_family: 'text',
+  contract_version: 'cloud_connector_runtime.v1', channel: 'editor', execution_kind: 'text', execution_pattern: 'inline',
+  data_classification: 'internal', storage_mode: 'no_store', retention_ttl: 0, timeout_seconds: 60, retry_max: 0,
+  profile_id: 'wp-ai.short-text', input: {
+    site_url: 'http://127.0.0.1:18020', platform_kind: 'wordpress', connector_id: 'npcink-cloud-addon',
+    connector_version: 'fixture', suggestion_only: true, operation_contract: {
+      contract_version: 'wordpress_operation.v1', task: 'workspace_readonly',
+      request: { messages: [], tools: [], system_instruction: '公开文章', max_tokens: 2048 }
+    }
+  }
+};
 let checks = 0;
 function check(p, expected, key = headers['Idempotency-Key'], extra = {}, overrides = {}) {
   const requestText = JSON.stringify(p);
@@ -146,7 +164,12 @@ function check(p, expected, key = headers['Idempotency-Key'], extra = {}, overri
     headersIn: { ...headers, 'Idempotency-Key': key, ...extra },
     requestText,
     requestBuffer: Buffer.from(requestText),
-    return: (v) => v,
+    headersOut: {},
+    return(v, body) {
+      assert.equal(this.headersOut['Content-Type'], 'application/json');
+      assert.deepEqual(JSON.parse(body), {error_code:'development.access_denied', message:'当前开发环境未允许此请求。'});
+      return v;
+    },
     internalRedirect: (v) => v,
     ...overrides
   };
@@ -180,6 +203,7 @@ try {
   ]) check(update(fields), false);
   for (const [p, k] of [
     [coverage, coverageKey],
+    [page, coverageKey],
     [search],
     [change],
     [update({})],
@@ -212,6 +236,17 @@ try {
     check({ ...p, retry_max: 1 }, false, k);
     check({ ...p, extra: 'x' }, false, k);
   }
+  const probe = media_source_page => ({...page, input:{...page.input, media_source_page}});
+  check(probe({after_source_id:123,limit:100}),true,coverageKey);
+  for (const after_source_id of [-1,'0',false,1.5,Number.MAX_SAFE_INTEGER+1,null])
+    check(probe({after_source_id,limit:100}),false,coverageKey);
+  for (const extra of [{limit:101},{limit:'100'},{site_id:'other'}])
+    check(probe({...page.input.media_source_page,...extra}),false,coverageKey);
+  for (const extra of [{source_items:status.input.source_items},{include_coverage:true},{sync_mode:'delete'}])
+    check({...page,input:{...page.input,...extra}},false,coverageKey);
+  check(page,false,'article_'+uuid);
+  check(page,false,coverageKey,{'X-Npcink-Site-Id':'other'});
+  check({...page,ability_name:sync.ability_name},false,coverageKey);
   const ids = Array.from({ length: 1000 }, (_, n) => n + 1);
   for (const post_ids of [[], ids]) check({ ...coverage, input: { ...coverage.input, post_ids } }, true, coverageKey);
   for (const post_ids of [undefined, null, {}, [0], [1,1], [1.1], ['1'], [-1], [Number.MAX_SAFE_INTEGER+1], [...ids,1001]])
@@ -233,19 +268,23 @@ try {
     { ...search, input: { ...search.input, filters: { ...search.input.filters, status: ['draft'] } } },
     false
   );
-  for (const key of ['article_' + uuid, 'site_knowledge_source_' + sha]) {
+  for (const key of ['article_' + uuid, 'site_knowledge_source_' + sha, 'wp_ai_connector_' + uuid]) {
     const r = {
       method: 'GET',
       variables: { request_uri: '/v1/runs/by-idempotency/' + key },
       headersIn: site,
+      headersOut: {},
       return: (v) => v,
       internalRedirect: (v) => v
     };
     assert.equal(edge.receipt(r), '@native_article_checked');
     assert.equal(edge.receipt({ ...r, headersIn: headers }), 403);
+    assert.equal(edge.receipt({ ...r, method: 'POST' }), 403);
+    assert.equal(edge.receipt({ ...r, headersIn: {...site, 'X-Npcink-Site-Id': 'wrong'} }), 403);
+    assert.equal(edge.receipt({ ...r, headersIn: {...site, 'X-Npcink-Signature': ''} }), 403);
     r.variables.request_uri += '?x';
     assert.equal(edge.receipt(r), 403);
-    checks += 3;
+    checks += 6;
   }
   const key = 'smart_ask_read_followup_' + uuid;
   const file = path.join(
@@ -294,6 +333,86 @@ try {
   }
   check(review, true, reviewKey);
   check(review, false, reviewKey);
+  // Standard text never uses Workspace authority, even for the same site and model.
+  const editorKey = 'wp_ai_connector_' + uuid;
+  const text = structuredClone(workspace);
+  delete text.profile_id;
+  text.storage_mode = 'result_only';
+  text.retention_ttl = 86400;
+  text.input.operation_contract = {
+    contract_version: 'wordpress_operation.v1', task: 'text_generation', request: { source_text: '公开样本' }
+  };
+  const textGrant = (p, key = editorKey) => path.join(dir, 'text-' + crypto.createHash('sha256')
+    .update(key + '\n' + JSON.stringify(p)).digest('hex'));
+  const textFile = textGrant(text);
+  check(text, false, editorKey);
+  fs.writeFileSync(textFile, '');
+  fs.utimesSync(textFile, 1, 1);
+  check(text, false, editorKey);
+  fs.utimesSync(textFile, new Date(), new Date());
+  check(text, false, editorKey.replace('aaaa', 'bbbb'));
+  check(text, false, editorKey, { 'X-Npcink-Workspace-Proof': 'a'.repeat(64) });
+  check(text, false, editorKey, { 'X-Npcink-Signature': '' });
+  check(text, false, editorKey, {}, {requestBuffer: Buffer.from(JSON.stringify(text) + ' ')});
+  check(text, true, editorKey);
+  check(text, false, editorKey);
+  for (const patch of [
+    { site_id:'wrong' }, { profile_id:'wp-ai.short-text' }, { data_classification:'pii' },
+    { execution_pattern:'whole_run_offload' }, { retry_max:1 }, { timeout_seconds:61 },
+    { retention_ttl:86401 }, { storage_mode:'raw' }, { policy:{ allow_fallback:true } },
+    { input:{ ...text.input, site_url:'http://127.0.0.1' } }, { input:{ ...text.input, suggestion_only:false } },
+    ...[{task:'workspace_readonly'}, {task:'image_generation'}, {request:{ source_text:'x'.repeat(49152) }},
+      {request:{ source_text:'x', max_tokens:2049 }}].map(change => ({input:{ ...text.input,
+        operation_contract:{ ...text.input.operation_contract, ...change } }}))
+  ]) {
+    const invalid = {...text, ...patch};
+    fs.writeFileSync(textGrant(invalid), '');
+    check(invalid, false, editorKey);
+    assert.ok(fs.existsSync(textGrant(invalid)));
+  }
+  const wk = 'wp_ai_workspace_' + uuid;
+  const permit = (p) => path.join(dir, 'workspace-' + crypto.createHash('sha256').update(wk + '\n' + JSON.stringify(p)).digest('hex'));
+  check(workspace, false, wk);
+  fs.writeFileSync(permit(workspace), '');
+  fs.utimesSync(permit(workspace), 1, 1);
+  check(workspace, false, wk);
+  fs.utimesSync(permit(workspace), new Date(), new Date());
+  check(workspace, false, wk.replace('aaaa', 'bbbb'));
+  check(workspace, false, wk, { 'X-Npcink-Nonce': '' });
+  check({ ...workspace, timeout_seconds: 59 }, false, wk);
+  const op = workspace.input.operation_contract;
+  for (const patch of [
+    { retry_max: 1 }, { timeout_seconds: 61 }, { retention_ttl: 1 }, { storage_mode: 'result_only' },
+    { profile_id: 'other' }, { data_classification: 'pii' }, { input: { ...workspace.input, suggestion_only: false } },
+    ...[{ task: 'text_generation' }, { request: { ...op.request, max_tokens: 2049 } },
+      { request: { ...op.request, system_instruction: 'x'.repeat(49152) } }].map((change) =>
+      ({ input: { ...workspace.input, operation_contract: { ...op, ...change } } }))
+  ]) {
+    const invalid = { ...workspace, ...patch };
+    fs.writeFileSync(permit(invalid), '');
+    check(invalid, false, wk);
+  }
+  const secret = crypto.randomBytes(32).toString('hex');
+  const digest = crypto.createHash('sha256').update(wk + '\n' + JSON.stringify(workspace)).digest('hex');
+  const proof = { 'X-Npcink-Workspace-Proof': crypto.createHmac('sha256', secret).update(digest).digest('hex') };
+  check(workspace, false, wk, proof);
+  fs.writeFileSync(daily, secret);
+  check(workspace, true, wk, proof);
+  for (const flag of [true, false, 1, 'true', null]) {
+    const final = JSON.parse(JSON.stringify(workspace));
+    final.input.operation_contract.request.final_answer = flag;
+    check(final, false, wk, proof);
+    const hash = crypto.createHash('sha256').update(wk + '\n' + JSON.stringify(final)).digest('hex');
+    check(final, flag === true, wk, { 'X-Npcink-Workspace-Proof': crypto.createHmac('sha256', secret).update(hash).digest('hex') });
+  }
+  check(workspace, false, wk, { 'X-Npcink-Workspace-Proof': 'a'.repeat(64) });
+  check(workspace, false, wk.replace('aaaa', 'bbbb'), proof);
+  check({ ...workspace, timeout_seconds: 59 }, false, wk, proof);
+  check(workspace, false, wk, { ...proof, 'X-Npcink-Signature': '' });
+  fs.unlinkSync(daily);
+  check(workspace, false, wk, proof);
+  check(workspace, true, wk);
+  check(workspace, false, wk);
   console.log(checks, 'edge checks passed');
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
