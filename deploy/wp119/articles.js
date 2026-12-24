@@ -146,7 +146,9 @@ function connector(p, key, body, proof) {
     if (op.task !== 'workspace_readonly' || !keys(p, fields + ' profile_id') ||
         !/^wp_ai_workspace_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key) ||
         p.profile_id !== 'wp-ai.short-text' || p.storage_mode !== 'no_store' || p.retention_ttl !== 0 ||
-        !keys(op.request, 'messages tools system_instruction max_tokens') || !within(op.request.max_tokens, 2048)) return false;
+        !(keys(op.request, 'messages tools system_instruction max_tokens') ||
+            (keys(op.request, 'messages tools system_instruction max_tokens final_answer') && op.request.final_answer === true)) ||
+        !within(op.request.max_tokens, 2048)) return false;
     // Independent opt-in. Never downgrade a rejected daily request to a trial grant.
     if (proof !== undefined) {
         if (typeof proof !== 'string' || !/^[a-f0-9]{64}$/.test(proof)) return false;

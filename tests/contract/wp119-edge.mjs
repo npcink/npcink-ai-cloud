@@ -398,6 +398,13 @@ try {
   check(workspace, false, wk, proof);
   fs.writeFileSync(daily, secret);
   check(workspace, true, wk, proof);
+  for (const flag of [true, false, 1, 'true', null]) {
+    const final = JSON.parse(JSON.stringify(workspace));
+    final.input.operation_contract.request.final_answer = flag;
+    check(final, false, wk, proof);
+    const hash = crypto.createHash('sha256').update(wk + '\n' + JSON.stringify(final)).digest('hex');
+    check(final, flag === true, wk, { 'X-Npcink-Workspace-Proof': crypto.createHmac('sha256', secret).update(hash).digest('hex') });
+  }
   check(workspace, false, wk, { 'X-Npcink-Workspace-Proof': 'a'.repeat(64) });
   check(workspace, false, wk.replace('aaaa', 'bbbb'), proof);
   check({ ...workspace, timeout_seconds: 59 }, false, wk, proof);
