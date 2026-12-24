@@ -291,30 +291,18 @@ def test_delivery_withdrawal_conflict_rejected_before_any_cleanup(
 def test_comment_withdrawal_uses_exact_type_without_touching_same_id_post(
     service: SiteKnowledgeService,
 ) -> None:
-    service.settings.site_knowledge_comments_enabled = True
-    service.account_vector_document_limit = 3
-    service.sync(
-        site_id="site",
-        input_payload=_payload(
-            [],
-            comments=[
-                {
-                    "comment_id": 1,
-                    "post_id": 2,
-                    "comment_status": "approved",
-                    "content_excerpt": "A useful public comment.",
-                }
-            ],
-        ),
-        run_id="seed-comment",
-    )
+    service.repository.session.add(SiteKnowledgeDocument(
+        site_id="site", source_type="comment", source_id=1, post_id=2, parent_post_id=2,
+        post_type="comment", post_status="publish", title="Historical", url="", content_hash="old",
+    ))
+    service.repository.session.flush()
     assert service.repository.document_exists(site_id="site", source_type="comment", source_id=1)
     result = service.sync(
         site_id="site",
         input_payload=_payload([], withdrawn_comment_ids=[1]),
         run_id="comment-withdrawal",
     )
-    assert result["sync"]["deleted_entries"] == 2
+    assert result["sync"]["deleted_entries"] == 1
     assert service.repository.document_exists(site_id="site", source_type="post", source_id=1)
     assert not service.repository.document_exists(
         site_id="site", source_type="comment", source_id=1

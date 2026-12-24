@@ -219,7 +219,6 @@ class Settings(BaseSettings):
     site_knowledge_embedding_model: str = Field(default=DEFAULT_EMBEDDING_MODEL)
     site_knowledge_embedding_dimensions: int = Field(default=DEFAULT_EMBEDDING_DIMENSIONS)
     site_knowledge_vector_metric_type: str = Field(default="COSINE")
-    site_knowledge_comments_enabled: bool = Field(default=False)
     site_knowledge_max_sync_documents_per_run: int = Field(default=500)
     site_knowledge_max_sync_chunks_per_run: int = Field(default=5000)
     site_knowledge_max_indexed_documents_per_site: int = Field(default=10000)

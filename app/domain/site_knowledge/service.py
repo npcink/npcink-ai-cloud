@@ -58,7 +58,6 @@ from app.domain.site_knowledge.contracts import (
     ALLOWED_SYNC_MODES,
     MAX_SITE_KNOWLEDGE_STATUS_POST_IDS,
     NATIVE_ARTICLES_SURFACE,
-    PUBLIC_COMMENT_STATUSES,
     PUBLIC_POST_STATUSES,
     PUBLIC_POST_TYPES,
     PUBLIC_SOURCE_TYPES,
@@ -68,11 +67,12 @@ from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_SYNC_ABILITY,
     SiteKnowledgeContractViolation,
     coerce_positive_int,
-    looks_like_comment_document,
     looks_like_media_document,
     normalize_media_source_page,
     normalize_source_items,
     normalize_source_passages,
+    reject_comment_delivery,
+    reject_comment_search,
     valid_article_change,
     valid_projected_text,
     validate_site_knowledge_runtime_contract,
@@ -261,6 +261,7 @@ class SiteKnowledgeService:
         input_payload: dict[str, Any],
         run_id: str,
     ) -> dict[str, Any]:
+        reject_comment_delivery(input_payload)
         self._reset_embedding_attempts(run_id)
         sync_mode = str(input_payload.get("sync_mode") or "refresh").strip().lower()
         if sync_mode not in ALLOWED_SYNC_MODES:
@@ -323,13 +324,11 @@ class SiteKnowledgeService:
         post_ids = _coerce_post_ids(input_payload.get("post_ids"))
         documents = input_payload.get("documents")
         documents = documents if isinstance(documents, list) else []
-        comments = input_payload.get("comments")
-        comments = comments if isinstance(comments, list) else []
         media_items = input_payload.get("media_items")
         media_items = media_items if isinstance(media_items, list) else []
         if pending is not None and any(
             isinstance(item, dict) and looks_like_media_document(item)
-            for item in [*documents, *comments]
+            for item in documents
         ):
             raise SiteKnowledgeBackendError(
                 "site_knowledge.unsupported_refresh", "remote text refresh only"
@@ -343,19 +342,7 @@ class SiteKnowledgeService:
             for item in documents
             if isinstance(item, dict)
         }
-        delivered_comment_ids = {
-            _coerce_int(item.get("comment_id"), default=0)
-            for item in comments
-            if isinstance(item, dict)
-        }
-        comment_parent_ids = {
-            _coerce_int(item.get("post_id"), default=0)
-            for item in comments
-            if isinstance(item, dict)
-        }
-        if set(withdrawn_post_ids) & (delivered_post_ids | comment_parent_ids) or (
-            set(withdrawn_comment_ids) & delivered_comment_ids
-        ):
+        if set(withdrawn_post_ids) & delivered_post_ids:
             raise SiteKnowledgeContractViolation(
                 "site_knowledge.conflicting_withdrawal",
                 "a source cannot be delivered and withdrawn in the same refresh",
@@ -364,10 +351,10 @@ class SiteKnowledgeService:
             sync_mode=sync_mode,
             post_ids=post_ids,
             documents=documents,
-            comments=comments,
+            comments=[],
             media_items=media_items,
         )
-        total_documents = len(documents) + len(comments) + len(media_items)
+        total_documents = len(documents) + len(media_items)
 
         deleted_entries = 0
         self._emit_sync_progress(
@@ -517,7 +504,7 @@ class SiteKnowledgeService:
         starting_chunks = site_chunk_count
         staged_sources: set[tuple[str, int]] = set()
 
-        for raw_document in [*documents, *comments, *media_items]:
+        for raw_document in [*documents, *media_items]:
             document = raw_document if isinstance(raw_document, dict) else {}
             self._emit_sync_progress(
                 status="running",
@@ -536,19 +523,10 @@ class SiteKnowledgeService:
             )
             if looks_like_media_document(document):
                 normalized = _normalize_public_media(document)
-            elif looks_like_comment_document(document):
-                normalized = _normalize_public_comment(document)
             else:
                 normalized = _normalize_public_document(document)
             if normalized is None:
                 failed_documents += 1
-                processed_documents += 1
-                continue
-            if (
-                normalized["source_type"] == "comment"
-                and not self.settings.site_knowledge_comments_enabled
-            ):
-                skipped_documents += 1
                 processed_documents += 1
                 continue
             source_type = str(normalized["source_type"])
@@ -992,7 +970,6 @@ class SiteKnowledgeService:
             "source_type_counts": source_type_counts,
             "post_type_coverage": {},
             "source_type_coverage": {},
-            "comments_enabled": bool(self.settings.site_knowledge_comments_enabled),
         }
         stored_docs, stored_chunks = self.repository.site_storage(site_id)
         coverage["quota"] = self._quota_snapshot(
@@ -1111,10 +1088,7 @@ class SiteKnowledgeService:
         source_types = _filter_string_list(filters.get("source_types"), allowed=PUBLIC_SOURCE_TYPES)
         if not source_types:
             source_types = ["post", "page"]
-        if "comment" in source_types and self.settings.site_knowledge_comments_enabled:
-            post_types = [*post_types, "comment"] if "comment" not in post_types else post_types
-        else:
-            source_types = [source_type for source_type in source_types if source_type != "comment"]
+        reject_comment_search(filters)
         current_post_id = _coerce_int(input_payload.get("current_post_id"), default=0)
         source_passages = normalize_source_passages(input_payload.get("source_passages"))
 
@@ -2112,7 +2086,6 @@ class SiteKnowledgeService:
             "chunk_utilization": round(max(0.0, chunk_utilization), 4),
             "skipped_documents": max(0, int(skipped_documents)),
             "skipped_due_to_quota": max(0, int(skipped_due_to_quota)),
-            "comments_enabled": bool(self.settings.site_knowledge_comments_enabled),
         }
 
     def _emit_sync_progress(self, **progress: Any) -> None:
@@ -2632,41 +2605,6 @@ def _normalize_public_taxonomies(value: Any) -> dict[str, list[str]]:
             if len(normalized[taxonomy]) >= 20:
                 break
     return normalized
-
-
-def _normalize_public_comment(document: dict[str, Any]) -> dict[str, object] | None:
-    comment_id = _coerce_int(document.get("comment_id"), default=0)
-    post_id = _coerce_int(document.get("post_id"), default=0)
-    comment_status = str(document.get("comment_status") or "").strip().lower()
-    if comment_id <= 0 or post_id <= 0 or comment_status not in PUBLIC_COMMENT_STATUSES:
-        return None
-
-    content_excerpt = _normalize_site_knowledge_text(
-        document.get("content_excerpt"),
-        max_chars=4000,
-        remove_markup_noise=True,
-    )
-    content_hash = str(document.get("content_hash") or "").strip()
-    if not content_hash:
-        content_hash = hashlib.sha256(
-            f"{post_id}|{comment_id}|{content_excerpt}".encode()
-        ).hexdigest()
-    url = str(document.get("url") or "").strip()
-
-    return {
-        "post_id": post_id,
-        "source_type": "comment",
-        "source_id": comment_id,
-        "parent_post_id": post_id,
-        "post_type": "comment",
-        "post_status": "publish",
-        "title": f"Comment on post {post_id}",
-        "url": url[:2000],
-        "modified_gmt": str(document.get("created_gmt") or "").strip()[:64],
-        "excerpt": "",
-        "content_excerpt": content_excerpt,
-        "content_hash": content_hash[:128],
-    }
 
 
 def _normalize_site_knowledge_text(
@@ -3256,11 +3194,7 @@ def _serialize_search_result(
                         "title": title,
                         "url": url,
                     },
-                    "source_signal": (
-                        "approved_comment_question"
-                        if source_type == "comment"
-                        else "public_content_question"
-                    ),
+                    "source_signal": "public_content_question",
                 },
                 "suggested_action": "review_or_add_faq_after_editor_confirmation",
                 "faq_mode": "wordpress_local_only",

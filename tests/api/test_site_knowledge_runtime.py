@@ -237,7 +237,6 @@ def _build_client(
         "redis_url": "redis://localhost:6379/0",
         "admin_session_secret": TEST_ADMIN_SESSION_SECRET,
         "portal_jwt_secret": TEST_PORTAL_JWT_SECRET,
-        "site_knowledge_comments_enabled": False,
         "site_knowledge_embedding_provider": "deterministic",
         "site_knowledge_vector_backend": "postgres_json",
     }
@@ -466,24 +465,24 @@ def _status_payload() -> dict[str, object]:
 def test_typed_delete_and_fresh_status_through_signed_runtime(tmp_path: Path) -> None:
     """Real ingress, queue, worker, replay and SQL; no external provider calls."""
     database_url, settings, runtime_queue, client = _build_client(
-        tmp_path, settings_overrides={"site_knowledge_comments_enabled": True}
+        tmp_path
     )
     worker = RuntimeService(
         database_url, settings=settings, providers={}, runtime_queue=runtime_queue
     )
     sync = _sync_payload()
     sync["input"]["documents"][0]["post_type"] = "page"
-    sync["input"]["comments"] = [
-        {
-            "comment_id": 987,
-            "post_id": 123,
-            "comment_status": "approved",
-            "content_excerpt": "Public associated comment evidence",
-            "content_hash": "comment-987",
-        }
-    ]
     _execute(client, sync, idempotency_key="typed-initial-sync")
     assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+
+    # An old comment is evidence to preserve during cleanup, never a new write path.
+    with get_session(database_url) as session:
+        session.add(SiteKnowledgeDocument(
+            site_id="site_alpha", source_type="comment", source_id=987,
+            post_id=123, parent_post_id=123, post_type="comment", post_status="publish",
+            title="Historical", url="", content_hash="historical",
+        ))
+        session.commit()
 
     def presence(key: str, *, site_id: str = "site_alpha", key_id: str = "key_default"):
         payload = _status_payload()
@@ -1664,21 +1663,7 @@ def test_high_value_intents_return_advisory_product_metadata(tmp_path: Path) -> 
     payload = _sync_payload()
     input_payload = payload["input"]
     assert isinstance(input_payload, dict)
-    input_payload["comments"] = [
-        {
-            "comment_id": 987,
-            "post_id": 123,
-            "comment_status": "approved",
-            "created_gmt": "2026-06-03 03:00:00",
-            "url": "https://example.test/cloud-vector-launch#comment-987",
-            "content_excerpt": "Can BGE-M3 improve Chinese and English semantic search?",
-            "content_hash": "comment-faq-hash-987",
-        }
-    ]
-    database_url, settings, runtime_queue, client = _build_client(
-        tmp_path,
-        settings_overrides={"site_knowledge_comments_enabled": True},
-    )
+    database_url, settings, runtime_queue, client = _build_client(tmp_path)
     _execute(client, payload, idempotency_key="high-value-intents-sync")
     RuntimeService(
         database_url,
@@ -1692,14 +1677,14 @@ def test_high_value_intents_return_advisory_product_metadata(tmp_path: Path) -> 
         _search_payload(
             "Chinese English semantic search questions",
             intent="faq_candidates",
-            source_types=["comment"],
+            source_types=["post"],
         ),
         idempotency_key="faq-candidates-search",
     )["json"]["data"]["result"]
     assert faq["workflow_support"]["workflow"] == "faq_candidate_mining"
-    assert faq["results"][0]["source_type"] == "comment"
+    assert faq["results"][0]["source_type"] == "post"
     assert faq["results"][0]["suggested_use"] == "faq_candidate"
-    assert faq["results"][0]["faq_candidate"]["source_signal"] == ("approved_comment_question")
+    assert faq["results"][0]["faq_candidate"]["source_signal"] == "public_content_question"
     assert faq["results"][0]["faq_mode"] == "wordpress_local_only"
 
     gap = _execute(
@@ -2661,61 +2646,28 @@ def test_targeted_refresh_preserves_missing_public_document(tmp_path: Path) -> N
         assert {chunk.post_id for chunk in session.query(SiteKnowledgeChunk).all()} == {123}
 
 
-def test_comments_are_opt_in_and_source_filtered(tmp_path: Path) -> None:
-    database_url, settings, runtime_queue, client = _build_client(tmp_path)
+@pytest.mark.parametrize("field", ["source_types", "post_types"])
+def test_comment_search_never_expands_to_default_text(tmp_path: Path, field: str) -> None:
+    url, settings, queue, client = _build_client(tmp_path)
+    payload = _search_payload("example")
+    payload["input"]["filters"][field] = [" Comment "]
+    response = _execute(client, payload, idempotency_key="comments-search-retired")
+    assert response["status_code"] in (400, 403, 422)
+    worker = RuntimeService(url, settings=settings, providers={}, runtime_queue=queue)
+    assert worker.process_next_queued_run(timeout_seconds=0) is None
+
+
+@pytest.mark.parametrize("field", ["comments", "documents", "media_items"])
+def test_comments_cannot_be_reintroduced_through_another_field(tmp_path: Path, field: str) -> None:
+    url, settings, queue, client = _build_client(tmp_path)
     payload = _sync_payload()
-    input_payload = payload["input"]
-    assert isinstance(input_payload, dict)
-    input_payload["comments"] = [
-        {
-            "comment_id": 987,
-            "post_id": 123,
-            "comment_status": "approved",
-            "created_gmt": "2026-06-03 03:00:00",
-            "url": "https://example.test/cloud-vector-launch#comment-987",
-            "content_excerpt": "Reader asks whether BGE-M3 improves semantic search.",
-            "content_hash": "comment-hash-987",
-        }
-    ]
-
-    _execute(client, payload, idempotency_key="comments-disabled-sync")
-    RuntimeService(
-        database_url,
-        settings=settings,
-        providers={},
-        runtime_queue=runtime_queue,
-    ).process_next_queued_run(timeout_seconds=0)
-    with get_session(database_url) as session:
-        chunks = list(session.query(SiteKnowledgeChunk).all())
-    assert {chunk.source_type for chunk in chunks} == {"post"}
-
-    enabled_path = tmp_path / "comments-enabled"
-    enabled_path.mkdir()
-    database_url, settings, runtime_queue, client = _build_client(
-        enabled_path,
-        settings_overrides={"site_knowledge_comments_enabled": True},
-    )
-    _execute(client, payload, idempotency_key="comments-enabled-sync")
-    RuntimeService(
-        database_url,
-        settings=settings,
-        providers={},
-        runtime_queue=runtime_queue,
-    ).process_next_queued_run(timeout_seconds=0)
-
-    comment_search = _execute(
-        client,
-        _search_payload(
-            "BGE-M3 semantic search question",
-            intent="site_search",
-            source_types=["comment"],
-        ),
-        idempotency_key="comments-search",
-    )
-    data = comment_search["json"]["data"]["result"]
-    assert data["results"][0]["source_type"] == "comment"
-    assert data["results"][0]["source_id"] == 987
-    assert data["results"][0]["parent_post_id"] == 123
+    payload["input"][field] = [{"comment_id": 91, "post_id": 123, "comment_status": "approved"}]
+    response = _execute(client, payload, idempotency_key="comments-retired")
+    assert response["status_code"] in (400, 403, 422)
+    worker = RuntimeService(url, settings=settings, providers={}, runtime_queue=queue)
+    assert worker.process_next_queued_run(timeout_seconds=0) is None
+    with get_session(url) as session:
+        assert not session.query(SiteKnowledgeDocument).count()
 
 
 def test_zilliz_backend_requires_cloud_managed_credentials(tmp_path: Path) -> None:

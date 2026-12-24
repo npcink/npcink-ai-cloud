@@ -531,3 +531,5 @@ Ruff/mypy 通过。三仓 `article-review-cross-repo-contract.py --extended` 六
 ### 2026-12-24 关闭知识库评论导入和检索开关（待验证）
 
 `ece83f4a`：Addon `b1818a6` 已无评论采集、恢复和普通文章写入。Cloud 仍可通过 settings.site_knowledge_comments_enabled → SiteKnowledgeService.sync/_normalize_public_comment → search 维护另一种未经当前用户需求授权的来源。移除示例和部署模板的开关、评论写入和检索分支。拒绝在 documents/media_items 夹带评论，限定评论的查询不能自动扩大到正文。保留已存数据的精确存在性检查、身份冲突保护与父项撤回边界；不自动迁移、清理、重建或修改现场配置。FAQ 等仍使用公开文章证据。验证签名入口、worker、历史同 ID 隔离、混合写、媒体路径及 FAQ。若真实用户提出独立评论场景，先明确授权和删除边界；回退本组代码即可，无数据迁移。
+
+本地验证：退役实现的站点知识库、原生文章和 WordPress AI 相关套件 799 通过，1 项需 PostgreSQL 环境跳过。补充签名准入后评论专项 6 通过，覆盖两种筛选字段拒绝且不入队；Ruff 通过。未部署或修改存量。

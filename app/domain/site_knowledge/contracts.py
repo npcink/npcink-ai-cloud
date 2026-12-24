@@ -57,7 +57,6 @@ PUBLIC_POST_STATUSES = frozenset({"publish"})
 # statuses, so stale-marked rows stay auditable while staying unreachable.
 SITE_KNOWLEDGE_STALE_POST_STATUS = "stale"
 PUBLIC_POST_TYPES = frozenset({"post", "page", "attachment"})
-PUBLIC_COMMENT_STATUSES = frozenset({"approved", "approve", "1"})
 PUBLIC_SOURCE_TYPES = frozenset({"post", "page", "comment", "media"})
 
 FORBIDDEN_WRITE_KEYS = frozenset(
@@ -92,6 +91,32 @@ class SiteKnowledgeContractViolation(ValueError):
         super().__init__(message)
         self.error_code = error_code
         self.message = message
+
+
+def reject_comment_delivery(payload: dict[str, Any]) -> None:
+    for field in ("documents", "media_items"):
+        items = payload.get(field)
+        if payload.get("comments") or (isinstance(items, list) and any(
+            isinstance(doc, dict) and (looks_like_comment_document(doc)
+                or doc.get("source_type") == "comment" or doc.get("post_type") == "comment")
+            for doc in items
+        )):
+            raise SiteKnowledgeContractViolation(
+                "site_knowledge.scope_invalid", "Comment delivery is retired"
+            )
+
+
+def reject_comment_search(filters: Any) -> None:
+    if not isinstance(filters, dict):
+        return
+    for field in ("post_types", "source_types"):
+        values = filters.get(field, [])
+        if any(str(item).strip().lower() == "comment" for item in (
+            values if isinstance(values, list) else [values]
+        )):
+            raise SiteKnowledgeContractViolation(
+                "site_knowledge.scope_invalid", "Comment retrieval is retired"
+            )
 
 
 def validate_site_knowledge_runtime_contract(
@@ -129,6 +154,7 @@ def validate_site_knowledge_runtime_contract(
     if ability_name == SITE_KNOWLEDGE_SYNC_ABILITY and "index_surface" not in input_payload:
         from app.domain.site_knowledge.delivery_evidence import PUBLIC_TEXT_V3
 
+        reject_comment_delivery(input_payload)
         documents = input_payload.get("documents")
         for doc in documents if isinstance(documents, list) else ():
             evidence = doc.get("delivery_evidence") if isinstance(doc, dict) else None
@@ -145,6 +171,8 @@ def validate_site_knowledge_runtime_contract(
             "site_knowledge.write_posture_required",
             "site knowledge input must use suggestion_only write_posture",
         )
+    if ability_name == SITE_KNOWLEDGE_SEARCH_ABILITY:
+        reject_comment_search(input_payload.get("filters"))
     if "search_surface" in input_payload:
         limit = input_payload.get("max_results", 5)
         if (
