@@ -138,6 +138,7 @@ class ArticleEmbeddingGrant:
         if (
             not source
             or not target
+            or (source.metadata_json or {}).get("article_source_site")
             or source is target
             or not source.account_id
             or source.account_id != target.account_id
@@ -171,6 +172,14 @@ class ArticleEmbeddingGrant:
         )
 
 
+def has_article_partition(session: Session, site_id: str) -> bool:
+    """An absent reader must not expose the other side of a managed index."""
+    owner = Site.metadata_json["article_source_site"].as_string()
+    return session.scalar(select(Site.site_id).where(
+        ((Site.site_id == site_id) & owner.is_not(None)) | (owner == site_id)
+    ).limit(1)) is not None
+
+
 def rejects_parallel_write(session: Session, site_id: str, payload: dict) -> bool:
     """A reader binding never grants deletion of the source site's old text roots."""
     if "index_surface" in payload:
@@ -180,7 +189,8 @@ def rejects_parallel_write(session: Session, site_id: str, payload: dict) -> boo
     if "source_items" in payload:
         return any(
             item["source_type"] != "media" for item in payload["source_items"]
-        ) and session.get(ServiceSetting, reader_key(site_id)) is not None
+        ) and (session.get(ServiceSetting, reader_key(site_id)) is not None
+               or has_article_partition(session, site_id))
     return bool(payload.get("maintenance") or not (
         payload.get("media_items") or payload.get("withdrawn_comment_ids")
     ))

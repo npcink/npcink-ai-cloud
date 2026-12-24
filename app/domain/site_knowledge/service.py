@@ -43,6 +43,7 @@ from app.domain.site_knowledge.article_embedding import (
     ARTICLE_SPACE,
     _configured_reader,
     account_revision,
+    has_article_partition,
     rejects_parallel_write,
 )
 from app.domain.site_knowledge.article_vectors import ArticleVectors
@@ -862,14 +863,17 @@ class SiteKnowledgeService:
 
     def text_site(self, site_id: str) -> str:
         """Resolve storage only. Never borrow a native quote, ability or provider."""
-        if self.settings.environment not in {"development", "test"}:
-            return site_id
         session = self.repository.session
         try:
-            reader = _configured_reader(session, site_id)
+            reader = (_configured_reader(session, site_id)
+                      if self.settings.environment in {"development", "test"} else None)
         except RuntimeErrorBase as exc:
             raise SiteKnowledgeBackendError(exc.error_code, "Text index unavailable") from exc
         if reader is None:
+            if has_article_partition(session, site_id):
+                raise SiteKnowledgeBackendError(
+                    "site_knowledge.index_not_ready", "Missing article source binding"
+                )
             return site_id
         if not reader.owns_index(session, site_id):
             raise SiteKnowledgeBackendError("site_knowledge.scope_invalid", "Invalid text index")

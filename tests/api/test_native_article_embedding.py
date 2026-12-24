@@ -1532,3 +1532,39 @@ def test_over_limit_contract_allows_replacement_but_not_growth(pilot, restore):
             assert row.title == title and row.url == link and row.post_status == "publish"
             assert db.query(ProviderBudgetClaim).filter_by(index_bucket="contract").count() == 1
             assert len(sent) == 3
+
+
+@pytest.mark.parametrize("target", ["partition", "missing_reader"])
+@pytest.mark.parametrize("action", ["search", "delete", "status"])
+def test_storage_partition_is_not_an_independent_text_site(pilot, target, action):
+    from app.core.models import SiteKnowledgeDocument
+    from app.domain.site_knowledge.service import SiteKnowledgeService
+    from tests.api.test_site_knowledge_runtime import _search_payload, _status_payload
+
+    url, settings, queue, client, _, sent = pilot
+    doc = _sync_payload()["input"]["documents"][0]
+    _seed_managed(pilot, [doc])
+    sent.clear()
+    with get_session(url) as db:
+        seed_historical(SiteKnowledgeService(db, settings=settings), "site_alpha", [doc])
+        db.commit()
+    payload = _search_payload("Cloud managed site knowledge")
+    if action == "delete":
+        payload = _sync_payload()
+        payload["input"] = dict(
+            contract_version="site_knowledge_sync.v1", sync_mode="delete",
+            source_items=[{"source_type": "post", "source_id": 123}],
+            write_posture="suggestion_only", direct_wordpress_write=False,
+        )
+    if action == "status":
+        payload = _status_payload()
+    auth = dict(site_id="site_beta", key_id="key_beta") if target == "partition" else {}
+    response = _execute(client, payload, idempotency_key="no-independent-text-site", **auth)
+    if action == "delete":
+        assert response["status_code"] == 403
+    else:
+        assert response["json"]["data"]["status"] == "failed"
+        assert not response["json"]["data"].get("result")
+    assert queue.consume(0) is None and not sent
+    with get_session(url) as db:
+        assert db.query(SiteKnowledgeDocument).count() == 2
