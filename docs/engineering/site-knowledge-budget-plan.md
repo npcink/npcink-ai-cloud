@@ -163,3 +163,7 @@
 ### 2026-12-24 新站自动绑定（实施前，基线 0b91e304）
 
 `consume_wordpress_addon_connection` 已锁账户、检查订阅、创建站点和验证席位；`_configured_reader` 只读，现无正式新站写入方。仅在 production 新站激活成功的同一事务创建无密钥、无成员、无席位的空派生 Site 和原 reader。复用 ServiceSetting 保存服务方对新站的明确投递策略、同一供应商账户修订、探针与报价；不从其他站复制，不自动启用搜索，WP 不传授权。缺失或无效不影响连接，不迁移旧站、转移站、已停用授权或历史数据。禁用共享报价后不得继续付费，仍保留原撤回与回执。验证新站、重复、禁用、归属、席位、模拟费用和撤回。回退先停新绑定和付费，核对在途再回退，保留存量分区和撤回能力；不启用现场设置、不触发首建。只有新证据证明旧站迁移安全时再扩围。
+
+**本地实现与验证（归档 55ad1d65 后）**：`new_wordpress_article_delivery` 是显式、默认不存在的 Cloud ServiceSetting（同名 kind，enabled、ready），不是客户输入。仅适用于 production、postgres_json、incremental=true、有效 account_revision、probe_revision、price_revision、正数 price_input。新站只有在授权明确为 native_search=true 时才可搜索；每次读回仍核验共享开关，不复制价格或凭据。停用共享配置保留归属与免费撤回，付费准入/worker 不再取得报价。没有修改部署配置，也没有代替运营方验证真实供应商。已存在、转移、首次未激活或未配策略的站点不会在重连时自动迁移。
+
+测试库下经 Portal 新站兑换、无策略、停用、供应商错配、测试环境、重连、单席位及无密钥检查；签名新增一次模拟调用、停用后在途与新请求零调用，撤回成功零调用。五组共 259 通过、6 项私有 PG 未配置跳过，修改路径 Ruff、应用 mypy 通过。尚非生产验收。

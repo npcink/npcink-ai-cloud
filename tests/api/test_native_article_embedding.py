@@ -1783,3 +1783,52 @@ def test_production_article_delivery_requires_site_bound_reader(pilot):
     assert revoked["article_delivery"]["enabled"] is False
     assert send("denied", _change(revision=4))["status_code"] == 403
     assert len(sent) == 2
+
+
+def test_auto_article_policy_stop_blocks_paid_worker_but_not_removal(pilot):
+    from app.adapters.providers.registry import resolve_execution_provider_adapters
+    from app.core.models import Site
+    from app.domain.site_knowledge.article_embedding import (
+        NEW_ARTICLE_POLICY,
+        bind_new_article_index,
+        reader_key,
+    )
+
+    url, settings, queue, client, grant, sent = pilot
+    settings.environment = "production"
+    client.app.state.services.article_embedding_grant = None
+    with get_session(url) as db:
+        db.add(ServiceSetting(
+            setting_id=NEW_ARTICLE_POLICY, setting_kind=NEW_ARTICLE_POLICY, status="ready",
+            config_json=dict(deployment="production", retrieval="postgres_json", incremental=True,
+                             account_revision=grant.account_revision,
+                             probe_revision=VL_PROBE_REVISION,
+                             price_revision="fixture", price_input=0.7),
+        ))
+        db.flush()
+        site = db.get(Site, "site_alpha")
+        bind_new_article_index(db, site)
+        bind_new_article_index(db, site)
+        assert "price_input" not in db.get(ServiceSetting, reader_key(site.site_id)).config_json
+        db.commit()
+    worker = RuntimeService(url, settings=settings, runtime_queue=queue,
+                            providers=resolve_execution_provider_adapters(settings))
+
+    def send(key, body):
+        return _execute(client, body, nonce=key, idempotency_key=key)["status_code"]
+
+    assert send("publish", _change()) == 200
+    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+    assert len(sent) == 1
+    assert send("pending", _change(revision=2)) == 200
+    with get_session(url) as db:
+        db.get(ServiceSetting, NEW_ARTICLE_POLICY).enabled = False
+        db.commit()
+    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "failed"
+    assert send("disabled", _change(revision=3)) == 503
+    remove = _change(revision=4)
+    remove["input"].pop("operation_source")
+    remove["input"].update(documents=[], withdrawn_post_ids=remove["input"]["post_ids"])
+    assert send("withdraw", remove) == 200
+    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+    assert len(sent) == 1

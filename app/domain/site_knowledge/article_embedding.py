@@ -225,6 +225,53 @@ def reader_key(site_id: str) -> str:
     return "native_articles_" + sha256(site_id.encode()).hexdigest()[:48]
 
 
+# Operator-owned policy, never a request field or a copy of another site's reader.
+NEW_ARTICLE_POLICY = "new_wordpress_article_delivery"
+
+
+def _article_policy(session: Session) -> dict | None:
+    row = session.get(ServiceSetting, NEW_ARTICLE_POLICY, populate_existing=True)
+    if not (row and row.setting_kind == NEW_ARTICLE_POLICY and row.enabled
+            and row.status == "ready" and isinstance(row.config_json, dict)):
+        return None
+    cfg = row.config_json
+    if not (cfg.get("deployment") == "production" and cfg.get("incremental") is True
+            and cfg.get("retrieval") == "postgres_json"
+            and cfg.get("probe_revision") == VL_PROBE_REVISION
+            and all(isinstance(cfg.get(k), str) and cfg[k].strip()
+                    for k in ("account_revision", "price_revision"))
+            and type(cfg.get("price_input")) in (float, int) and 0 < cfg["price_input"] <= 1e9):
+        return None
+    return cfg
+
+
+def bind_new_article_index(session: Session, site: Site) -> None:
+    """Only from a new, activated Addon exchange, under the account lock."""
+    cfg = _article_policy(session)
+    if not cfg or not site.account_id or site.status != "active":
+        return
+    key = reader_key(site.site_id)
+    index = "articles_" + key.removeprefix("native_articles_")
+    if (session.get(ServiceSetting, key) or session.get(Site, index)
+            or has_article_partition(session, site.site_id)):
+        return
+    probe = ArticleEmbeddingGrant(site.site_id, cfg["account_revision"], cfg["probe_revision"],
+                                  cfg["price_revision"], cfg["price_input"], 1024)
+    if not probe.quote(session, site.site_id):
+        return
+    digest = sha256(f"{site.account_id}:{site.site_id}:{index}:{VL_SPACE_ID}".encode()).hexdigest()
+    session.add(Site(site_id=index, account_id=site.account_id, name="Article index",
+                     metadata_json={"article_source_site": site.site_id, "digest": digest}))
+    session.add(ServiceSetting(
+        setting_id=key, setting_kind="native_article_reader", enabled=True, status="ready",
+        config_json={"site_id": site.site_id, "index": index, "manifest": digest,
+                     "deployment": "production", "retrieval": "postgres_json",
+                     "policy": NEW_ARTICLE_POLICY, "account_revision": cfg["account_revision"],
+                     "incremental": True, "native_search": cfg.get("native_search") is True},
+    ))
+    session.flush()
+
+
 @lru_cache(maxsize=1)
 def _reader(
     site: str,
@@ -271,6 +318,22 @@ def _configured_reader(session: Session, site_id: str) -> ArticleEmbeddingGrant 
     if row is None:
         return None
     cfg = row.config_json
+    policy_ready = True
+    if isinstance(cfg, dict) and "policy" in cfg:
+        if (cfg["policy"] != NEW_ARTICLE_POLICY or cfg.get("deployment") != "production"
+                or not isinstance(cfg.get("account_revision"), str) or not cfg["account_revision"]):
+            raise RuntimeErrorBase(503, "site_knowledge.index_not_ready", "Invalid binding")
+        policy = _article_policy(session)
+        # Preserve storage and free withdrawals, but never fall back to a cached quote.
+        if not policy or policy["account_revision"] != cfg["account_revision"]:
+            policy_ready = False
+        else:
+            cfg = dict(
+                cfg, price_input=policy["price_input"], price_revision=policy["price_revision"],
+                probe_revision=policy["probe_revision"],
+                native_search=(cfg.get("native_search") is True
+                               and policy.get("native_search") is True),
+            )
     if (
         row.setting_kind != "native_article_reader"
         or not row.enabled
@@ -282,10 +345,13 @@ def _configured_reader(session: Session, site_id: str) -> ArticleEmbeddingGrant 
         or cfg.get("retrieval", "postgres_json") not in ("postgres_json", "milvus")
         or not all(
             isinstance(cfg.get(k), str) and cfg[k].strip()
-            for k in ("index", "manifest", "account_revision", "price_revision", "probe_revision")
+            for k in ("index", "manifest", "account_revision")
         )
-        or type(cfg.get("price_input")) not in (int, float)
-        or not 0 < cfg["price_input"] <= 1e9
+        or (policy_ready and not (
+            type(cfg.get("price_input")) in (int, float) and 0 < cfg["price_input"] <= 1e9
+            and all(isinstance(cfg.get(k), str) and cfg[k].strip()
+                    for k in ("price_revision", "probe_revision"))
+        ))
     ):
         raise RuntimeErrorBase(503, "site_knowledge.index_not_ready", "Article reader unavailable")
     rank = cfg.get("rerank")
@@ -306,9 +372,9 @@ def _configured_reader(session: Session, site_id: str) -> ArticleEmbeddingGrant 
         cfg["index"],
         cfg["manifest"],
         cfg["account_revision"],
-        cfg["price_revision"],
-        cfg["price_input"],
-        cfg["probe_revision"],
+        cfg["price_revision"] if policy_ready else "",
+        cfg["price_input"] if policy_ready else -1,
+        cfg["probe_revision"] if policy_ready else "",
         rank["price_input"] if rank else None,
         rank["revision"] if rank else "",
         cfg.get("incremental") is True,
@@ -317,7 +383,7 @@ def _configured_reader(session: Session, site_id: str) -> ArticleEmbeddingGrant 
         cfg.get("reference_search") is True,
         cfg.get("site_answer_internal_query") is True,
         cfg.get("deployment", ""),
-        cfg.get("native_search") is True,
+        policy_ready and cfg.get("native_search") is True,
     )
 
 

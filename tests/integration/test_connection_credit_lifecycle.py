@@ -281,3 +281,80 @@ def test_concurrent_exchanges_last_bonus(
         service.get_portal_account_quota_summary(a)["ai_credits"]["total_remaining"]
         for a in pending
     ) == [300, 800]
+
+
+@pytest.mark.parametrize("mode", ["ready", "absent", "wrong_provider", "disabled", "test"])
+def test_addon_exchange_creates_only_authorized_empty_index(tmp_path, mode):
+    from app.adapters.repositories.commercial_site_queries import CommercialSiteQueries
+    from app.core.models import ProviderConnection, ServiceSetting, Site, SiteApiKey
+    from app.domain.site_knowledge.article_embedding import (
+        NEW_ARTICLE_POLICY,
+        _configured_reader,
+        account_revision,
+        reader_key,
+    )
+    from app.domain.site_knowledge.vector_profile_contract import VL_PROBE_REVISION
+
+    db, client = portal._build_client(tmp_path)
+    account = register(client, "binding@example.com")
+    settings = client.app.state.services.settings
+    if mode != "test":
+        settings.environment = "production"
+        settings.browser_origin_allowlist = "https://cloud.example.com"
+        client.headers.update({"origin": "https://cloud.example.com"})
+    with get_session(db) as session:
+        provider = ProviderConnection(
+            connection_id="siliconflow", provider_type="siliconflow", display_name="shared",
+            enabled=True, status="ready", source_role="execution_source",
+            base_url="https://api.siliconflow.cn/v1", secret_ciphertext="fixture",
+            config_json={"kind": "siliconflow", "provider_id": "siliconflow"},
+        )
+        session.add(provider)
+        session.flush()
+        if mode != "absent":
+            session.add(ServiceSetting(
+                setting_id=NEW_ARTICLE_POLICY, setting_kind=NEW_ARTICLE_POLICY,
+                status="ready", enabled=mode != "disabled",
+                config_json=dict(
+                    deployment="production", retrieval="postgres_json", incremental=True,
+                    account_revision=("wrong" if mode == "wrong_provider"
+                                      else account_revision(provider)),
+                    probe_revision=VL_PROBE_REVISION, price_revision="fixture", price_input=0.7,
+                ),
+            ))
+        session.commit()
+
+    def connect(seq):
+        _, connection = portal._connect_wordpress_addon(
+            client, account_id=account, site_url="https://binding.example.com",
+            site_name="Binding", state=f"binding-addon-state-{seq}",
+            idempotency_key=f"connect-binding-{seq}",
+        )
+        assert connection["activation_state"] == "active"
+        return connection["site_id"]
+
+    site_id = connect(1)
+    with get_session(db) as session:
+        reader = _configured_reader(session, site_id)
+        assert CommercialSiteQueries(session).count_sites_by_account(
+            account_ids=[account], statuses=["active"]
+        ) == {account: 1}
+        if mode != "ready":
+            assert reader is None
+            return
+        assert reader and reader.owns_index(session, site_id) and reader.quote(session, site_id)
+        assert not reader.native_search and reader.incremental
+        index = reader.read_index
+        assert not session.scalar(select(SiteApiKey).where(SiteApiKey.site_id == index))
+        session.get(ServiceSetting, NEW_ARTICLE_POLICY).enabled = False
+        session.commit()
+        paused = _configured_reader(session, site_id)
+        assert paused.owns_index(session, site_id) and paused.quote(session, site_id) is None
+        session.get(ServiceSetting, reader_key(site_id)).enabled = False
+        session.get(ServiceSetting, NEW_ARTICLE_POLICY).enabled = True
+        session.commit()
+    assert connect(2) == site_id
+    with get_session(db) as session:
+        assert not session.get(ServiceSetting, reader_key(site_id)).enabled
+        ids = session.scalars(select(Site.site_id).where(Site.account_id == account))
+        assert set(ids) == {index, site_id}
