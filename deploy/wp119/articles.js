@@ -15,36 +15,42 @@ function knowledge(p, key) {
     if (!i || i.direct_wordpress_write !== false || i.write_posture !== 'suggestion_only' ||
         p.storage_mode !== 'result_only' || p.retry_max !== 0 || typeof key !== 'string') return false;
     const article = p.data_classification === 'public_site_content';
-    if (article && i.source_items) return cleanup(p, key);
+    if (article && p.ability_name === 'npcink-cloud/site-knowledge-status') return statusRead(p, key);
     if (!keys(p, envelope + ' retention_ttl policy') || p.retention_ttl !== 86400 ||
         !keys(p.policy, 'allow_fallback')) return false;
-    if (article && p.ability_name === 'npcink-cloud/site-knowledge-status') {
-        return p.contract_version === 'site_knowledge_status.v1' && p.execution_pattern === 'inline' &&
-            within(p.timeout_seconds, 20) && statusKey(key) && p.policy.allow_fallback === true &&
-            keys(i, 'contract_version include_coverage post_ids write_posture direct_wordpress_write') &&
-            i.contract_version === p.contract_version && i.include_coverage === true &&
-            Array.isArray(i.post_ids) && i.post_ids.length <= 1000 &&
-            i.post_ids.every((id, n, ids) => Number.isSafeInteger(id) && id > 0 && ids.indexOf(id) === n);
-    }
+    if (article && i.source_items) return cleanup(p, key);
     if (p.policy.allow_fallback !== false) return false;
     return article ? articles(p) : p.data_classification === 'internal' && media(p, key);
 }
-function statusKey(k) {
-    return /^site_knowledge_site_knowledge_status_v1_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(k);
+function singleMedia(items) {
+    if (!Array.isArray(items) || items.length !== 1) return false;
+    const row = items[0];
+    return keys(row, 'source_id source_type') && row.source_type === 'media' && within(row.source_id, 2147483647);
 }
-function cleanup(p,k) {
-    const i=p.input;
-    if (p.contract_version!==i.contract_version || !Array.isArray(i.source_items) || i.source_items.length!==1) return false;
-    const row=i.source_items[0];
-    if (!keys(row,'source_id source_type') || row.source_type!=='media' || !Number.isSafeInteger(row.source_id) || row.source_id<1 || row.source_id>2147483647) return false;
-    const base='contract_version source_items write_posture direct_wordpress_write';
-    if (p.ability_name==='npcink-cloud/site-knowledge-status') return keys(p,envelope) && keys(i,base) &&
-        p.contract_version==='site_knowledge_status.v1' && p.execution_pattern==='inline' && within(p.timeout_seconds, 20) &&
-        statusKey(k);
-    return keys(p,envelope+' retention_ttl policy') && keys(i,base+' sync_mode') && i.sync_mode==='delete' &&
-        p.ability_name==='npcink-cloud/site-knowledge-sync' && p.contract_version==='site_knowledge_sync.v1' &&
-        p.execution_pattern==='whole_run_offload' && within(p.timeout_seconds, 60) && p.retention_ttl===86400 &&
-        keys(p.policy,'allow_fallback') && p.policy.allow_fallback===true && /^site_knowledge_source_[a-f0-9]{64}$/.test(k);
+function statusRead(p, key) {
+    const i = p.input, base = 'contract_version write_posture direct_wordpress_write ';
+    if (p.contract_version !== 'site_knowledge_status.v1' || i.contract_version !== p.contract_version ||
+        p.execution_pattern !== 'inline' || !within(p.timeout_seconds, 20) ||
+        !/^site_knowledge_site_knowledge_status_v1_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key)) return false;
+    if (keys(p, envelope)) {
+        if (keys(i, base + 'source_items')) return singleMedia(i.source_items);
+        const page = i.media_source_page;
+        return keys(i, base + 'media_source_page') && keys(page, 'after_source_id limit') &&
+            page.limit === 100 && Number.isSafeInteger(page.after_source_id) && page.after_source_id >= 0;
+    }
+    return keys(p, envelope + ' retention_ttl policy') && p.retention_ttl === 86400 &&
+        keys(p.policy, 'allow_fallback') && p.policy.allow_fallback === true &&
+        keys(i, base + 'include_coverage post_ids') && i.include_coverage === true &&
+        Array.isArray(i.post_ids) && i.post_ids.length <= 1000 &&
+        i.post_ids.every((id, n, ids) => Number.isSafeInteger(id) && id > 0 && ids.indexOf(id) === n);
+}
+function cleanup(p, key) {
+    const i = p.input;
+    return p.ability_name === 'npcink-cloud/site-knowledge-sync' && p.contract_version === 'site_knowledge_sync.v1' &&
+        i.contract_version === p.contract_version && p.execution_pattern === 'whole_run_offload' &&
+        within(p.timeout_seconds, 60) && p.policy.allow_fallback === true && /^site_knowledge_source_[a-f0-9]{64}$/.test(key) &&
+        keys(i, 'contract_version source_items write_posture direct_wordpress_write sync_mode') &&
+        i.sync_mode === 'delete' && singleMedia(i.source_items);
 }
 function keys(o, names) {
     return o !== null && typeof o === 'object' && !Array.isArray(o) &&
@@ -115,6 +121,46 @@ function review(p, key, body) {
         !keys(p.input,'instruction snapshot_sha256 language checks offset_unit blocks')) return false;
     return consume('/run/wp119-review/' + crypto.createHash('sha256').update(body).digest('hex'));
 }
+// One connector transport, separate authorities. Only Cloud interprets text prompts and schemas.
+function connector(p, key, body, proof) {
+    if (p.ability_name !== 'npcink-cloud/connector-runtime' || body.length > 49152 ||
+        p.site_id !== 'site_127-0-0-1_p18020' || p.contract_version !== 'cloud_connector_runtime.v1' ||
+        p.channel !== 'editor' || p.ability_family !== 'text' || p.execution_kind !== 'text' ||
+        p.execution_pattern !== 'inline' || p.data_classification !== 'internal' ||
+        !within(p.timeout_seconds, 60) || p.retry_max !== 0) return false;
+    const i = p.input;
+    if (!keys(i, 'site_url platform_kind connector_id connector_version suggestion_only operation_contract') ||
+        i.site_url !== 'http://127.0.0.1:18020' || i.platform_kind !== 'wordpress' ||
+        i.connector_id !== 'npcink-cloud-addon' || i.suggestion_only !== true) return false;
+    const op = i.operation_contract;
+    if (!keys(op, 'contract_version task request') || op.contract_version !== 'wordpress_operation.v1') return false;
+    const fields = envelope + ' site_id ability_family channel execution_kind retention_ttl';
+    const digest = crypto.createHash('sha256').update(key + '\n').update(body).digest('hex');
+    if (op.task === 'text_generation') {
+        if (proof !== undefined || !keys(p, fields) || p.storage_mode !== 'result_only' ||
+            p.retention_ttl !== 86400 || !/^wp_ai_connector_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key) ||
+            !op.request || typeof op.request.source_text !== 'string' || !op.request.source_text.trim() ||
+            (op.request.max_tokens !== undefined && !within(op.request.max_tokens, 2048))) return false;
+        return consume('/run/wp119-text/' + digest);
+    }
+    if (op.task !== 'workspace_readonly' || !keys(p, fields + ' profile_id') ||
+        !/^wp_ai_workspace_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key) ||
+        p.profile_id !== 'wp-ai.short-text' || p.storage_mode !== 'no_store' || p.retention_ttl !== 0 ||
+        !(keys(op.request, 'messages tools system_instruction max_tokens') ||
+            (keys(op.request, 'messages tools system_instruction max_tokens final_answer') && op.request.final_answer === true)) ||
+        !within(op.request.max_tokens, 2048)) return false;
+    // Independent opt-in. Never downgrade a rejected daily request to a trial grant.
+    if (proof !== undefined) {
+        if (typeof proof !== 'string' || !/^[a-f0-9]{64}$/.test(proof)) return false;
+        const secret = fs.readFileSync('/run/wp119-daily.key', 'utf8');
+        if (!/^[a-f0-9]{64}$/.test(secret)) return false;
+        const expected = crypto.createHmac('sha256', secret).update(digest).digest('hex');
+        let diff = 0;
+        for (let j = 0; j < 64; j++) diff |= proof.charCodeAt(j) ^ expected.charCodeAt(j);
+        return diff === 0;
+    }
+    return consume('/run/wp119-workspace/' + digest);
+}
 function consume(file) {
     const grant = fs.statSync(file);
     const age = Date.now() - grant.mtimeMs;
@@ -123,24 +169,29 @@ function consume(file) {
     fs.unlinkSync(file);
     return true;
 }
+function deny(r) {
+    r.headersOut['Content-Type'] = 'application/json';
+    return r.return(403, JSON.stringify({error_code:'development.access_denied', message:'当前开发环境未允许此请求。'}));
+}
 function gate(r) {
     try {
         const h = r.headersIn, key = h['Idempotency-Key'];
         if (r.method !== 'POST' || r.variables.request_uri !== '/v1/runtime/execute' ||
             h['Content-Type'] !== 'application/json' || h['Content-Encoding'] || !key || !signedSite(h) ||
-            !h['X-Npcink-Nonce']) return r.return(403);
+            !h['X-Npcink-Nonce']) return deny(r);
         const p = JSON.parse(r.requestText);
-        if (knowledge(p, key) || selector(p, key, r.requestBuffer.length) || review(p, key, r.requestBuffer)) return r.internalRedirect('@native_article_checked');
+        if (knowledge(p, key) || selector(p, key, r.requestBuffer.length) || review(p, key, r.requestBuffer) ||
+            connector(p, key, r.requestBuffer, h['X-Npcink-Workspace-Proof'])) return r.internalRedirect('@native_article_checked');
     } catch (e) { /* No request contents in logs. */ }
-    return r.return(403);
+    return deny(r);
 }
 function receipt(r) {
     const uri = r.variables.request_uri, h = r.headersIn;
     if (r.method === 'GET' && signedSite(h) && !h['X-Npcink-Nonce'] && (
         /^\/v1\/runs\/by-idempotency\/site_knowledge_source_[0-9a-f]{64}$/.test(uri) ||
-        /^\/v1\/runs\/by-idempotency\/article_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(uri)
+        /^\/v1\/runs\/by-idempotency\/(article|wp_ai_connector)_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(uri)
     )) return r.internalRedirect('@native_article_checked');
-    return r.return(403);
+    return deny(r);
 }
 function media(p,key) {
     if (p.execution_pattern !== 'inline' || !within(p.timeout_seconds, 20)) return false;

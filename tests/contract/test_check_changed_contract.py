@@ -195,6 +195,14 @@ def test_boundary_document_is_not_misclassified_as_low_risk_docs_only() -> None:
     assert ["pnpm", "run", "check:anti-drift"] in plan["specialized_commands"]
 
 
+def test_wp119_edge_routes_source_and_tests_to_one_offline_gate() -> None:
+    source, test = "deploy/wp119/articles.js", "tests/contract/wp119-edge.mjs"
+    for paths in ((source,), (test,), (source, test)):
+        plan = _plan(*paths)
+        assert plan["specialized_commands"] == [["node", test]]
+        assert (ROOT / test).is_file()
+
+
 def test_all_specialized_commands_reference_existing_source_gates() -> None:
     package_scripts = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["scripts"]
     plans = [

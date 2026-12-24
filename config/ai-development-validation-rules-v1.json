@@ -2,6 +2,15 @@
   "schema_version": 1,
   "rules": [
     {
+      "id": "wp119_edge",
+      "tier": "L2",
+      "reason": "The 119 development proxy must preserve signed access, scoped reads and independent grants.",
+      "match_any": ["deploy/wp119/articles.js", "tests/contract/wp119-edge.mjs"],
+      "documents": ["docs/engineering/wp119-edge.md"],
+      "commands": [["node", "tests/contract/wp119-edge.mjs"]],
+      "followups": ["Compare mounted source and pending receipts, then exercise isolated njs before any authorized switch."]
+    },
+    {
       "id": "agent_feedback_quality",
       "tier": "L2",
       "reason": "Agent feedback changes affect the shared quality evidence contract and local-control-plane boundary.",
