@@ -262,9 +262,10 @@ def validate_wordpress_operation_contract(value: Any) -> dict[str, Any]:
         request = validate_image_editing_request(request)
 
     if task == "workspace_readonly":
-        allowed = {"messages", "tools", "system_instruction", "max_tokens"}
+        allowed = {"messages", "tools", "system_instruction", "max_tokens", "final_answer"}
         if (
             set(request) - allowed
+            or ("final_answer" in request and request["final_answer"] is not True)
             or not isinstance(request.get("messages"), list)
             or not isinstance(request.get("tools"), list)
         ):

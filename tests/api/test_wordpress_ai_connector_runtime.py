@@ -6307,6 +6307,49 @@ def test_signed_workspace_readonly_round_trip_projects_one_declared_call(tmp_pat
     ]
     assert body["data"]["result"]["operation_contract"]["task"] == "workspace_readonly"
 
+    def finish(request: ProviderExecutionRequest) -> ProviderExecutionResult:
+        assert "tools" not in request.input_payload
+        assert request.input_payload["input"][-1]["role"] == "tool"
+        assert "fixture-link" in request.input_payload["input"][-1]["content"]
+        return ProviderExecutionResult(
+            output={"response_status": "completed", "output_text": "See fixture-link"},
+            latency_ms=10, tokens_in=24, tokens_out=5, cost=0,
+        )
+
+    provider.execute = finish  # type: ignore[method-assign]
+    scene = payload["input"]["operation_contract"]["request"]
+    scene["final_answer"] = True
+    call = output["function_calls"][0]
+    scene["messages"].extend([
+        {"role": "model", "parts": [{"type": "function_call", **call}]},
+        {"role": "user", "parts": [{
+            "type": "function_response", "name": call["name"], "id": call["id"],
+            "response": {"link": "fixture-link"},
+        }]},
+    ])
+    runtime = WordPressOperationRuntime()
+    final_input = runtime.build_provider_input(payload["input"])
+    unexpected = runtime.prepare_provider_output(
+        input_payload=final_input,
+        provider_output={"tool_calls": [{
+            "id": "new-call", "type": "function",
+            "function": {"name": call["name"], "arguments": "{}"},
+        }]},
+    )
+    assert not unexpected.accepted and unexpected.output == {}
+    assert unexpected.error_code == "provider.workspace_tool_undeclared"
+
+    body_bytes = json.dumps(payload).encode("utf-8")
+    final = client.post("/v1/runtime/execute", content=body_bytes, headers=merge_json_headers(
+        build_auth_headers(
+            "POST", "/v1/runtime/execute", body=body_bytes, site_id="site_alpha",
+            key_id=TEST_KEY_ID, secret=TEST_SECRET, nonce="nonce-workspace-final",
+            idempotency_key="workspace-final",
+        )
+    ))
+    assert final.status_code == 200, final.text
+    assert final.json()["data"]["result"]["output"] == {"output_text": "See fixture-link"}
+
 
 def test_workspace_readonly_rejects_unknown_tool_before_provider(tmp_path: Path) -> None:
     database_url, client, provider = _build_client(tmp_path, price_text=True)
@@ -6597,6 +6640,17 @@ def test_workspace_readonly_rejects_unresolved_call_overflow_and_model_response(
     assert whitespace.value.error_code == "wordpress_operation.workspace_call_invalid"
 
 
+def test_workspace_readonly_rejects_tool_markup_as_final_text() -> None:
+    decision = WordPressOperationRuntime().prepare_provider_output(
+        input_payload={"metadata": {"task": "workspace_readonly"}},
+        provider_output={"output_text": "<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name=read>"},
+        finish_reason="stop",
+    )
+    assert not decision.accepted
+    assert decision.output == {}
+    assert decision.error_code == "provider.workspace_output_invalid"
+
+
 def test_workspace_readonly_rejects_tool_calls_finish_without_calls() -> None:
     decision = WordPressOperationRuntime().prepare_provider_output(
         input_payload={"metadata": {"task": "workspace_readonly"}, "tools": []},
@@ -6605,3 +6659,22 @@ def test_workspace_readonly_rejects_tool_calls_finish_without_calls() -> None:
     )
     assert not decision.accepted
     assert decision.error_code == "provider.workspace_tool_call_invalid"
+
+
+@pytest.mark.parametrize(("count", "name", "args", "reason"), [
+    (3, "read", "{}", "count_invalid"),
+    (1, "other", "{}", "undeclared"),
+    (1, "read", "{", "arguments_json"),
+    (1, "read", "[]", "arguments_shape"),
+    (2, "read", "{}", "identity_invalid"),
+])
+def test_workspace_readonly_rejects_invalid_batch_without_payload(
+    count: int, name: str, args: str, reason: str,
+) -> None:
+    call = {"type": "function", "id": "opaque", "function": {"name": name, "arguments": args}}
+    decision = WordPressOperationRuntime().prepare_provider_output(
+        input_payload={"metadata": {"task": "workspace_readonly"}, "tools": [{"name": "read"}]},
+        provider_output={"tool_calls": [call] * count, "output_text": "partial"},
+    )
+    assert not decision.accepted and decision.output == {}
+    assert decision.error_code == "provider.workspace_tool_" + reason
