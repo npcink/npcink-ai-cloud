@@ -71,3 +71,20 @@ Addon `read_media_source_page` 用已有 `site_knowledge_status.v1` 读取媒体
 ### 标准文本回执缺口（实施前）
 
 `execute_with_receipt_recovery` 发现未确认时保存原键，`recover_text_result` → `get_run_by_idempotency` 只查原运行。现场 `edge.conf` 只有 article、site_knowledge_source 及独立的 ask_media_batch 入口，前两者走 `articles.receipt`。仅改 POST 会导致响应丢失后无法恢复。Cloud `app/api/routes/runs.py` 已要求 `runtime:read`，按签名站点查询，不触发运行。计划扩展已有 UUID 回执校验到 `wp_ai_connector_`，仅 GET；原有文章及媒体路径不变，不允许任意键或附加查询参数。缺失/错误均不能授权重发。共享切换必须同时备份并复核 edge.conf 与 JS，先验证只读再启用新许可；有在途先禁新许可、保留查询直至终态，不直接撤回查询。回退恢复两份原件。若签名或站点隔离失败立即停用新增授权。
+
+### 实施与验证 · 2026-12-24（本地候选，不是共享切换）
+
+`5e065b04`，JS `6c725cea`。`connector` 取代独立 `workspace()`，保留原证明和授权边界；`statusRead` 合并覆盖率、媒体分页和单项状态，删除路径独立。原生标准文本复用已有 `consume`，目录 `/run/wp119-text/` 默认不存在；空文件名算法与 Workspace 单次许可相同（原键、换行、原始字节），仅对应 `wp_ai_connector_` UUID，最长 10 分钟。仅在锁内对已审查、批准的公开输入签发；不从网络流量反签。48 KiB、60 秒，显式 max_tokens 上限 2048，缺省按 Cloud 估算（不能当作 2048 硬限制），必须按实际最大可能成本复核。不要把无额度、过期、非公开、错误站点或路径失败自动切到 Workspace。供应商共享计数器快照：DeepSeek 日/月限 5/30 元，SiliconFlow 3/15 元；按 provider、账户类别和周期归集，非站点预算、非消耗账单。未新增或放宽常态授权。
+
+新版拒绝为固定 403 `development.access_denied`，不暴露许可详情。119 已装 Addon 0.4.5 的真实解码函数用合成响应验证：HTML 403 → `cloud_runtime_response_invalid` 502，候选 JSON → `cloud_development_access_denied` 403。上层 UI 是否保留提示未验证。没有改变 Cloud 业务错误、空结果、费用与任务判定。
+
+**必须配套，尚未应用**：现场 `edge.conf` 只有 article/source 两段 `articles.receipt` 和独立媒体批次。保留原有入口，在相邻处增加下列只读转发，不能只覆盖 JS。JS 验证完整 UUID 和方法，Cloud 继续核实签名与站点。先用 `nginx -t` 与隔离环境核实路径、验证旧 worker 退出、签名缺失/跨站拒绝和无匹配时不产生运行，再允许新请求。
+
+```nginx
+location ^~ /v1/runs/by-idempotency/wp_ai_connector_ {
+    js_content articles.receipt;
+}
+```
+
+- 本地：`node tests/contract/wp119-edge.mjs` 273 项，已接入原 `check_changed.py` L2 专项选择；路由测试 35 项，连接器及固定槽 23 项、媒体清单 20 项、回执 2 项。签名回执测试核对原运行、模型记录与计量不变，未命中与未授权分开；不是实际断网测试。Ruff、diff 通过。
+- 119 隔离 njs：24 个允许/拒绝结果符合预期，使用已装 Addon 生成的合成文本请求，临时目录，无真实许可。未更新 Nginx、未运行补漏/撤回、未写稿，模型调用 0。未核实真实页面、网关配套路由、真实在途恢复、日常授权、CI 或生产。现有选择器、审阅、Workspace 脚本仍有消费者，不清理。客户正式连接使用原 Cloud 接口，不应安装本开发网关；本次不能证明客户无需人工干预即可完成任务。
