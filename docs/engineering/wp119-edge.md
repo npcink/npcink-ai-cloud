@@ -63,3 +63,7 @@ Addon `class-cloud-runtime-client.php` 签名 → WP edge Nginx 精确 POST `/v1
 Cloud `contract_validation.py` 核实站点和执行范围，`wordpress_ai_connector/runtime.py` 用托管配置覆盖请求重试与备用。一次许可不等于一次模型调用。119 `e4024b46` 只读快照：短文本一个 Flash Responses 槽，max_retries=0、allow_fallback=false，输入/输出 2/8 元每百万 token。发放前在同一锁内复核路由、限价、余额、实际数据范围及在途回执；无法保证单次或金额即停。日/月供应商预算不是站点额度，不另造钱包，不改共享限额。普通文本 Addon 默认 result_only、86400 秒，非 no_store；未经确认不外发私人稿件。
 
 **计划与回退**：正例用 Addon 原生信封，反例覆盖篡改、未授权、超时、过期、重复、混用证明、跨站、错误响应；回归知识库、媒体、选择器、审阅、Workspace。共享切换另核锁、版本、原件备份、临时许可及配对、nginx 检查与原用户路径；仅在目标摘要匹配时原位恢复切换前原件，复验，不回滚 Cloud 数据或覆盖并行工作。仅真实遗漏、费用或权限缺口重开，不移除仍有消费者的机制。
+
+### 只读媒体清单补充归档（实施前）
+
+Addon `read_media_source_page` 用已有 `site_knowledge_status.v1` 读取媒体 ID（游标、100 条），Cloud `normalize_media_source_page` 及 `service.status` 已按站点执行，`4b0bc983` 只接纳单媒体状态和覆盖率。采纳投递补漏会话的分页反例，合并三个读操作的状态信封，单媒体删除仍走原有独立 sync、来源键及策略。不得因返回空页、失败或清单不完整推断可撤回；不启动补漏任务。验证读写混用、跨站、边界、缺字段、原有删除与回执；回退同上。只在正式读取合同变更或真实调用阻塞时再调整。
