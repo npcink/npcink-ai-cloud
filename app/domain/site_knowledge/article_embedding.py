@@ -15,7 +15,7 @@ from app.core.db import get_session
 from app.core.models import ProviderConnection, ServiceSetting, Site
 from app.domain.runtime.errors import RuntimeErrorBase
 from app.domain.site_knowledge.article_vectors import ArticleVectors
-from app.domain.site_knowledge.contracts import valid_article_change
+from app.domain.site_knowledge.contracts import NATIVE_ARTICLES_SURFACE, valid_article_change
 from app.domain.site_knowledge.vector_profile_contract import (
     RERANK_MODEL,
     SITE_KNOWLEDGE_VECTOR_BASE_URL,
@@ -63,16 +63,39 @@ class ArticleEmbeddingGrant:
     rank_price: float | None = None
     rank_revision: str = ""
     retrieval: str = "postgres_json"
+    deployment: str = ""
+    native_search: bool = False
 
     vectors: ArticleVectors = field(
         default_factory=ArticleVectors, init=False, repr=False, compare=False
     )
+
+    def available_in(self, environment: str) -> bool:
+        if environment in ("development", "test"):
+            return self.deployment in ("", environment)
+        return (environment == "production" and self.deployment == environment
+                and self.managed and self.retrieval == "postgres_json")
+
+    def allows_surface(self, environment: str, *, change: bool, payload: dict) -> bool:
+        if not self.available_in(environment):
+            return False
+        if environment != "production":
+            return True
+        if change:
+            # permits_refresh validates the full change before dispatch.
+            return self.incremental and (
+                not payload.get("documents") or payload["documents"][0].get("post_type") == "post"
+            )
+        return (self.native_search and self.rank_price is None
+                and payload.get("search_surface") == NATIVE_ARTICLES_SURFACE)
 
     @property
     def binding(self) -> dict[str, str]:
         binding = {"space": VL_SPACE_ID, "account": self.account_revision}
         if self.read_index:
             binding.update(index=self.read_index, manifest=self.manifest)
+        if self.deployment:
+            binding["deployment"] = self.deployment
         if self.retrieval == "milvus":
             binding["retrieval"] = self.retrieval
         return binding
@@ -218,6 +241,8 @@ def _reader(
     pages: bool,
     reference_search: bool,
     site_answer: bool,
+    deployment: str,
+    native_search: bool,
 ) -> ArticleEmbeddingGrant:
     return ArticleEmbeddingGrant(
         site,
@@ -230,6 +255,8 @@ def _reader(
         pages=pages,
         reference_search=reference_search,
         site_answer=site_answer,
+        deployment=deployment,
+        native_search=native_search,
         retrieval=retrieval,
         read_index=index,
         manifest=digest,
@@ -250,6 +277,8 @@ def _configured_reader(session: Session, site_id: str) -> ArticleEmbeddingGrant 
         or row.status != "ready"
         or not isinstance(cfg, dict)
         or cfg.get("site_id") != site_id
+        or cfg.get("deployment", "") not in ("", "test", "development", "production")
+        or (cfg.get("deployment") == "production" and cfg.get("retrieval") != "postgres_json")
         or cfg.get("retrieval", "postgres_json") not in ("postgres_json", "milvus")
         or not all(
             isinstance(cfg.get(k), str) and cfg[k].strip()
@@ -287,6 +316,8 @@ def _configured_reader(session: Session, site_id: str) -> ArticleEmbeddingGrant 
         cfg.get("pages") is True,
         cfg.get("reference_search") is True,
         cfg.get("site_answer_internal_query") is True,
+        cfg.get("deployment", ""),
+        cfg.get("native_search") is True,
     )
 
 

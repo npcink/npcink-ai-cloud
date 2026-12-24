@@ -42,6 +42,7 @@ from app.domain.site_knowledge.anchor_context import source_prose_for_anchor
 from app.domain.site_knowledge.article_embedding import (
     ANSWER_QUERY,
     ARTICLE_SPACE,
+    ArticleEmbeddingGrant,
     _configured_reader,
     account_revision,
     has_article_partition,
@@ -878,10 +879,13 @@ class SiteKnowledgeService:
 
     def text_site(self, site_id: str) -> str:
         """Resolve storage only. Never borrow a native quote, ability or provider."""
+        reader = self._text_reader(site_id)
+        return reader.read_index if reader else site_id
+
+    def _text_reader(self, site_id: str) -> ArticleEmbeddingGrant | None:
         session = self.repository.session
         try:
-            reader = (_configured_reader(session, site_id)
-                      if self.settings.environment in {"development", "test"} else None)
+            reader = _configured_reader(session, site_id)
         except RuntimeErrorBase as exc:
             raise SiteKnowledgeBackendError(exc.error_code, "Text index unavailable") from exc
         if reader is None:
@@ -889,10 +893,11 @@ class SiteKnowledgeService:
                 raise SiteKnowledgeBackendError(
                     "site_knowledge.index_not_ready", "Missing article source binding"
                 )
-            return site_id
-        if not reader.owns_index(session, site_id):
+            return None
+        if (not reader.available_in(self.settings.environment)
+                or not reader.owns_index(session, site_id)):
             raise SiteKnowledgeBackendError("site_knowledge.scope_invalid", "Invalid text index")
-        return reader.read_index
+        return reader
 
     def status(self, *, site_id: str, input_payload: dict[str, Any]) -> dict[str, Any]:
         media_page = normalize_media_source_page(
@@ -906,7 +911,8 @@ class SiteKnowledgeService:
             :MAX_SITE_KNOWLEDGE_STATUS_POST_IDS
         ]
         media_attachment_ids = _coerce_post_ids(input_payload.get("media_attachment_ids"))[:20]
-        text_site = self.text_site(site_id)
+        reader = self._text_reader(site_id)
+        text_site = reader.read_index if reader else site_id
         indexed_posts = self.repository.count_documents(site_id, text_site=text_site)
         indexed_chunks = self.repository.count_chunks(site_id, text_site=text_site)
         last_sync_at = self.repository.last_sync_at(site_id, text_site=text_site)
@@ -996,6 +1002,16 @@ class SiteKnowledgeService:
             "write_posture": "suggestion_only",
             "direct_wordpress_write": False,
         }
+        if include_coverage:
+            result["article_delivery"] = {
+                "site_id": site_id,
+                "environment": self.settings.environment,
+                "native_search": bool(reader and reader.native_search and reader.rank_price is None
+                                      and self.settings.site_knowledge_vector_backend
+                                      == "postgres_json"),
+                "enabled": bool(reader and reader.incremental
+                                and self.settings.site_knowledge_vector_backend == "postgres_json"),
+            }
         if source_items is not None:
             observed_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
             result["source_presence"] = {

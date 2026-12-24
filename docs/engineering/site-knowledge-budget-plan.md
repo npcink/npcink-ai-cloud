@@ -155,3 +155,7 @@
 基线 01a7519f。签名请求经 runtime_route_support、RuntimeService 准入与 worker、SiteKnowledgeService.text_site，各自用开发环境判断；Addon 还要手工写 scope。替代目标：现有受管 reader 明确绑定部署环境，在同一签名状态的 coverage 中仅回传站点与公开文章投递资格，不回传索引、账户或价格。生产只接受 Cloud 明确为 production 配置且同账户、清单匹配的 postgres_json 文章 reader；缺省及 119 Milvus 挂载不迁移。状态只说明站点绑定，非费用许可。正式写入仍以服务端逐次检查增量资格、原有站点、版本栅栏、价格和预算为准；撤回不要求模型报价。禁止由 WP 自授、借用页面或媒体授权、隐式启用重排或问答；旧试点配置不可在生产生效。
 
 离线验证签名请求、未绑定、跨环境、撤回、排队后失效和供应商调用次数。未经现场授权不得配 reader、开通供应商或移除 119 宿主。回退停新接入，先查在途，再配对回退 Cloud/Addon；不重放、不清索引。只有隔离的生产配置与有界真实路径均验证后才可替代试点。
+
+**本地候选验证（归档 716da95d 后）**：旧 reader 不获生产权限，受管设置须显式 deployment=production 和 retrieval=postgres_json。增量 incremental 与后台文章检索 native_search 严格分开，生产不借用引用、页面上传、问答、试点 Milvus 或重排权限。原 site_knowledge_status.v1 的 include_coverage 响应增加 article_delivery（site_id、environment、enabled、native_search），仅表示已配置的资格，不是付费凭据；接收及 worker 仍复核。没有自动创建客户站的 reader 或索引。
+
+使用测试库和模拟供应商按 production 条件验证：不匹配的站点、旧试点和开发 Milvus 不放行；文章新增 1 次模拟调用，未授予搜索时 0，单独授权后搜索 1 次，撤销搜索后 0；文章撤回及排队后撤权 0 次。Cloud 文章、知识库、媒体与席位四组 251 通过、3 项私有 PostgreSQL socket 缺失跳过。Ruff、四个应用文件 mypy 通过。另有 Cloud 状态 → PHP Addon → 签名测试客户端 → worker 1 例通过。非生产服务器实测，未部署、无真实费用。Toolbox 入口与 Workspace d0ab0cc7 重叠，未接入；原生媒体仍依赖受信宿主清单，不能套用文章权限。不得直接替换 119 网关。

@@ -13,7 +13,7 @@ def runtime_service_for_request(
 ) -> RuntimeService:
     services = get_cloud_services(request)
     grant = services.article_embedding_grant
-    if not grant and article_site and services.settings.environment in {"development", "test"}:
+    if not grant and article_site:
         grant = configured_reader(services.settings.database_url, article_site)
     return RuntimeService(
         services.settings.database_url,
