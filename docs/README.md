@@ -4,6 +4,8 @@ Status: active repository index.
 
 ## 当前规范、退役决策与历史证据
 
+- **按领域找当前权威**：[Documentation Authority Map](documentation-authority-map-v1.md)。先按领域确认当前规范、执行入口和证据入口，再进入历史记录。
+- **以后如何写文档**：[Documentation Authoring Standard](documentation-authoring-standard-v1.md)：分类、状态、证据边界、链接和 AI 交付协议。
 - **现在怎么做**：[产品范围](engineering/phase-1-scope.md) · [119 开发环境](119-development-migration-v1.md) · [按风险验证](engineering/verification-commands.md) · [命令清单规则](engineering-command-inventory-standard-v1.md)。
 - **为什么不再做**：[简化收尾与重开条件](engineering/system-simplification.md#simplification-stop) · [批次归档](paused-capabilities/README.md) · [插件看板退役](paused-capabilities/plugin-observation-retirement.md) · [事件采集和评分取舍](paused-capabilities/plugin-event-facts.md)。
 - **仍须遵守的暂停边界**：[SEO 暂停](seo-specialist-pause-v1.md) · [暂停清单](reversible-feature-pauses-v1.md)。已移除的部分以批次归档为准，不通过配置恢复。

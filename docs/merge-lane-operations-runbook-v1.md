@@ -7,7 +7,7 @@ merge lane reliably — the gates that exist, the failure modes observed, and
 the working protocol that kept 11 PRs merging on 2026-10-04/05 without
 bypassing any protection. This is operational knowledge, not release
 authority; the dependency lane stays governed by
-[pr-and-dependency-update-policy-v1.md](pr-and-dependency-update-policy-v1.md).
+[pr-and-dependency-update-policy.md](pr-and-dependency-update-policy.md).
 
 ## The merge gates on `master`
 

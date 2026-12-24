@@ -146,7 +146,7 @@ Pull request `#241` added:
 
 - [`scripts/check-python-cve-upstream.py`](../scripts/check-python-cve-upstream.py);
 - [the daily GitHub Actions workflow](../.github/workflows/python-cve-upstream-watch.yml);
-- [the dated upstream checkpoint](python-3-14-cve-upstream-checkpoint-2026-07-24.md);
+- [the dated upstream checkpoint](../../production/2026/python-3-14-cve-upstream-checkpoint-2026-07-24.md);
 - contract tests and release-policy checks;
 - a Docker Dependabot entry for candidate discovery.
 
@@ -422,8 +422,8 @@ completed fix.
 
 ## Related Records
 
-- [Python 3.14 CVE Upstream Checkpoint — 2026-07-24](python-3-14-cve-upstream-checkpoint-2026-07-24.md)
-- [Python 3.14.6 Controlled Production Validation Risk Decision — 2026-07-21](python-3-14-6-controlled-production-validation-risk-decision-2026-07-21.md)
+- [Python 3.14 CVE Upstream Checkpoint — 2026-07-24](../../production/2026/python-3-14-cve-upstream-checkpoint-2026-07-24.md)
+- [Python 3.14.6 Controlled Production Validation Risk Decision — 2026-07-21](../../../python-3-14-6-controlled-production-validation-risk-decision-2026-07-21.md)
 - [Cloud Production Release Policy](../../../cloud-production-release-policy-v1.md)
 - [Image Processing FC/OSS Readiness — 2026-07-20](../../../image-processing-fc-oss-readiness-2026-07-20.md)
 - [Media Derivative Operations Runbook](../../../media-derivative-operations-runbook-v1.md)

@@ -201,7 +201,7 @@ build in an isolated local stack. It proved:
 This is not a production media invocation. It proves the cross-repository media
 contract and the Cloud/local write boundary against the exact accepted build.
 The earlier bounded implementation evidence remains in
-[Media Runtime B5 Closeout](media-runtime-b5-closeout-2026-07-16.md).
+[Media Runtime B5 Closeout](../../media/2026/media-runtime-b5-closeout-2026-07-16.md).
 
 ## Final Engineering Gates
 

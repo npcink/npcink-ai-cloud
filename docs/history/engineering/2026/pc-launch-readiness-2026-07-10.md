@@ -51,7 +51,7 @@ router truth, and final writes remain local.
 - A verified database backup was created before the hard cutover.
 - A fresh `0057` backup was restored successfully into an isolated temporary
   database on 2026-07-10. See
-  [Production Backup Restore Drill - 2026-07-10](production-backup-restore-drill-2026-07-10.md).
+  [Production Backup Restore Drill - 2026-07-10](../../production/2026/production-backup-restore-drill-2026-07-10.md).
 - Production SMTP delivered three consecutive messages to a real mailbox.
 - All three stored service settings remained readable after restart using the
   dedicated `NPCINK_CLOUD_SERVICE_SETTINGS_SECRET`; the retired key fallbacks

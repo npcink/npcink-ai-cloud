@@ -78,7 +78,7 @@ not use the Addon checkout implied by the Cloud terminal working directory.
 ## 4. Hosted Text Checkpoint
 
 The repository already records a bounded hosted-text checkpoint in
-[Hosted GPT-5.5 WordPress Short Text Closeout](hosted-gpt55-wordpress-short-text-closeout-and-development-retrospective-2026-07-28.md):
+[Hosted GPT-5.5 WordPress Short Text Closeout](../../engineering/2026/hosted-gpt55-wordpress-short-text-closeout-and-development-retrospective-2026-07-28.md):
 
 - real Local WordPress user path verified;
 - WordPress Ability, Addon, Cloud, hosted GPT-5.5, review, insert, and explicit

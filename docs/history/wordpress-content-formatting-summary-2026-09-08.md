@@ -257,7 +257,7 @@ promotion_pr=none
 相关本地文档与实现：
 
 - [早期统一计划](../wordpress-ai-unified-delivery-plan-2026-09-07.md)：保留阶段事实；其中格式整理 pending、独立采纳等早期方案应结合本文的后续决定阅读。
-- [Cloud 整理实现及契约](/Users/muze/gitee/.worktrees/npcink-ai-cloud-m4-ops/docs/content-formatting-candidate-v1.md)
+- [Cloud 整理实现及契约](../content-formatting-candidate-v1.md)
 - [Cloud 结构整理代码](/Users/muze/gitee/.worktrees/npcink-ai-cloud-m4-ops/app/domain/content_formatting/structure.py)
 - [WordPress 编辑器整理说明](/Users/muze/gitee/npcink-workflow-toolbox/docs/editor-content-format-v1.md)
 - [eval-lab 评测方法与记录](/Users/muze/gitee/npcink-eval-lab/content-format/README.md)

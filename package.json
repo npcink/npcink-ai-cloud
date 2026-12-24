@@ -29,6 +29,7 @@
     "check:pr-backend": "bash scripts/check-pr-backend-gate.sh",
     "check:changed": "python3 scripts/check_changed.py",
     "check:doc-reachability": "python3 scripts/check_doc_reachability.py",
+    "check:docs": "pnpm run check:doc-reachability && python3 scripts/check_documentation_assets.py && python3 scripts/check_documentation_assets.py --changed-only --strict-status",
     "verify:local": "bash scripts/verify-local.sh",
     "ai:task:plan": "python3 scripts/ai_task.py plan",
     "ai:task:verify": "python3 scripts/ai_task.py verify",

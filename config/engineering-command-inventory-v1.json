@@ -213,10 +213,12 @@
       "evidence": [
         "docs/README.md",
         "scripts/check_doc_reachability.py",
+        "scripts/check_documentation_assets.py",
         ".github/workflows/ci.yml"
       ],
       "commands": {
-        "check:doc-reachability": "Fail when a tracked document cannot be reached from docs/README.md."
+        "check:doc-reachability": "Fail when a tracked document cannot be reached from docs/README.md.",
+        "check:docs": "Verify documentation reachability, current broken links, and lifecycle metadata coverage."
       }
     },
     {

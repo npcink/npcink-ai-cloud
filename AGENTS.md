@@ -9,6 +9,8 @@ Npcink 功能简化必须遵循[先归档、再移除、后验证](docs/engineer
 
 **Read this file first** before editing. Tool-agnostic. Humans accept; agents implement.
 
+For any documentation change, also read [Documentation Authoring Standard](docs/documentation-authoring-standard-v1.md) and [Documentation Authority Map](docs/documentation-authority-map-v1.md). New or materially revised documents must follow that standard; run `pnpm run check:docs` before handoff.
+
 ## Current goal (Phase 1)
 
 Prove the WordPress editor loop with real evidence:

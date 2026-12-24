@@ -239,7 +239,7 @@ Without configured email delivery, `portal.email_not_configured` is the
 expected fail-closed response, not a bad demo password.
 
 See
-[M4 Personal Preview Auto-Route Retrospective](m4-personal-preview-auto-route-retrospective-2026-07-25.md)
+[M4 Personal Preview Auto-Route Retrospective](../../m4/2026/m4-personal-preview-auto-route-retrospective-2026-07-25.md)
 for the exact URL and troubleshooting table.
 
 ### 5.3 Source sync is deliberate, not per-save automation
@@ -431,8 +431,8 @@ For the next public-frontend task:
 - [M4 Preview AI Development Standard v1](../../../m4-preview-ai-development-standard-v1.md)
 - [ADR-025: Source-Only Authoring And AI M4 Checkpoint Dispatch](../../../decisions/025-source-only-authoring-and-ai-m4-checkpoint-dispatch.md)
 - [ADR-026: Private Source Relay Transfer](../../../decisions/026-private-source-relay-transfer.md)
-- [M4 Private Source Relay Transfer Validation](m4-source-relay-transfer-validation-2026-07-24.md)
+- [M4 Private Source Relay Transfer Validation](../../m4/2026/m4-source-relay-transfer-validation-2026-07-24.md)
 - [ADR-027: M4 Package Proxy Streaming Cache](../../../decisions/027-m4-package-proxy-streaming-cache.md)
-- [M4 Package Proxy Streaming Cache Validation](m4-package-proxy-streaming-cache-validation-2026-07-25.md)
+- [M4 Package Proxy Streaming Cache Validation](../../m4/2026/m4-package-proxy-streaming-cache-validation-2026-07-25.md)
 - [ADR-028: Versioned Public Site Compliance Projection](../../../decisions/028-versioned-public-site-compliance-projection.md)
 - [Frontend Public/Portal Release Checklist v1](../../../frontend-public-portal-release-checklist-v1.md)

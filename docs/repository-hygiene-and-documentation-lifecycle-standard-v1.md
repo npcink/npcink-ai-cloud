@@ -9,6 +9,7 @@ maintenance burden without deleting authority, historical evidence, rollback
 material, or another task's work.
 
 This standard complements the
+[Documentation Authority Map](documentation-authority-map-v1.md),
 [Development and Validation Operating Model](development-validation-operating-model-v1.md),
 [Parallel AI Collaboration Standard](parallel-ai-collaboration-standard-v1.md),
 [Engineering Command Inventory Standard](engineering-command-inventory-standard-v1.md),
@@ -36,6 +37,8 @@ directory is only a review signal. None is deletion authority by itself.
 ## 2. Required Classification
 
 Classify every candidate before moving or deleting it.
+
+For document authoring, use the four labels in the [Documentation Authoring Standard](documentation-authoring-standard-v1.md): `current`, `plan`, `history`, and `draft`. The table below is a cleanup-review classification and does not require every legacy document to be relabeled immediately.
 
 | Class | Examples | Default action | Deletion threshold |
 | --- | --- | --- | --- |
@@ -99,7 +102,10 @@ complete README is contract-complete.
 - Keep retired negative guards indexed when they prevent an old surface from
   returning.
 
-Run a tracked Markdown-link scan or equivalent path check after every move.
+Run `pnpm run check:docs` after every move or material documentation batch.
+The command keeps the existing reachability and dated-root checks, fails on
+broken links in current documents, and reports (without rewriting) lifecycle
+status coverage and historical link debt.
 
 ## 5. Engineering Command Retirement
 

@@ -301,4 +301,4 @@ Boundary result:
 - [Provider Runtime Evidence Surface Validation](provider-runtime-evidence-surface-validation-2026-07-25.md)
 - [Pi-Inspired Provider Runtime Compatibility Evidence](pi-provider-runtime-compatibility-evidence-2026-07-25.md)
 - [Cloud Content Generation Boundary](../../../cloud-content-generation-boundary-v1.md)
-- [P5 Hardening Release Audit](p5-hardening-release-audit-2026-07-17.md)
+- [P5 Hardening Release Audit](../../refactor/2026/p5-hardening-release-audit-2026-07-17.md)
