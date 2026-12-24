@@ -163,7 +163,7 @@ class WordPressOperationRuntime:
                     responses_input.append(item)
             return {
                 "input": responses_input,
-                "tools": tools,
+                **({} if scene_request.get("final_answer") is True else {"tools": tools}),
                 "max_output_tokens": int(scene_request.get("max_tokens") or 16384),
                 "temperature": 0.0,
                 "metadata": {
@@ -421,7 +421,7 @@ class WordPressOperationRuntime:
                     return ProviderOutputDecision(
                         accepted=False,
                         output={},
-                        error_code="provider.workspace_tool_call_invalid",
+                        error_code="provider.workspace_tool_count_invalid",
                         error_message="Workspace returned too many tool calls",
                     )
                 declared = set()
@@ -451,21 +451,26 @@ class WordPressOperationRuntime:
                         return ProviderOutputDecision(
                             accepted=False,
                             output={},
-                            error_code="provider.workspace_tool_call_invalid",
+                            error_code="provider.workspace_tool_identity_invalid",
                             error_message="Workspace tool call is invalid",
                         )
                     function = call.get("function")
                     if (
                         not isinstance(function, dict)
                         or not isinstance(function.get("name"), str)
-                        or function.get("name") not in declared
                         or not isinstance(function.get("arguments"), str)
                     ):
                         return ProviderOutputDecision(
                             accepted=False,
                             output={},
-                            error_code="provider.workspace_tool_call_invalid",
+                            error_code="provider.workspace_tool_function_invalid",
                             error_message="Workspace tool call is invalid",
+                        )
+                    if function["name"] not in declared:
+                        return ProviderOutputDecision(
+                            accepted=False, output={},
+                            error_code="provider.workspace_tool_undeclared",
+                            error_message="Workspace tool was not declared",
                         )
                     try:
                         args = json.loads(
@@ -475,14 +480,14 @@ class WordPressOperationRuntime:
                         return ProviderOutputDecision(
                             accepted=False,
                             output={},
-                            error_code="provider.workspace_tool_call_invalid",
+                            error_code="provider.workspace_tool_arguments_json",
                             error_message="Workspace tool arguments are invalid",
                         )
                     if not isinstance(args, dict):
                         return ProviderOutputDecision(
                             accepted=False,
                             output={},
-                            error_code="provider.workspace_tool_call_invalid",
+                            error_code="provider.workspace_tool_arguments_shape",
                             error_message="Workspace tool arguments are invalid",
                         )
                     projected.append(
@@ -491,7 +496,8 @@ class WordPressOperationRuntime:
                     seen_call_ids |= {call["id"]}
                 return ProviderOutputDecision(accepted=True, output={"function_calls": projected})
             text = self._extract_provider_output_text(provider_output)
-            if not text or len(text) > 24000:
+            # A serialized tool frame is neither an answer nor an executable call.
+            if not text or len(text) > 24000 or re.search(r"<[/]?｜｜DSML｜｜", text):
                 return ProviderOutputDecision(
                     accepted=False,
                     output={},
