@@ -2960,10 +2960,11 @@ def test_retired_full_sync_refused_before_deleting_current_chunks(tmp_path):
     sync_input = payload["input"]
     assert isinstance(sync_input, dict)
     sync_input.update(sync_mode="rebuild", maintenance={"action": "full_sync"})
-    _execute(client, payload, idempotency_key='retired-full-sync')
-    runtime.process_next_queued_run(timeout_seconds=0)
+    rejected = _execute(client, payload, idempotency_key='retired-full-sync')
+    assert rejected['status_code'] in (400, 403, 422)
+    assert runtime.process_next_queued_run(timeout_seconds=0) is None
     with get_session(db) as session:
         assert list(session.scalars(select(SiteKnowledgeChunk.id))) == ids
         assert session.scalar(select(RunRecord.error_code).where(
             RunRecord.idempotency_key == "retired-full-sync"
-        )) == "site_knowledge.maintenance_not_active"
+        )) is None

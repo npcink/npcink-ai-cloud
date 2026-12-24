@@ -757,21 +757,24 @@ def test_absent_parent_with_residual_comments_is_not_absent_until_cleaned(databa
         assert _hits(service) == set()
 
 
-def test_legacy_delete_retains_absent_selector_behavior(database):
+@pytest.mark.parametrize("operation", [
+    {"sync_mode": "delete"}, {"sync_mode": "delete", "post_ids": [1]}, {"sync_mode": "rebuild"},
+])
+def test_untyped_cleanup_cannot_remove_any_source(database, operation):
     with get_session(database) as session:
         _seed(session, "post", 1)
         _seed(session, "media", 2)
         service = _service(session)
-        legacy = {"sync_mode": "delete", "write_posture": "suggestion_only"}
-        validate_site_knowledge_runtime_contract(
-            ability_name=SITE_KNOWLEDGE_SYNC_ABILITY,
-            contract_version="site_knowledge_sync.v1",
-            input_payload=legacy,
-        )
-        service.sync(site_id="alpha", input_payload={**legacy, "post_ids": [1]}, run_id="one")
-        assert _hits(service) == {("media", 2)}
-        service.sync(site_id="alpha", input_payload=legacy, run_id="all")
-        assert _hits(service) == set()
+        legacy = {**operation, "write_posture": "suggestion_only"}
+        with pytest.raises(SiteKnowledgeContractViolation):
+            validate_site_knowledge_runtime_contract(
+                ability_name=SITE_KNOWLEDGE_SYNC_ABILITY,
+                contract_version="site_knowledge_sync.v1",
+                input_payload=legacy,
+            )
+        with pytest.raises(SiteKnowledgeContractViolation):
+            service.sync(site_id="alpha", input_payload=legacy, run_id="reject")
+        assert _hits(service) == {("post", 1), ("media", 2)}
 
 
 def _media_refresh(*, explicit_post_ids=False, description="A public landscape"):

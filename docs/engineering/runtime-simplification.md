@@ -537,3 +537,5 @@ Ruff/mypy 通过。三仓 `article-review-cross-repo-contract.py --extended` 六
 ### 2026-12-24 移除无类型删除与全量重建（实施前）
 
 基线 01728c8e。SiteKnowledgeService.sync 的 delete 在没有 source_items 时按 post_ids 甚至整站删除，rebuild 先清旧索引。Addon b1818a6 仅以 source_items 撤回附件，受管正文走单 ID 变更；Toolbox 已无该写入，119 edge 同样只发精确选择器。删除上述无消费者的运行时分支，在签名入口和直接 worker 都拒绝，不删除媒体投影仍用的底层清理原语。验证空选择器、旧 ID、重建均不改数据，保留精确撤回与同号隔离。若真实调用方被阻断，暂停该调用并查明用途，必要时回退本组；不得自动重建、清库或用空清单推定撤回。
+
+本地验证：签名运行时、刷新安全及精确生命周期 257 通过、1 跳过，Ruff 通过。旧整库重建不入队；旧无类型删除在入口与服务均拒绝，现有数据保持。未部署。

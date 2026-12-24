@@ -55,7 +55,6 @@ from app.domain.site_knowledge.backends import (
 from app.domain.site_knowledge.contracts import (
     ALLOWED_RESULT_GRANULARITIES,
     ALLOWED_SEARCH_INTENTS,
-    ALLOWED_SYNC_MODES,
     MAX_SITE_KNOWLEDGE_STATUS_POST_IDS,
     NATIVE_ARTICLES_SURFACE,
     PUBLIC_POST_STATUSES,
@@ -264,12 +263,9 @@ class SiteKnowledgeService:
         reject_comment_delivery(input_payload)
         self._reset_embedding_attempts(run_id)
         sync_mode = str(input_payload.get("sync_mode") or "refresh").strip().lower()
-        if sync_mode not in ALLOWED_SYNC_MODES:
-            raise SiteKnowledgeContractViolation(
-                "site_knowledge.invalid_sync_mode",
-                "site knowledge sync_mode must be refresh, rebuild, or delete",
-            )
-        # Refuse before maintenance, withdrawals or rebuild can touch an existing index.
+        source_items = normalize_source_items(
+            input_payload, ability_name=SITE_KNOWLEDGE_SYNC_ABILITY
+        )
         pending: list[dict[str, Any]] | None = None
         if rejects_parallel_write(self.repository.session, site_id, input_payload):
             raise SiteKnowledgeBackendError("site_knowledge.scope_invalid", "Use scoped changes")
@@ -295,9 +291,6 @@ class SiteKnowledgeService:
                     "site_knowledge.unsupported_refresh", "remote text refresh only"
                 )
             pending = []
-        source_items = normalize_source_items(
-            input_payload, ability_name=SITE_KNOWLEDGE_SYNC_ABILITY
-        )
         if source_items is not None:
             # Preflight the entire selection before any SQL/vector deletion.
             for source_type, source_id in source_items:
@@ -364,7 +357,7 @@ class SiteKnowledgeService:
             sync_mode=sync_mode,
             total_documents=total_documents,
         )
-        if sync_mode == "delete":
+        if source_items is not None:
             self._emit_sync_progress(
                 status="running",
                 stage="cleaning",
@@ -372,37 +365,25 @@ class SiteKnowledgeService:
                 sync_mode=sync_mode,
                 total_documents=total_documents,
             )
-            if source_items is not None:
-                for source_type, source_id in source_items:
-                    related = (
-                        self.repository.associated_comment_ids(
-                            site_id=site_id, parent_post_id=source_id
-                        ) if source_type in ("post", "page") else []
-                    )
-                    identities = [(source_type, source_id)]
-                    identities.extend(("comment", item) for item in related)
-                    for identity_type, identity_id in identities:
-                        if self.vector_backend is not None:
-                            self.vector_backend.delete_source_index(
-                                site_id, identity_type, identity_id
-                            )
-                        deleted_entries += self.repository.delete_source_index(
-                            site_id=site_id, source_type=identity_type, source_id=identity_id
-                        )
-                    if self.vector_backend is not None and source_type in ("post", "page"):
-                        # Exact parent/type filter also reaches vector-only comments.
-                        self.vector_backend.delete_associated_comment_indexes(site_id, source_id)
-            elif self.vector_backend is not None:
-                if post_ids:
-                    self.vector_backend.delete_post_indexes(site_id, post_ids)
-                else:
-                    self.vector_backend.delete_site_index(site_id)
-            if source_items is None:
-                deleted_entries = (
-                    self.repository.delete_post_indexes(site_id, post_ids)
-                    if post_ids
-                    else self.repository.delete_site_index(site_id)
+            for source_type, source_id in source_items:
+                related = (
+                    self.repository.associated_comment_ids(
+                        site_id=site_id, parent_post_id=source_id
+                    ) if source_type in ("post", "page") else []
                 )
+                identities = [(source_type, source_id)]
+                identities.extend(("comment", item) for item in related)
+                for identity_type, identity_id in identities:
+                    if self.vector_backend is not None:
+                        self.vector_backend.delete_source_index(
+                            site_id, identity_type, identity_id
+                        )
+                    deleted_entries += self.repository.delete_source_index(
+                        site_id=site_id, source_type=identity_type, source_id=identity_id
+                    )
+                if self.vector_backend is not None and source_type in ("post", "page"):
+                    # Exact parent/type filter also reaches vector-only comments.
+                    self.vector_backend.delete_associated_comment_indexes(site_id, source_id)
             self._emit_sync_progress(
                 status="completed",
                 stage="completed",
@@ -444,27 +425,6 @@ class SiteKnowledgeService:
             deleted_entries += self.repository.delete_source_index(
                 site_id=site_id, source_type="comment", source_id=comment_id
             )
-
-        if sync_mode == "rebuild":
-            self._emit_sync_progress(
-                status="running",
-                stage="cleaning",
-                message="Clearing old site index before rebuilding.",
-                sync_mode=sync_mode,
-                total_documents=total_documents,
-            )
-            if self.vector_backend is not None:
-                if post_ids:
-                    self.vector_backend.delete_post_indexes(site_id, post_ids)
-                else:
-                    self.vector_backend.delete_site_index(site_id)
-            deleted_entries = (
-                self.repository.delete_post_indexes(site_id, post_ids)
-                if post_ids
-                else self.repository.delete_site_index(site_id)
-            )
-        # Refresh replaces only delivered, prepared sources. Omitted IDs are not
-        # withdrawal evidence; explicit delete and full-manifest pruning own removal.
 
         accepted_documents = 0
         indexed_documents = 0

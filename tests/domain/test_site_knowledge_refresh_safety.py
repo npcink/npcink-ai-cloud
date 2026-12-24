@@ -168,7 +168,9 @@ def test_run_limit_keeps_unprocessed_existing_source(service: SiteKnowledgeServi
 def test_explicit_delete_still_withdraws_selected_index(service: SiteKnowledgeService) -> None:
     result = service.sync(
         site_id="site",
-        input_payload=_payload([], sync_mode="delete", post_ids=[1]),
+        input_payload={
+            "sync_mode": "delete", "source_items": [{"source_type": "post", "source_id": 1}]
+        },
         run_id="withdrawn",
     )
     assert result["sync"]["deleted_entries"] > 0

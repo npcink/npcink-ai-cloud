@@ -50,7 +50,6 @@ ALLOWED_SEARCH_INTENTS = frozenset(
     }
 )
 ALLOWED_RESULT_GRANULARITIES = frozenset({"chunk", "document"})
-ALLOWED_SYNC_MODES = frozenset({"refresh", "rebuild", "delete"})
 PUBLIC_POST_STATUSES = frozenset({"publish"})
 # Cloud-side marker for indexed sources that a completed full-manifest sync no
 # longer lists. It is not a WordPress status: retrieval only serves public
@@ -242,7 +241,15 @@ def normalize_media_source_page(
 def normalize_source_items(
     input_payload: dict[str, Any], *, ability_name: str
 ) -> list[tuple[str, int]] | None:
-    """None is legacy input; an explicit invalid selector can never mean all-site."""
+    """No selector is valid for refresh/status, never for deletion."""
+    if ability_name == SITE_KNOWLEDGE_SYNC_ABILITY:
+        mode = str(input_payload.get("sync_mode", "refresh")).strip().lower()
+        if mode not in ("refresh", "delete") or (
+            mode == "delete" and "source_items" not in input_payload
+        ):
+            raise SiteKnowledgeContractViolation(
+                "site_knowledge.invalid_sync_mode", "Expected refresh or a typed deletion"
+            )
     if "source_items" not in input_payload:
         return None
     is_delete = ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
