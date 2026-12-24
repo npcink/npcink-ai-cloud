@@ -6,7 +6,10 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'edge-'));
 const source = fs.readFileSync(new URL('../../deploy/wp119/articles.js', import.meta.url), 'utf8');
+const daily = path.join(dir, 'daily.key');
 const code = source
+  .replace('/run/wp119-daily.key', daily)
+  .replace('/run/wp119-workspace/', dir + '/workspace-')
   .replace('/run/wp119-review/', dir + '/review-')
   .replace('/run/wp119-selector/', dir + '/')
   .replace("from 'fs'", "from 'node:fs'")
@@ -136,6 +139,18 @@ const review = {
   retention_ttl: 0,
   timeout_seconds: 30,
   input: { instruction: '审阅', snapshot_sha256: sha, language: 'zh-CN', checks: ['logic'], offset_unit: 'utf16_code_units', blocks: [] }
+};
+const workspace = {
+  site_id: site['X-Npcink-Site-Id'], ability_name: 'npcink-cloud/connector-runtime', ability_family: 'text',
+  contract_version: 'cloud_connector_runtime.v1', channel: 'editor', execution_kind: 'text', execution_pattern: 'inline',
+  data_classification: 'internal', storage_mode: 'no_store', retention_ttl: 0, timeout_seconds: 60, retry_max: 0,
+  profile_id: 'wp-ai.short-text', input: {
+    site_url: 'http://127.0.0.1:18020', platform_kind: 'wordpress', connector_id: 'npcink-cloud-addon',
+    connector_version: 'fixture', suggestion_only: true, operation_contract: {
+      contract_version: 'wordpress_operation.v1', task: 'workspace_readonly',
+      request: { messages: [], tools: [], system_instruction: '公开文章', max_tokens: 2048 }
+    }
+  }
 };
 let checks = 0;
 function check(p, expected, key = headers['Idempotency-Key'], extra = {}, overrides = {}) {
@@ -294,6 +309,42 @@ try {
   }
   check(review, true, reviewKey);
   check(review, false, reviewKey);
+  const wk = 'wp_ai_workspace_' + uuid;
+  const permit = (p) => path.join(dir, 'workspace-' + crypto.createHash('sha256').update(wk + '\n' + JSON.stringify(p)).digest('hex'));
+  check(workspace, false, wk);
+  fs.writeFileSync(permit(workspace), '');
+  fs.utimesSync(permit(workspace), 1, 1);
+  check(workspace, false, wk);
+  fs.utimesSync(permit(workspace), new Date(), new Date());
+  check(workspace, false, wk.replace('aaaa', 'bbbb'));
+  check(workspace, false, wk, { 'X-Npcink-Nonce': '' });
+  check({ ...workspace, timeout_seconds: 59 }, false, wk);
+  const op = workspace.input.operation_contract;
+  for (const patch of [
+    { retry_max: 1 }, { timeout_seconds: 61 }, { retention_ttl: 1 }, { storage_mode: 'result_only' },
+    { profile_id: 'other' }, { data_classification: 'pii' }, { input: { ...workspace.input, suggestion_only: false } },
+    ...[{ task: 'text_generation' }, { request: { ...op.request, max_tokens: 2049 } },
+      { request: { ...op.request, system_instruction: 'x'.repeat(49152) } }].map((change) =>
+      ({ input: { ...workspace.input, operation_contract: { ...op, ...change } } }))
+  ]) {
+    const invalid = { ...workspace, ...patch };
+    fs.writeFileSync(permit(invalid), '');
+    check(invalid, false, wk);
+  }
+  const secret = crypto.randomBytes(32).toString('hex');
+  const digest = crypto.createHash('sha256').update(wk + '\n' + JSON.stringify(workspace)).digest('hex');
+  const proof = { 'X-Npcink-Workspace-Proof': crypto.createHmac('sha256', secret).update(digest).digest('hex') };
+  check(workspace, false, wk, proof);
+  fs.writeFileSync(daily, secret);
+  check(workspace, true, wk, proof);
+  check(workspace, false, wk, { 'X-Npcink-Workspace-Proof': 'a'.repeat(64) });
+  check(workspace, false, wk.replace('aaaa', 'bbbb'), proof);
+  check({ ...workspace, timeout_seconds: 59 }, false, wk, proof);
+  check(workspace, false, wk, { ...proof, 'X-Npcink-Signature': '' });
+  fs.unlinkSync(daily);
+  check(workspace, false, wk, proof);
+  check(workspace, true, wk);
+  check(workspace, false, wk);
   console.log(checks, 'edge checks passed');
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });

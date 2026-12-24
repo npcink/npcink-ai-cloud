@@ -115,6 +115,37 @@ function review(p, key, body) {
         !keys(p.input,'instruction snapshot_sha256 language checks offset_unit blocks')) return false;
     return consume('/run/wp119-review/' + crypto.createHash('sha256').update(body).digest('hex'));
 }
+// Bind each approved turn step to the original bytes and the signed idempotency key.
+function workspace(p, key, body, proof) {
+    if (p.ability_name !== 'npcink-cloud/connector-runtime' || body.length > 49152 ||
+        !/^wp_ai_workspace_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key) ||
+        !keys(p, envelope + ' site_id ability_family channel execution_kind profile_id retention_ttl') ||
+        p.site_id !== 'site_127-0-0-1_p18020' || p.contract_version !== 'cloud_connector_runtime.v1' ||
+        p.channel !== 'editor' || p.ability_family !== 'text' || p.execution_kind !== 'text' ||
+        p.profile_id !== 'wp-ai.short-text' || p.execution_pattern !== 'inline' ||
+        p.data_classification !== 'internal' || p.storage_mode !== 'no_store' || p.retention_ttl !== 0 ||
+        !within(p.timeout_seconds, 60) || p.retry_max !== 0) return false;
+    const i = p.input;
+    if (!keys(i, 'site_url platform_kind connector_id connector_version suggestion_only operation_contract') ||
+        i.site_url !== 'http://127.0.0.1:18020' || i.platform_kind !== 'wordpress' ||
+        i.connector_id !== 'npcink-cloud-addon' || i.suggestion_only !== true) return false;
+    const op = i.operation_contract;
+    if (!keys(op, 'contract_version task request') || op.contract_version !== 'wordpress_operation.v1' ||
+        op.task !== 'workspace_readonly' || !keys(op.request, 'messages tools system_instruction max_tokens') ||
+        !within(op.request.max_tokens, 2048)) return false;
+    const digest = crypto.createHash('sha256').update(key + '\n').update(body).digest('hex');
+    // Independent opt-in. Never downgrade a rejected daily request to a trial grant.
+    if (proof !== undefined) {
+        if (typeof proof !== 'string' || !/^[a-f0-9]{64}$/.test(proof)) return false;
+        const secret = fs.readFileSync('/run/wp119-daily.key', 'utf8');
+        if (!/^[a-f0-9]{64}$/.test(secret)) return false;
+        const expected = crypto.createHmac('sha256', secret).update(digest).digest('hex');
+        let diff = 0;
+        for (let j = 0; j < 64; j++) diff |= proof.charCodeAt(j) ^ expected.charCodeAt(j);
+        return diff === 0;
+    }
+    return consume('/run/wp119-workspace/' + digest);
+}
 function consume(file) {
     const grant = fs.statSync(file);
     const age = Date.now() - grant.mtimeMs;
@@ -130,7 +161,8 @@ function gate(r) {
             h['Content-Type'] !== 'application/json' || h['Content-Encoding'] || !key || !signedSite(h) ||
             !h['X-Npcink-Nonce']) return r.return(403);
         const p = JSON.parse(r.requestText);
-        if (knowledge(p, key) || selector(p, key, r.requestBuffer.length) || review(p, key, r.requestBuffer)) return r.internalRedirect('@native_article_checked');
+        if (knowledge(p, key) || selector(p, key, r.requestBuffer.length) || review(p, key, r.requestBuffer) ||
+            workspace(p, key, r.requestBuffer, h['X-Npcink-Workspace-Proof'])) return r.internalRedirect('@native_article_checked');
     } catch (e) { /* No request contents in logs. */ }
     return r.return(403);
 }
