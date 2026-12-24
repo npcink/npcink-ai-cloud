@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'edge-'));
 const source = fs.readFileSync(new URL('../../deploy/wp119/articles.js', import.meta.url), 'utf8');
 const code = source
+  .replace('/run/wp119-review/', dir + '/review-')
   .replace('/run/wp119-selector/', dir + '/')
   .replace("from 'fs'", "from 'node:fs'")
   .replace("from 'crypto'", "from 'node:crypto'");
@@ -117,6 +118,19 @@ const selector = {
       }
     ]
   }
+};
+const review = {
+  ...base,
+  ability_name: 'npcink-toolbox/review-article',
+  contract_version: 'article_review_cloud_request.v2',
+  channel: 'toolbox_article_review',
+  execution_kind: 'text',
+  profile_id: 'wp-ai.editorial',
+  data_classification: 'pii',
+  storage_mode: 'no_store',
+  retention_ttl: 0,
+  timeout_seconds: 30,
+  input: { instruction: '审阅', snapshot_sha256: sha, language: 'zh-CN', checks: ['logic'], offset_unit: 'utf16_code_units', blocks: [] }
 };
 let checks = 0;
 function check(p, expected, key = headers['Idempotency-Key'], extra = {}, overrides = {}) {
@@ -241,6 +255,26 @@ try {
   check(selector, false, key, {}, { requestBuffer: Buffer.alloc(3201) });
   check(selector, true, key);
   check(selector, false, key);
+  const reviewKey = 'toolbox_article_review_' + uuid;
+  const grant = (p) => path.join(dir, 'review-' + crypto.createHash('sha256').update(JSON.stringify(p)).digest('hex'));
+  check(review, false, reviewKey);
+  fs.writeFileSync(grant(review), '');
+  fs.utimesSync(grant(review), 1, 1);
+  check(review, false, reviewKey);
+  fs.utimesSync(grant(review), new Date(), new Date());
+  check(review, false, key);
+  check(review, false, reviewKey, { 'X-Npcink-Signature': '' });
+  check({ ...review, input: { ...review.input, instruction: '其他' } }, false, reviewKey);
+  for (const patch of [
+    { retry_max: 1 }, { timeout_seconds: 31 }, { policy: { allow_fallback: true } }, { storage_mode: 'result_only' },
+    { profile_id: 'other' }, { input: { ...review.input, instruction: 'a'.repeat(8193) } }
+  ]) {
+    const invalid = { ...review, ...patch };
+    fs.writeFileSync(grant(invalid), '');
+    check(invalid, false, reviewKey);
+  }
+  check(review, true, reviewKey);
+  check(review, false, reviewKey);
   console.log(checks, 'edge checks passed');
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
