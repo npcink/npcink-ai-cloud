@@ -37,7 +37,7 @@ from app.domain.agent_workflow_metadata import (
 )
 from app.domain.provider_connections.runtime_settings import is_local_preview_embedding_connection
 from app.domain.runtime.errors import RuntimeErrorBase
-from app.domain.site_knowledge import article_projection
+from app.domain.site_knowledge import article_projection, native_media
 from app.domain.site_knowledge.anchor_context import source_prose_for_anchor
 from app.domain.site_knowledge.article_embedding import (
     ANSWER_QUERY,
@@ -912,10 +912,15 @@ class SiteKnowledgeService:
         ]
         media_attachment_ids = _coerce_post_ids(input_payload.get("media_attachment_ids"))[:20]
         reader = self._text_reader(site_id)
+        media_access = native_media.delivery_status(
+            self.repository.session, self.settings, site_id, media_attachment_ids, media_page
+        )
+        # Managed customers have exactly one media partition and one text partition.
+        storage = native_media.media_index_id(site_id) if media_access else site_id
         text_site = reader.read_index if reader else site_id
-        indexed_posts = self.repository.count_documents(site_id, text_site=text_site)
-        indexed_chunks = self.repository.count_chunks(site_id, text_site=text_site)
-        last_sync_at = self.repository.last_sync_at(site_id, text_site=text_site)
+        indexed_posts = self.repository.count_documents(storage, text_site=text_site)
+        indexed_chunks = self.repository.count_chunks(storage, text_site=text_site)
+        last_sync_at = self.repository.last_sync_at(storage, text_site=text_site)
         active_run = self.repository.latest_active_sync(site_id)
         status = "ready" if indexed_chunks > 0 else "empty"
         if active_run is not None:
@@ -923,7 +928,7 @@ class SiteKnowledgeService:
         elif indexed_chunks == 0 and self.repository.latest_failed_sync(site_id) is not None:
             status = "failed"
 
-        coverage_evidence = self.repository.coverage_evidence(site_id, text_site=text_site)
+        coverage_evidence = self.repository.coverage_evidence(storage, text_site=text_site)
         post_type_counts = coverage_evidence["post_type_counts"]
         source_type_counts = coverage_evidence["source_type_counts"]
         stale_count = int(coverage_evidence["stale_document_count"])
@@ -934,7 +939,7 @@ class SiteKnowledgeService:
             "indexed_posts": indexed_posts,
             "indexed_chunks": indexed_chunks,
             "truncated_documents": self.repository.count_truncated_documents(
-                site_id, text_site=text_site,
+                storage, text_site=text_site,
             ),
             "last_sync_at": _serialize_datetime(last_sync_at),
             "has_stale_content": (
@@ -1002,6 +1007,8 @@ class SiteKnowledgeService:
             "write_posture": "suggestion_only",
             "direct_wordpress_write": False,
         }
+        if media_access and (include_coverage or media_page or media_attachment_ids):
+            result["media_delivery"] = media_access
         if include_coverage:
             result["article_delivery"] = {
                 "site_id": site_id,
@@ -1020,13 +1027,13 @@ class SiteKnowledgeService:
                 "observed_at": observed_at,
                 "requested_count": len(source_items),
                 "items": self.repository.source_presence(
-                    site_id=site_id, source_items=source_items, text_site=text_site
+                    site_id=storage, source_items=source_items, text_site=text_site
                 ),
             }
         if media_page is not None:
             after, limit = media_page
             identities = self.repository.media_source_ids(
-                site_id, after_source_id=after, limit=limit + 1
+                storage, after_source_id=after, limit=limit + 1
             )
             has_more = len(identities) > limit
             result["media_source_page"] = {

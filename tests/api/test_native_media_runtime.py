@@ -469,3 +469,179 @@ def test_budget_refusal_is_not_a_dispatch_or_permission_to_replay(media, monkeyp
         assert db.get(RunRecord, receipt["run_id"]).status == "failed"
         claim = db.query(ProviderBudgetClaim).filter_by(index_site_id=SITE).one()
         assert claim.index_bucket == ("monthly" if case == "incremental" else "initial")
+
+
+def _customer_media(media, *, search=True):
+    from app.core.models import Site
+    from app.domain.site_knowledge.native_media import NEW_MEDIA_POLICY, bind_new_media_index
+
+    client, url, sent, _ = media
+    client.app.state.services.settings.environment = "production"
+    # Existing development pins never grant production access.
+    assert _execute(client, body("index"), idempotency_key="dev")["status_code"] == 403
+    with get_session(url) as db:
+        old = db.get(ServiceSetting, INDEX)
+        policy = {k: old.config_json[k] for k in (
+            "probe", "revision", "image_price", "query_price", "account_revision"
+        )}
+        db.delete(old)
+        db.delete(db.get(Site, INDEX))
+        db.flush()
+        db.add(ServiceSetting(
+            setting_id=NEW_MEDIA_POLICY, setting_kind=NEW_MEDIA_POLICY, status="ready",
+            config_json=dict(policy, deployment="production", retrieval="postgres_json",
+                             incremental=True, native_search=search),
+        ))
+        db.flush()
+        bind_new_media_index(db, db.get(Site, SITE))
+        db.commit()
+    assert not sent
+
+
+def _media_state(client, key):
+    from tests.api.test_site_knowledge_runtime import _status_payload
+
+    request = _status_payload()
+    request["input"]["media_attachment_ids"] = [7]
+    response = _execute(client, request, idempotency_key=key)
+    return response["json"]["data"]["result"]["media_delivery"]
+
+
+def test_customer_media_lifecycle(media):
+    from app.domain.site_knowledge.native_media import NEW_MEDIA_POLICY
+
+    _customer_media(media)
+    client, url, sent, _ = media
+    state = _media_state(client, "empty")
+    assert state["enabled"]
+    assert state["items"] == [dict(attachment_id=7, sha256=None, indexed=False)]
+    request = body("index")
+    assert _execute(client, request, idempotency_key="no-generation")["status_code"] == 403
+    request["input"]["generation"] = state["generation"]
+    bad = dict(request, input=dict(request["input"], sha256="a" * 64))
+    failed = _execute(client, bad, idempotency_key="tamper")
+    assert failed["json"]["data"]["status"] == "failed" and not sent
+    assert _media_state(client, "not-pinned") == state
+    result = _execute(client, request, idempotency_key="customer-add")
+    assert result["json"]["data"]["status"] == "succeeded", result
+    current = _media_state(client, "current")
+    assert current["generation"] != state["generation"]
+    assert current["items"] == [dict(attachment_id=7, sha256=DIGEST, indexed=True)]
+    assert _execute(client, request, idempotency_key="stale")["status_code"] == 403
+    request["input"]["generation"] = current["generation"]
+    same = _execute(client, request, idempotency_key="unchanged")
+    assert same["json"]["data"]["status"] == "succeeded" and len(sent) == 1
+    search = _execute(client, body("search"), idempotency_key="find")
+    assert search["json"]["data"]["result"]["results"] == [dict(attachment_id=7, sha256=DIGEST)]
+    with get_session(url) as db:
+        db.get(ServiceSetting, NEW_MEDIA_POLICY).enabled = False
+        db.commit()
+    assert not _media_state(client, "paused")["enabled"]
+    assert _execute(client, body("search"), idempotency_key="revoked")["status_code"] == 403
+    withdraw = body("withdraw")
+    withdraw["input"]["generation"] = current["generation"]
+    removed = _execute(client, withdraw, idempotency_key="remove")
+    assert removed["json"]["data"]["status"] == "succeeded"
+    assert not _media_state(client, "gone")["items"][0]["indexed"]
+    assert len(sent) == 2
+    with get_session(url) as db:
+        assert not db.query(SiteKnowledgeChunk).count()
+        claims = db.query(ProviderBudgetClaim).filter_by(index_site_id=SITE).all()
+        assert claims and all(claim.index_bucket == "monthly" for claim in claims)
+
+
+def test_customer_media_replacement_and_stale_withdrawal(media):
+    from hashlib import sha256
+
+    from PIL import Image
+
+    _customer_media(media, search=False)
+    client, url, sent, _ = media
+    change = body("index")
+    change["input"]["generation"] = _media_state(client, "first")["generation"]
+    assert _execute(client, change, idempotency_key="add")["json"]["data"]["status"] == "succeeded"
+    before = _media_state(client, "before")
+    assert not before["native_search"]
+    assert _execute(client, body("search"), idempotency_key="denied")["status_code"] == 403
+    stream = BytesIO()
+    Image.new("RGB", (128, 128), "blue").save(stream, "JPEG")
+    digest = sha256(stream.getvalue()).hexdigest()
+    stream.seek(0)
+    root = client.app.state.services.settings.artifact_store_root
+    stored = LocalVolumeArtifactStore(root).put(stream, max_bytes=1024 * 1024)
+    artifact = "art_" + "2" * 32
+    with get_session(url) as db:
+        db.add(MediaArtifact(
+            artifact_id=artifact, run_id="replace", site_id=SITE, media_kind="image",
+            operation="image.upload.v1", content_type="image/jpeg", byte_size=stored.byte_size,
+            storage_key=stored.storage_key, status="available", format="jpeg", width=128,
+            height=128, checksum=stored.checksum, expires_at=datetime.now(UTC) + timedelta(hours=1),
+        ))
+        db.commit()
+    change["input"].update(generation=before["generation"], sha256=digest,
+                           source_artifact_id=artifact)
+    new = _execute(client, change, idempotency_key="replace")
+    assert new["json"]["data"]["status"] == "succeeded", new
+    old = body("withdraw")
+    old["input"]["generation"] = before["generation"]
+    stale = _execute(client, old, idempotency_key="obsolete")
+    assert stale["json"]["data"]["status"] == "failed"
+    after = _media_state(client, "after")
+    assert after["items"] == [dict(attachment_id=7, sha256=digest, indexed=True)]
+    assert len(sent) == 2
+
+
+def test_customer_media_uncertain_attempt_does_not_repeat(media):
+    _customer_media(media)
+    client, _, sent, options = media
+    options["usage"] = {"total_tokens": 1}
+    change = body("index")
+    change["input"]["generation"] = _media_state(client, "first")["generation"]
+    assert _execute(client, change, idempotency_key="lost")["json"]["data"]["status"] == "failed"
+    current = _media_state(client, "after")
+    assert current["items"] == [dict(attachment_id=7, sha256=DIGEST, indexed=False)]
+    options.clear()
+    change["input"]["generation"] = current["generation"]
+    second = _execute(client, change, idempotency_key="retry")
+    assert second["json"]["data"]["status"] == "failed" and len(sent) == 1
+
+
+def test_customer_empty_and_orphan_media_never_charge(media):
+    from app.core.models import SiteKnowledgeDocument
+    from tests.api.test_site_knowledge_runtime import _status_payload
+
+    _customer_media(media)
+    client, url, sent, _ = media
+
+    def empty(key):
+        with get_session(url) as db:
+            count = db.query(ProviderBudgetClaim).count()
+        calls = len(sent)
+        response = _execute(client, body("search"), idempotency_key=key)
+        assert response["json"]["data"]["result"]["results"] == []
+        assert len(sent) == calls
+        with get_session(url) as db:
+            assert db.query(ProviderBudgetClaim).count() == count
+
+    empty("new-empty")
+    request = body("index")
+    request["input"]["generation"] = _media_state(client, "before-add")["generation"]
+    added = _execute(client, request, idempotency_key="add-img")
+    assert added["json"]["data"]["status"] == "succeeded"
+    with get_session(url) as db:
+        assert db.query(SiteKnowledgeDocument).filter_by(source_id=7).delete() == 1
+        db.commit()
+    page = _status_payload()
+    page["input"]["media_source_page"] = dict(after_source_id=0, limit=100)
+    response = _execute(client, page, idempotency_key="orphan-page")
+    grant = response["json"]["data"]["result"]["media_delivery"]
+    assert grant["items"] == [dict(attachment_id=7, sha256=DIGEST, indexed=False)]
+    assert grant["next_after_source_id"] == 0 and not grant["has_more"]
+    empty("orphan-only")
+    remove = body("withdraw")
+    remove["input"]["generation"] = grant["generation"]
+    removed = _execute(client, remove, idempotency_key="remove-orphan")
+    assert removed["json"]["data"]["status"] == "succeeded"
+    with get_session(url) as db:
+        assert not db.query(SiteKnowledgeChunk).count()
+    empty("all-removed")

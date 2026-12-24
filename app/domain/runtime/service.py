@@ -782,6 +782,13 @@ class RuntimeService:
                 request_fingerprint=request_fingerprint,
             )
             media = "media_surface" in request.input_payload
+            if (not media and existing is None
+                    and request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
+                    and (request.input_payload.get("media_items") or any(
+                        item.get("source_type") == "media"
+                        for item in request.input_payload.get("source_items", [])
+                    )) and native_media.managed_media(session, request.site_id)):
+                raise RuntimeErrorBase(403, "site_knowledge.scope_invalid", "Use scoped media")
             if media:
                 media_pin = native_media.admit_media(
                     session, self.settings, request,
@@ -3139,7 +3146,7 @@ class RuntimeService:
             if run.cancel_requested_at is not None:
                 self.run_lifecycle_service.cancel_run_durably(repository=repository, run=run)
                 return
-            result = native_media.media_result(repository.session, run, payload, ids)
+            result = native_media.media_result(repository.session, run, payload, ids, settings)
         except (ProviderExecutionError, ArtifactInputError) as error:
             self.run_lifecycle_service.fail_run(
                 repository, run, error_code=error.error_code,

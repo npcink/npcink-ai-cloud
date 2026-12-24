@@ -293,6 +293,7 @@ def test_addon_exchange_creates_only_authorized_empty_index(tmp_path, mode):
         account_revision,
         reader_key,
     )
+    from app.domain.site_knowledge.native_media import NEW_MEDIA_POLICY, media_index_id
     from app.domain.site_knowledge.vector_profile_contract import VL_PROBE_REVISION
 
     db, client = portal._build_client(tmp_path)
@@ -322,6 +323,16 @@ def test_addon_exchange_creates_only_authorized_empty_index(tmp_path, mode):
                     probe_revision=VL_PROBE_REVISION, price_revision="fixture", price_input=0.7,
                 ),
             ))
+            session.add(ServiceSetting(
+                setting_id=NEW_MEDIA_POLICY, setting_kind=NEW_MEDIA_POLICY,
+                status="ready", enabled=mode != "disabled",
+                config_json=dict(
+                    deployment="production", retrieval="postgres_json", incremental=True,
+                    account_revision=("wrong" if mode == "wrong_provider"
+                                      else account_revision(provider)),
+                    probe="vl8b-pixels-4096.v1", revision="fixture", image_price=1, query_price=1,
+                ),
+            ))
         session.commit()
 
     def connect(seq):
@@ -339,9 +350,17 @@ def test_addon_exchange_creates_only_authorized_empty_index(tmp_path, mode):
         assert CommercialSiteQueries(session).count_sites_by_account(
             account_ids=[account], statuses=["active"]
         ) == {account: 1}
+        media = media_index_id(site_id)
+        grant = session.get(ServiceSetting, media)
         if mode != "ready":
+            assert grant is None and session.get(Site, media) is None
             assert reader is None
             return
+        assert grant and grant.config_json["items"] == {} and not grant.config_json["native_search"]
+        generation = grant.config_json["generation"]
+        assert session.get(Site, media).account_id == account
+        assert not session.scalar(select(SiteApiKey).where(SiteApiKey.site_id == media))
+        grant.enabled = False
         assert reader and reader.owns_index(session, site_id) and reader.quote(session, site_id)
         assert not reader.native_search and reader.incremental
         index = reader.read_index
@@ -357,4 +376,6 @@ def test_addon_exchange_creates_only_authorized_empty_index(tmp_path, mode):
     with get_session(db) as session:
         assert not session.get(ServiceSetting, reader_key(site_id)).enabled
         ids = session.scalars(select(Site.site_id).where(Site.account_id == account))
-        assert set(ids) == {index, site_id}
+        assert set(ids) == {index, site_id, media}
+        grant = session.get(ServiceSetting, media)
+        assert not grant.enabled and grant.config_json["generation"] == generation

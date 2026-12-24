@@ -1,4 +1,4 @@
-"""Manifest-bound development media pilot. WordPress cannot grant access."""
+"""Cloud-authorized site media. A signed change is not a service grant."""
 
 from __future__ import annotations
 
@@ -84,8 +84,136 @@ def media_index_id(site_id: str) -> str:
     return "media_" + sha256(site_id.encode()).hexdigest()[:56]
 
 
+NEW_MEDIA_POLICY = "new_wordpress_media_delivery"
+
+
+def _media_policy(session: Session) -> dict[str, Any] | None:
+    row = session.get(ServiceSetting, NEW_MEDIA_POLICY, populate_existing=True)
+    if not (row and row.setting_kind == NEW_MEDIA_POLICY and row.enabled
+            and row.status == "ready" and isinstance(row.config_json, dict)):
+        return None
+    cfg = row.config_json
+    if not (cfg.get("deployment") == "production" and cfg.get("incremental") is True
+            and cfg.get("retrieval") == "postgres_json"
+            and cfg.get("probe") == "vl8b-pixels-4096.v1"
+            and all(isinstance(cfg.get(k), str) and cfg[k].strip()
+                    for k in ("account_revision", "revision"))
+            and all(type(cfg.get(k)) in (int, float) and 0 < cfg[k] <= 1e9
+                    for k in ("query_price", "image_price"))):
+        return None
+    return cfg
+
+
+def bind_new_media_index(session: Session, site: Site) -> None:
+    """New Addon exchanges only. No inherited text grant or client-selected provider."""
+    cfg = _media_policy(session)
+    index = media_index_id(site.site_id)
+    if (not cfg or not site.account_id or site.status != "active"
+            or session.get(ServiceSetting, index) is not None
+            or session.get(Site, index) is not None):
+        return
+    providers = execution_connections_by_provider(
+        session.scalars(select(ProviderConnection).where(ProviderConnection.enabled.is_(True)))
+    ).get("siliconflow", [])
+    if len(providers) != 1 or not _ready_provider(providers[0], cfg):
+        return
+    session.add(Site(site_id=index, account_id=site.account_id, name="Media index",
+                     metadata_json={"media_source_site": site.site_id}))
+    session.add(ServiceSetting(
+        setting_id=index, setting_kind=MEDIA, enabled=True, status="ready",
+        config_json=dict(policy=NEW_MEDIA_POLICY, deployment="production", items={},
+                         generation=_generation(), probe=cfg["probe"],
+                         account_revision=cfg["account_revision"],
+                         native_search=cfg.get("native_search") is True),
+    ))
+    session.flush()
+
+
+def _ready_provider(row: ProviderConnection, cfg: dict[str, Any]) -> bool:
+    return bool(row.base_url == SITE_KNOWLEDGE_VECTOR_BASE_URL
+                and row.source_role == "execution_source" and row.provider_type == "siliconflow"
+                and row.status == "ready" and row.secret_ciphertext
+                and cfg.get("account_revision") == account_revision(row))
+
+
+def managed_media(session: Session, site_id: str) -> bool:
+    row = session.get(ServiceSetting, media_index_id(site_id))
+    return bool(row and row.setting_kind == MEDIA and isinstance(row.config_json, dict)
+                and row.config_json.get("policy") == NEW_MEDIA_POLICY)
+
+
+def _deployed(session: Session, settings: Settings, cfg: dict[str, Any], action: str) -> None:
+    if settings.environment in {"test", "development"}:
+        _require("deployment" not in cfg and "policy" not in cfg)
+        return
+    _require(settings.environment == cfg.get("deployment") == "production"
+             and cfg.get("policy") == NEW_MEDIA_POLICY and "host_sync_v1" not in cfg)
+    if action == "withdraw":
+        return
+    policy = _media_policy(session)
+    _require(policy and policy["account_revision"] == cfg.get("account_revision"))
+    assert policy
+    if action == "search":
+        _require(cfg.get("native_search") is True and policy.get("native_search") is True)
+    cfg.update({k: policy[k] for k in ("revision", "image_price", "query_price")})
+
+
+def delivery_status(
+    session: Session, settings: Settings, site_id: str, requested: list[int],
+    page: tuple[int, int] | None,
+) -> dict[str, Any] | None:
+    if settings.environment != "production" or not managed_media(session, site_id):
+        return None
+    index = session.get(Site, media_index_id(site_id))
+    site = session.get(Site, site_id)
+    row = session.get(ServiceSetting, media_index_id(site_id))
+    if not (index and site and site.account_id and index.account_id == site.account_id
+            and index.status == site.status == "active"
+            and index.metadata_json == {"media_source_site": site_id}
+            and row and row.config_json and row.config_json.get("deployment") == "production"
+            and settings.site_knowledge_vector_backend == "postgres_json"):
+        raise RuntimeErrorBase(403, "site_knowledge.scope_invalid", "Invalid image binding")
+    cfg = row.config_json
+    items = cfg.get("items")
+    if not _manifest_valid(items, cfg.get("generation"), allow_empty=True):
+        raise RuntimeErrorBase(503, "site_knowledge.index_not_ready", "Invalid image generation")
+    assert isinstance(items, dict)
+    policy = _media_policy(session)
+    enabled = bool(row.enabled and row.status == "ready" and policy
+                   and policy["account_revision"] == cfg.get("account_revision")
+                   and cfg.get("probe") == policy["probe"]
+                   and not settings.commercial_emergency_stop)
+    result: dict[str, Any] = dict(
+        environment="production", site_id=site_id, generation=cfg["generation"], enabled=enabled,
+        native_search=bool(enabled and policy and policy.get("native_search") is True
+                           and cfg.get("native_search") is True),
+    )
+    if page:
+        after, limit = page
+        ids = sorted(int(k) for k in items if int(k) > after)
+        result["after_source_id"] = after
+        result["has_more"] = len(ids) > limit
+        requested = ids[:limit]
+        result["next_after_source_id"] = requested[-1] if result["has_more"] else 0
+    if requested or page:
+        try:
+            published = media_projection.published_pixels(session, index, items, requested)
+            ready = {i for i, _ in published}
+        except ProviderExecutionError as exc:
+            raise RuntimeErrorBase(503, "site_knowledge.index_not_ready", "Invalid image") from exc
+        result["items"] = [dict(attachment_id=i, sha256=items.get(str(i)),
+                                indexed=i in ready)
+                           for i in requested]
+    return result
+
+
 def media_policy(config: dict[str, Any], digest: str, attachment_id: int) -> dict[str, Any]:
-    frozen = sha256(json.dumps(config, sort_keys=True, allow_nan=False).encode()).hexdigest()
+    key = str(attachment_id)
+    if config.get("policy") == NEW_MEDIA_POLICY and config["items"].get(key) == digest:
+        # An unrelated image may finish while this one is at the provider.
+        frozen = image_recovery_proof(config, key, True)
+    else:
+        frozen = sha256(json.dumps(config, sort_keys=True, allow_nan=False).encode()).hexdigest()
     return {
         MEDIA: {"digest": digest, "attachment_id": attachment_id, "grant": frozen},
         "allow_fallback": False,
@@ -124,10 +252,11 @@ def _manifest(session: Session, index: Site) -> dict[str, Any]:
         and _manifest_valid(
             config.get("items"),
             config.get("generation"),
-            allow_empty=bool(config.get("host_sync_v1")),
+            allow_empty=(bool(config.get("host_sync_v1"))
+                         or config.get("policy") == NEW_MEDIA_POLICY),
         )
     )
-    return config
+    return dict(config)
 
 
 def _query_center(config: dict[str, Any]) -> list[float] | None:
@@ -206,10 +335,11 @@ def execute_media(
     jpeg: bytes = b"",
     query: str = "",
     media_limit: int | None = None,
+    generation: str | None = None,
 ) -> list[int]:
     """One admitted run, at most one dispatch. Only return IDs for local WP revalidation."""
     _require(
-        settings.environment in {"test", "development"}
+        settings.environment in {"test", "development", "production"}
         and settings.site_knowledge_vector_backend == "postgres_json"
         and not settings.commercial_emergency_stop
     )
@@ -241,14 +371,49 @@ def execute_media(
             and run.ability_name
             == (SITE_KNOWLEDGE_SYNC_ABILITY if sync else SITE_KNOWLEDGE_SEARCH_ABILITY)
         )
-        _require(not sync or cfg["items"].get(str(attachment_id)) == digest)
+        managed = settings.environment == "production"
+        _deployed(session, settings, cfg, "index" if sync else "search")
         center = None if sync else _query_center(cfg)
         policy = media_policy(cfg, digest, attachment_id)
         _require(_matches(run, policy))
-        projection = media_projection.ready(session, settings, index, cfg["items"])
+        if managed and sync:
+            _require(generation == cfg["generation"])
+            key = str(attachment_id)
+            if cfg["items"].get(key) != digest:
+                # Only after loading this site's immutable artifact and matching its digest.
+                # Commit the change and attempt together with the budget claim, never earlier.
+                grant = session.get(ServiceSetting, index.site_id)
+                assert grant and grant.config_json
+                _require(key in cfg["items"] or len(cfg["items"]) <
+                         settings.site_knowledge_max_indexed_documents_per_site)
+                updated = host_revision(grant.config_json, {**cfg["items"], key: digest})
+                updated["incremental_items"] = sorted(updated["items"])
+                grant.config_json = updated
+                cfg.update(updated)
+                policy = media_policy(cfg, digest, attachment_id)
+                run.policy_json = {**(run.policy_json or {}), MEDIA: policy[MEDIA]}
+                SiteKnowledgeRepository(session).delete_source_index(
+                    site_id=index.site_id, source_type="media", source_id=attachment_id
+                )
+        _require(not sync or cfg["items"].get(str(attachment_id)) == digest)
+        projection = None if managed else media_projection.ready(
+            session, settings, index, cfg["items"]
+        )
+        if managed:
+            candidates = media_projection.published_pixels(
+                session, index, cfg["items"], [attachment_id] if sync else None
+            )
+            try:
+                published = next(candidates, None) is not None
+            finally:
+                candidates.close()
+            if not sync and not published:
+                return []
+            if sync and published:
+                return [attachment_id]
         if sync:
             repo = SiteKnowledgeRepository(session)
-            if (
+            if not managed and (
                 repo.document_content_hash(
                     site_id=index.site_id, source_type="media", source_id=attachment_id
                 )
@@ -272,14 +437,7 @@ def execute_media(
         ).get("siliconflow", [])
         _require(len(providers) == 1)
         row = providers[0]
-        _require(
-            row.base_url == SITE_KNOWLEDGE_VECTOR_BASE_URL
-            and row.source_role == "execution_source"
-            and row.provider_type == "siliconflow"
-            and row.status == "ready"
-            and row.secret_ciphertext
-            and cfg.get("account_revision") == account_revision(row)
-        )
+        _require(_ready_provider(row, cfg))
         adapter = build_provider_adapter_from_connection(settings, row)
         if (
             not isinstance(adapter, SiliconFlowProviderAdapter)
@@ -352,6 +510,8 @@ def execute_media(
         session.refresh(run, with_for_update=True)
         session.refresh(row)
         index = _index(session, site_id)
+        current = _manifest(session, index)
+        _deployed(session, settings, current, "index" if sync else "search")
         _require(
             run.status == "running"
             and run.cancel_requested_at is None
@@ -361,7 +521,7 @@ def execute_media(
             and row.status == "ready"
             and account_revision(row) == cfg["account_revision"]
             and _matches(run, policy)
-            and media_policy(_manifest(session, index), digest, attachment_id) == policy
+            and media_policy(current, digest, attachment_id) == policy
         )
         repo = SiteKnowledgeRepository(session)
 
@@ -392,6 +552,8 @@ def execute_media(
             )
             media_projection.commit_changes(session, settings, index, {attachment_id})
             return [attachment_id]
+        if projection is None:
+            return media_projection.search_sql(session, index, cfg["items"], vector)
         return media_projection.search(session, projection, index, cfg["items"], vector, center)
 
 
@@ -416,11 +578,16 @@ def _manifest_valid(items: Any, generation: Any, *, allow_empty: bool = False) -
     )
 
 
-def host_revision(cfg: dict[str, Any], items: dict[str, str]) -> dict[str, Any]:
+def _generation() -> str:
     generation = uuid4().hex
     # Generate a value that the signed withdrawal guard will accept unchanged.
     while find_runtime_data_guard_finding(generation):
         generation = uuid4().hex
+    return generation
+
+
+def host_revision(cfg: dict[str, Any], items: dict[str, str]) -> dict[str, Any]:
+    generation = _generation()
     previous = cfg["generation"]
     epochs = cfg.get("host_epochs", {})
     incremental = set(cfg.get("incremental_items", []))
@@ -448,7 +615,7 @@ def withdraw_media(
 ) -> None:
     """One locked transaction. A regrant must use a fresh generation even for identical bytes."""
     _require(
-        settings.environment in {"test", "development"}
+        settings.environment in {"test", "development", "production"}
         and settings.site_knowledge_vector_backend == "postgres_json"
         and _withdrawal_valid(items, generation)
     )
@@ -459,7 +626,10 @@ def withdraw_media(
             raise ProviderExecutionError(
                 "provider.invalid_request", "Missing grant", retryable=False
             )
+        _deployed(session, settings, row.config_json, "withdraw")
         _require(row.config_json.get("generation") == generation)
+        if settings.environment == "production":
+            _require(all(row.config_json["items"].get(k) == v for k, v in items.items()))
         remaining = dict(row.config_json["items"])
         repo = SiteKnowledgeRepository(session)
         changed: set[int] = set()
@@ -467,12 +637,18 @@ def withdraw_media(
             if remaining.get(key) == digest:
                 del remaining[key]
                 changed.add(int(key))
-            if (
-                repo.document_content_hash(
-                    site_id=index.site_id, source_type="media", source_id=int(key)
-                )
-                == digest
-            ):
+            current = repo.document_content_hash(
+                site_id=index.site_id, source_type="media", source_id=int(key)
+            )
+            if settings.environment == "production":
+                chunks = session.scalars(select(SiteKnowledgeChunk.content_hash).where(
+                    SiteKnowledgeChunk.site_id == index.site_id,
+                    SiteKnowledgeChunk.source_type == "media",
+                    SiteKnowledgeChunk.source_id == int(key),
+                ))
+                _require(not current or current == digest)
+                _require(all(value == digest for value in chunks))
+            if current == digest or settings.environment == "production":
                 changed.add(int(key))
                 repo.delete_source_index(
                     site_id=index.site_id, source_type="media", source_id=int(key)
@@ -480,7 +656,7 @@ def withdraw_media(
         if remaining != row.config_json["items"]:
             row.config_json = (
                 host_revision(row.config_json, remaining)
-                if row.config_json.get("host_sync_v1")
+                if row.config_json.get("host_sync_v1") or settings.environment == "production"
                 else {**row.config_json, "items": remaining}
             )
         media_projection.commit_changes(session, settings, index, changed)
@@ -554,6 +730,8 @@ def validate_media(request: RuntimeRequest) -> None:
             and _withdrawal_valid(data.get("items"), data.get("generation"))
         )
     elif action == "index":
+        if "generation" in data:
+            fields.add("generation")
         fields.update({"attachment_id", "sha256"})
         fields.add("source_artifact_id")
         if data.get("operation_source") == "admin_continue":
@@ -564,6 +742,8 @@ def validate_media(request: RuntimeRequest) -> None:
         valid = bool(
             request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
             and set(data) == fields
+            and ("generation" not in data
+                 or _manifest_valid({}, data["generation"], allow_empty=True))
             and type(aid) is int
             and 0 < aid <= 2147483647
             and isinstance(digest, str)
@@ -599,18 +779,26 @@ def validate_media(request: RuntimeRequest) -> None:
 def admit_media(session: Session, settings: Settings, request: RuntimeRequest) -> dict[str, Any]:
     d = request.input_payload
     if (
-        settings.environment not in {"test", "development"}
+        settings.environment not in {"test", "development", "production"}
         or settings.site_knowledge_vector_backend != "postgres_json"
     ):
         raise RuntimeErrorBase(403, "site_knowledge.scope_invalid", "Media pilot unavailable")
     try:
         index = _index(session, request.site_id)
         if d["action"] == "withdraw":
+            row = session.get(ServiceSetting, index.site_id)
+            _require(row and row.setting_kind == MEDIA and row.config_json)
+            assert row and row.config_json
+            _deployed(session, settings, row.config_json, "withdraw")
             return {"withdraw": sha256(json.dumps(d, sort_keys=True).encode()).hexdigest()}
         cfg = _manifest(session, index)
+        _deployed(session, settings, cfg, d["action"])
         aid = d.get("attachment_id", 0)
         digest = d["sha256"] if aid else sha256(d["query"].encode()).hexdigest()
-        _require(not aid or cfg["items"].get(str(aid)) == digest)
+        if aid and settings.environment == "production":
+            _require(d.get("generation") == cfg["generation"] and "operation_source" not in d)
+        else:
+            _require("generation" not in d and (not aid or cfg["items"].get(str(aid)) == digest))
         pin = dict(media_policy(cfg, digest, aid)[MEDIA])
         if aid and cfg.get("host_sync_v1"):
             pin[RECOVERY_PROOF] = image_recovery_proof(
@@ -666,12 +854,14 @@ def dispatch_media(
             jpeg=jpeg,
             query=data.get("query", ""),
             media_limit=limit,
+            generation=data.get("generation"),
         )
     return ids
 
 
 def media_result(
-    session: Session, run: RunRecord, data: dict[str, Any], ids: list[int]
+    session: Session, run: RunRecord, data: dict[str, Any], ids: list[int],
+    settings: Settings | None = None,
 ) -> dict[str, Any]:
     """The caller holds the refreshed run and grant locks through terminal commit."""
     action = data["action"]
@@ -679,6 +869,8 @@ def media_result(
     if action != "withdraw":
         index = _index(session, run.site_id)
         cfg = _manifest(session, index)
+        if settings:
+            _deployed(session, settings, cfg, action)
         aid = data.get("attachment_id", 0)
         digest = data["sha256"] if aid else sha256(data["query"].encode()).hexdigest()
         _require(
