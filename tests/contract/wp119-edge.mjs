@@ -9,7 +9,6 @@ const source = fs.readFileSync(new URL('../../deploy/wp119/articles.js', import.
 const daily = path.join(dir, 'daily.key');
 const code = source
   .replace('/run/wp119-daily.key', daily)
-  .replace('/run/wp119-text/', dir + '/text-')
   .replace('/run/wp119-workspace/', dir + '/workspace-')
   .replace('/run/wp119-review/', dir + '/review-')
   .replace('/run/wp119-selector/', dir + '/')
@@ -342,20 +341,20 @@ try {
   text.input.operation_contract = {
     contract_version: 'wordpress_operation.v1', task: 'text_generation', request: { source_text: '公开样本' }
   };
-  const textGrant = (p, key = editorKey) => path.join(dir, 'text-' + crypto.createHash('sha256')
-    .update(key + '\n' + JSON.stringify(p)).digest('hex'));
-  const textFile = textGrant(text);
+  const secret = crypto.randomBytes(32).toString('hex');
+  const signText = (payload, domain = 'editor:') => ({ 'X-Npcink-Workspace-Proof': crypto.createHmac('sha256', secret)
+    .update(domain + crypto.createHash('sha256').update(editorKey + '\n' + JSON.stringify(payload)).digest('hex')).digest('hex') });
+  const editorProof = signText(text);
+  check(text, false, editorKey, editorProof);
+  fs.writeFileSync(daily, secret);
+  check(text, true, editorKey, editorProof);
   check(text, false, editorKey);
-  fs.writeFileSync(textFile, '');
-  fs.utimesSync(textFile, 1, 1);
-  check(text, false, editorKey);
-  fs.utimesSync(textFile, new Date(), new Date());
-  check(text, false, editorKey.replace('aaaa', 'bbbb'));
-  check(text, false, editorKey, { 'X-Npcink-Workspace-Proof': 'a'.repeat(64) });
-  check(text, false, editorKey, { 'X-Npcink-Signature': '' });
-  check(text, false, editorKey, {}, {requestBuffer: Buffer.from(JSON.stringify(text) + ' ')});
-  check(text, true, editorKey);
-  check(text, false, editorKey);
+  check(text, false, editorKey, signText(text, ''));
+  check(text, false, editorKey.replace('aaaa', 'bbbb'), editorProof);
+  check(text, false, editorKey, { ...editorProof, 'X-Npcink-Signature': '' });
+  check(text, false, editorKey, editorProof, {requestBuffer: Buffer.from(JSON.stringify(text) + ' ')});
+  check({...text, timeout_seconds:59}, false, editorKey, editorProof);
+  fs.unlinkSync(daily);
   for (const patch of [
     { site_id:'wrong' }, { profile_id:'wp-ai.short-text' }, { data_classification:'pii' },
     { execution_pattern:'whole_run_offload' }, { retry_max:1 }, { timeout_seconds:61 },
@@ -366,9 +365,9 @@ try {
         operation_contract:{ ...text.input.operation_contract, ...change } }}))
   ]) {
     const invalid = {...text, ...patch};
-    fs.writeFileSync(textGrant(invalid), '');
-    check(invalid, false, editorKey);
-    assert.ok(fs.existsSync(textGrant(invalid)));
+    fs.writeFileSync(daily, secret);
+    check(invalid, false, editorKey, signText(invalid));
+    fs.unlinkSync(daily);
   }
   const wk = 'wp_ai_workspace_' + uuid;
   const permit = (p) => path.join(dir, 'workspace-' + crypto.createHash('sha256').update(wk + '\n' + JSON.stringify(p)).digest('hex'));
@@ -392,7 +391,6 @@ try {
     fs.writeFileSync(permit(invalid), '');
     check(invalid, false, wk);
   }
-  const secret = crypto.randomBytes(32).toString('hex');
   const digest = crypto.createHash('sha256').update(wk + '\n' + JSON.stringify(workspace)).digest('hex');
   const proof = { 'X-Npcink-Workspace-Proof': crypto.createHmac('sha256', secret).update(digest).digest('hex') };
   check(workspace, false, wk, proof);
