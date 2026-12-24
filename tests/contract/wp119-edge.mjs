@@ -98,6 +98,11 @@ const status = {
 };
 delete status.policy;
 delete status.retention_ttl;
+const coverage = {
+  ...status, retention_ttl: 86400, policy: { allow_fallback: true },
+  input: { ...posture, contract_version: status.contract_version, include_coverage: true, post_ids: [1,2,4] }
+};
+const coverageKey = 'site_knowledge_site_knowledge_status_v1_' + uuid;
 const selector = {
   ...base,
   ability_name: 'npcink-toolbox/ai-content-support',
@@ -174,6 +179,7 @@ try {
     { taxonomies: { private: [] } }, { comment_id: 4 }, { extra: 'x' }
   ]) check(update(fields), false);
   for (const [p, k] of [
+    [coverage, coverageKey],
     [search],
     [change],
     [update({})],
@@ -206,6 +212,19 @@ try {
     check({ ...p, retry_max: 1 }, false, k);
     check({ ...p, extra: 'x' }, false, k);
   }
+  const ids = Array.from({ length: 1000 }, (_, n) => n + 1);
+  for (const post_ids of [[], ids]) check({ ...coverage, input: { ...coverage.input, post_ids } }, true, coverageKey);
+  for (const post_ids of [undefined, null, {}, [0], [1,1], [1.1], ['1'], [-1], [Number.MAX_SAFE_INTEGER+1], [...ids,1001]])
+    check({ ...coverage, input: { ...coverage.input, post_ids } }, false, coverageKey);
+  for (const extra of [{source_items: status.input.source_items}, {include_coverage:false}, {media_attachment_ids:[2]},
+    {site_id:'other'}, {query:'x'}, {contract_version:'other'}, {sync_mode:'delete'}])
+    check({ ...coverage, input: { ...coverage.input, ...extra } }, false, coverageKey);
+  for (const extra of [{execution_pattern:'whole_run_offload'}, {policy:{allow_fallback:true, extra:true}},
+    {retention_ttl:0}, {ability_name: sync.ability_name}, {data_classification:'internal'}])
+    check({ ...coverage, ...extra }, false, coverageKey);
+  check(coverage, false, 'article_' + uuid);
+  check(coverage, false, coverageKey, { 'X-Npcink-Site-Id': 'other' });
+  for (const name in headers) check(coverage, false, coverageKey, { [name]: '' });
   for (const name in headers) check(search, false, undefined, { [name]: '' });
   check(search, false, undefined, { 'Content-Encoding': 'gzip' });
   check(search, false, undefined, {}, { method: 'GET' });

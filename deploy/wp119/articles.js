@@ -17,8 +17,20 @@ function knowledge(p, key) {
     const article = p.data_classification === 'public_site_content';
     if (article && i.source_items) return cleanup(p, key);
     if (!keys(p, envelope + ' retention_ttl policy') || p.retention_ttl !== 86400 ||
-        !keys(p.policy, 'allow_fallback') || p.policy.allow_fallback !== false) return false;
+        !keys(p.policy, 'allow_fallback')) return false;
+    if (article && p.ability_name === 'npcink-cloud/site-knowledge-status') {
+        return p.contract_version === 'site_knowledge_status.v1' && p.execution_pattern === 'inline' &&
+            within(p.timeout_seconds, 20) && statusKey(key) && p.policy.allow_fallback === true &&
+            keys(i, 'contract_version include_coverage post_ids write_posture direct_wordpress_write') &&
+            i.contract_version === p.contract_version && i.include_coverage === true &&
+            Array.isArray(i.post_ids) && i.post_ids.length <= 1000 &&
+            i.post_ids.every((id, n, ids) => Number.isSafeInteger(id) && id > 0 && ids.indexOf(id) === n);
+    }
+    if (p.policy.allow_fallback !== false) return false;
     return article ? articles(p) : p.data_classification === 'internal' && media(p, key);
+}
+function statusKey(k) {
+    return /^site_knowledge_site_knowledge_status_v1_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(k);
 }
 function cleanup(p,k) {
     const i=p.input;
@@ -28,7 +40,7 @@ function cleanup(p,k) {
     const base='contract_version source_items write_posture direct_wordpress_write';
     if (p.ability_name==='npcink-cloud/site-knowledge-status') return keys(p,envelope) && keys(i,base) &&
         p.contract_version==='site_knowledge_status.v1' && p.execution_pattern==='inline' && within(p.timeout_seconds, 20) &&
-        /^site_knowledge_site_knowledge_status_v1_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(k);
+        statusKey(k);
     return keys(p,envelope+' retention_ttl policy') && keys(i,base+' sync_mode') && i.sync_mode==='delete' &&
         p.ability_name==='npcink-cloud/site-knowledge-sync' && p.contract_version==='site_knowledge_sync.v1' &&
         p.execution_pattern==='whole_run_offload' && within(p.timeout_seconds, 60) && p.retention_ttl===86400 &&
