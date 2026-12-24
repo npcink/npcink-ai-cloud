@@ -413,7 +413,7 @@ def test_sql_refresh_is_published_only_after_all_segments(vector_db, fault, monk
         database_url=url,
         site_knowledge_embedding_provider="siliconflow",
         site_knowledge_embedding_model=VL_MODEL,
-        site_knowledge_embedding_dimensions=1024 if fault == "dimension" else 4096,
+        site_knowledge_embedding_dimensions=4096,
         siliconflow_provider_enabled=True,
         siliconflow_api_key="fixture",
         site_knowledge_vector_backend="zilliz_cloud" if fault == "backend" else "postgres_json",
@@ -444,35 +444,34 @@ def test_sql_refresh_is_published_only_after_all_segments(vector_db, fault, monk
             "post_tag": ["Site Knowledge", "Writing"],
         },
     }
-    payload = {
-        "contract_version": "site_knowledge_sync.v1",
-        "sync_mode": "refresh",
-        "post_ids": [123, 124],
-        "max_posts": 20,
-        "write_posture": "suggestion_only",
-        "documents": [
-            dict(
-                document,
-                post_id=123,
-                content_hash="hash-cloud-vector-launch",
-                url="https://example.test/cloud-vector-launch",
-            ),
-            dict(document, post_id=124, content_hash="two", url="https://example.test/two"),
-        ],
-    }
+    from app.core.secrets import encrypt_provider_connection_secret
+    from app.domain.site_knowledge.article_embedding import (
+        ARTICLE_SPACE,
+        _configured_reader,
+        account_revision,
+        reader_key,
+    )
+    from tests.knowledge_fixtures import article_change
+
+    # One versioned document with two segments replaces the old two-document batch.
+    document.update(post_id=123, url="https://example.test/cloud-vector-launch",
+                    content_excerpt="public text " * 120)
+    payload = article_change(document)
     if fault == "media":
-        payload["documents"][1]["attachment_id"] = 42
+        payload["documents"][0]["attachment_id"] = 42
     if fault == "rebuild":
         payload["sync_mode"] = "rebuild"
     if fault == "publish":
         original = SiteKnowledgeRepository.upsert_document_with_chunks
 
-        def fail_second(self, **kwargs):
+        def fail_publication(self, **kwargs):
             original(self, **kwargs)
-            if kwargs["post_id"] == 124:
+            if kwargs["post_id"] == 123:
                 raise SiteKnowledgeBackendError("fixture.interrupted", "interrupted")
 
-        monkeypatch.setattr(SiteKnowledgeRepository, "upsert_document_with_chunks", fail_second)
+        monkeypatch.setattr(
+            SiteKnowledgeRepository, "upsert_document_with_chunks", fail_publication
+        )
     with get_session(url) as db:
         run = db.get(RunRecord, RUN_ID)
         if fault == "ambiguous":
@@ -509,6 +508,38 @@ def test_sql_refresh_is_published_only_after_all_segments(vector_db, fault, monk
                     "language": "zh-CN",
                 },
             }
+        else:
+            source = db.get(Site, run.site_id)
+            db.add(Site(site_id="idx", account_id=source.account_id, name="index", metadata_json={
+                "digest": "current", "article_source_site": run.site_id,
+                "article_revisions": {"123": 1},
+            }))
+            connection = db.get(ProviderConnection, SLOT)
+            connection.connection_id = "shared"
+            connection.secret_ciphertext = encrypt_provider_connection_secret(
+                "fixture", settings=settings,
+            )
+            db.flush()
+            db.add(ServiceSetting(
+                setting_id=reader_key(run.site_id), setting_kind="native_article_reader",
+                status="ready", enabled=True, config_json=dict(
+                    site_id=run.site_id, index="idx", manifest="current", incremental=True,
+                    account_revision=account_revision(connection), price_revision="test",
+                    price_input=2, probe_revision=VL_PROBE_REVISION,
+                ),
+            ))
+            db.flush()
+            grant = _configured_reader(db, run.site_id)
+            quote = grant.quote(db, run.site_id, sync=True)
+            if fault == "dimension":
+                monkeypatch.setattr("app.domain.runtime.service.VL_DIMENSIONS", 1024)
+            run.policy_json = {
+                ARTICLE_SPACE: grant.binding, "article_revision": [123, 1],
+                "embedding_price_cny": quote,
+            }
+            provider = adapter(connection, respond)
+            provider.provider_connection_id = connection.connection_id
+            worker = RuntimeService(url, settings=settings, providers={"siliconflow": provider})
         db.commit()
         worker._execute_site_knowledge_run(
             run, repository=RuntimeRepository(db), input_payload=payload
@@ -532,14 +563,11 @@ def test_sql_refresh_is_published_only_after_all_segments(vector_db, fault, monk
         )
         assert len(delivered) == expected
         assert db.query(ProviderCallRecord).count() == expected
-        assert (
-            db.query(SiteKnowledgeDocument).count()
-            == db.query(SiteKnowledgeChunk).count()
-            == (2 if fault == "none" else 0)
-        )
+        assert db.query(SiteKnowledgeDocument).count() == (1 if fault == "none" else 0)
+        assert db.query(SiteKnowledgeChunk).count() == (2 if fault == "none" else 0)
         if fault == "none":
             assert VL_SPACE_ID == "siliconflow:Qwen/Qwen3-VL-Embedding-8B"
-            assert SiteKnowledgeRepository(db).list_embedding_models(run.site_id) == [VL_SPACE_ID]
+            assert SiteKnowledgeRepository(db).list_embedding_models("idx") == [VL_SPACE_ID]
         if expected and fault != "cancel":
             run.status = "running"
             db.commit()

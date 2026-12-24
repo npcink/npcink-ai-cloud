@@ -359,7 +359,7 @@ class WordPressOperationRuntime:
                 item["post_id"] for item in result.get("results", []) if isinstance(item, dict)
             ]
             metadata = site_knowledge.repository.grounding_metadata_for_post_ids(
-                site_id=site_id, post_ids=post_ids,
+                site_id=site_knowledge.text_site(site_id), post_ids=post_ids,
             )
         except Exception as error:
             raise RuntimeExecutionContractError(

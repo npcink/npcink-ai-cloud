@@ -9,9 +9,12 @@ workflow registry, or write WordPress content.
 
 ## Current scope and extension discipline
 
-The operator's latest decision on 2026-10-25 keeps current knowledge support
-within text and images. Text includes the public post/page and opt-in comment
-sources below; images use the existing bounded attachment projection. PDF and
+The December 24, 2026 candidate uses a single managed source for public posts
+and explicitly enabled pages. Image attachments retain separate eligibility,
+evidence and permission checks. Comments are no longer ingested or searched.
+This source contract does not assert deployment or migrate historical rows.
+See the [retirement record](engineering/runtime-simplification.md) before
+changing a retired path. PDF and
 video are explicitly deferred and have not been delivered. This supersedes the
 earlier same-day choice to implement PDF page text and existing video captions.
 A reserved type, metadata field or empty usage bucket is not ingestion,
@@ -83,19 +86,38 @@ cannot support site claims. Replay the same request with the same idempotency ke
 nonce to recover the same `run_id`, not to authorize another dispatch. A client-supplied
 `policy.embedding_price_cny` is rejected at ingress (422), even for a zero price.
 
-Managed SiliconFlow VL-8B has no trusted server quote and billable input bound yet.
-New searches and non-delete syncs (inline or queued) return HTTP 503
-`provider.budget_configuration_missing` before commercial authorization, even with both
-CNY limits set. No run, debit, queue signal or dispatch is created. Existing matching
-runs (including failures) replay first. Status, delete and local queries are unaffected.
+For managed text, the minimal envelope above is not a grant. A trusted reader
+must own the same account, site, manifest and provider revision. Standalone
+`site_search`, `writing_context`, `related_content` and `internal_links` need
+`reference_search: true` plus inline, public, result-only execution with
+`retry_max: 0` and `policy.allow_fallback: false`. Neither matching model IDs
+nor a native search grant authorizes this path. Missing scope is not a reason
+to rebuild, switch indexes or retry against another provider.
+
+### Grounded answers on the same text (development/test, default off)
+
+`npcink-toolbox/answer-site-content` checks `manage_options` in WordPress.
+The signed Connector task `site_answer` must require `site_knowledge_evidence`
+and enable `site_factual_evidence`. The question is **internal**, not public
+merely because its sources are public. Only the trusted site reader's separate
+`site_answer_internal_query: true` permission can authorize sending its bounded
+query to the verified embedding provider. It does not cover PII, grant a public
+endpoint, enable independent searches or authorize enabling a gateway route.
+
+Use the parent run and its existing budget ledger. Freeze the normalized query
+digest, index binding and quote; check again at dispatch and recheck the reader
+before passing verified excerpts to the text model. No reranking, fallback or
+retry. A query is not a corpus write and cannot debit initial indexing quota.
+`no_store` retains the omitted-output receipt, not the question or evidence.
+A successful initial embedding does not prove historical citation completeness.
 
 ### WordPress native article incremental lifecycle (development opt-in)
 
 The native article reader may be enabled only with an explicit development binding. WordPress Addon is the change producer; Cloud owns the isolated index, provider calls, metering and atomic last-change fence. The producer records a durable per-post marker and debounces delivery without blocking the editor save. It reads only the anonymous public REST view, never administrator `post_content`; hidden, password/member/download and other protected material is removed or the delivery is refused.
 
-Each change is a single-post `native_article_change.v1` input under the outer `site_knowledge_sync.v1` ability. It contains only `contract_version=native_article_change.v1`, `source_revision` (strictly increasing positive signed 64-bit WordPress event number), `index_surface=wordpress_native_articles_v1`, `sync_mode=refresh`, one `post_ids` entry, either one sanitized published document or one `withdrawn_post_ids` entry, `write_posture=suggestion_only`, and `direct_wordpress_write=false`. The isolated index is updated only when the hash changes. Publish-to-private, draft, password, trash and deletion send an ID-only withdrawal and do not call an embedding model. Re-publication sends a fresh document. Set `incremental: true` on the verified reader only after both API and worker have upgraded. The index retains one high-water integer per changed post including withdrawals; do not reset the source counter or roll back an index independently. An idempotent retry uses the same key and version. Check the revision at admission, before each segment budget claim and at SQL commit. Already in-flight provider requests cannot be recalled. Cloud rejects stale/superseded changes; a late old refresh cannot resurrect a withdrawn article. Failed delivery remains durable for local retry, while a terminal paid refresh is not blindly repeated.
+Each change is a single-post `native_article_change.v1` input under the outer `site_knowledge_sync.v1` ability. It contains only `contract_version=native_article_change.v1`, `source_revision` (strictly increasing positive signed 64-bit WordPress event number), `index_surface=wordpress_native_articles_v1`, `sync_mode=refresh`, one `post_ids` entry, either one sanitized published document or one `withdrawn_post_ids` entry, `write_posture=suggestion_only`, and `direct_wordpress_write=false`. The sole published post/page document contains post_id, post_type, post_status, title (200 UTF-8 bytes), content_excerpt (48,000 UTF-8 bytes), url, modified_gmt, delivery_evidence (wordpress_public_text_bytes.v3) and taxonomies (category/post_tag). Page delivery requires explicit page permission on both sides. Metadata-only edits update SQL without re-embedding unchanged segments. Publish-to-private, draft, password, trash and deletion send an ID-only withdrawal and do not call an embedding model. Re-publication sends a fresh document. Set `incremental: true` on the verified reader only after both API and worker have upgraded. The index retains one high-water integer per changed post including withdrawals; do not reset the source counter or roll back an index independently. An idempotent retry uses the same key and version. Check the revision at admission, before each segment budget claim and at SQL commit. Already in-flight provider requests cannot be recalled. Cloud rejects stale/superseded changes; a late old refresh cannot resurrect a withdrawn article. Failed delivery remains durable for local retry, while a terminal paid refresh is not blindly repeated.
 
-This lifecycle is separate from the existing generic site-knowledge sync buffer. Historical missing IDs in that buffer are not interpreted as native article withdrawals and are not purged by this feature. Media and frontend search remain outside this contract.
+Do not duplicate changes in the generic buffer. Historical missing IDs there are not interpreted as withdrawals or purged. Drain outstanding receipts before the paired sender, gateway, API and worker cutover; do not replay uncertain requests. Media and frontend search remain outside this contract.
 
 ### WordPress native article list (explicit opt-in)
 
@@ -198,8 +220,8 @@ that the Toolbox classifier or the live site has switched.
   and refresh candidates; it must not produce ready-to-publish article content.
 - Cloud may chunk, embed, store, search, rerank, and report status for public
   site knowledge.
-- Public `post` and `page` sources may be indexed by default. Public approved
-  comments may be indexed only when Cloud explicitly enables comment indexing.
+- Only the bound single-change path can index posts/pages or withdraw a
+  managed article. Pages require separate permission. Never sync comments.
 - Public WordPress image attachments may be indexed only through the bounded
   `media_items` projection described below. Cloud stores derived retrieval
   text and an opaque local attachment identity; WordPress remains attachment,
@@ -282,36 +304,17 @@ pruning obsolete tail chunk indices. That tail cleanup also covers vector-only
 residue when the SQL root is absent. A failed upsert never initiates deletion. The existing unchanged-content shortcut remains unchanged.
 This replacement is a correctness requirement, not merely an embedding
 optimization. Same-number post/page roots, other media and other sites remain
-untouched. `rebuild` retains its existing destructive behavior. All refresh replacements,
-including mixed document/comment delivery and nonmatching nonempty `post_ids`,
-follow the preserve-on-omission rule below. This does not create another cache,
-queue, registry, or vector store, or make SQL presence a vector-cleanliness proof.
+untouched. Whole-index rebuild and untyped bulk deletion are retired.
 
-### Refresh safety and explicit withdrawal (2026-10-28 candidate)
+### Refresh safety and explicit withdrawal
 
-`refresh` replaces only delivered, normalized and prepared sources. `post_ids`
-selects delivery context and never implies that an omitted source was withdrawn.
-Empty/partial/invalid collections, document or chunk quota skips, failed
-embeddings and interruptions before a source upsert retain that source's old
-SQL rows. Account plan capacity and site capacity are independent checks;
-updating an existing source does not consume a new account document slot.
-Completed full-manifest pruning, explicit delete and explicit rebuild retain
-their separate semantics. Rebuild is still destructive, not an atomic refresh.
-
-`site_knowledge_sync.v1` additively accepts these optional refresh-only lists:
-
-- `withdrawn_post_ids`: at most 1,000 strict positive integer WordPress root IDs;
-  applies the existing legacy post-index deletion scope, including associated
-  comments (not an exact typed media selector).
-- `withdrawn_comment_ids`: at most 1,000 strict positive integer comment IDs;
-  deletes only that site's exact comment source, never a same-number post/media.
-
-Booleans, strings, null, non-positive values and oversized lists are rejected;
-duplicates are deduplicated. A source cannot be both delivered and withdrawn;
-a withdrawn parent cannot contain delivered comments in the same request.
-Validation completes before progress callbacks or index mutation. Explicit
-withdrawals may succeed while unrelated replacements hit quota or fail; they
-are intentional removals, not rollback-protected replacement attempts.
+A refresh replaces only prepared sources. Omission, collection failure and
+quota skips are not withdrawal signals. A managed root is withdrawn only by
+its revision-fenced single-ID change; ordinary `documents`, mixed article/media
+writes and ordinary `withdrawn_post_ids` are rejected, including on unbound
+sites. Historical `withdrawn_comment_ids` is an exact removal mechanism only,
+not permission to ingest or query comments. Preserve existing receipts and
+never treat a missing WordPress object as an untyped delete instruction.
 
 For external vectors, complete prepared source chunks are upserted first, then
 only obsolete `chunk_index >= new_chunk_count` values at exact site/type/id are
@@ -319,14 +322,6 @@ removed. SQL source upsert replaces its chunks without pre-deleting its root.
 There is no distributed SQL/vector transaction: partial external upserts,
 prune failure or a crash between stores remain failed-run reconciliation risks.
 Local fake-vector tests establish ordering and scope, not live Zilliz evidence.
-
-For this semantic change migrate Addon/other signed producers **before Cloud**:
-legitimate privacy/deletion withdrawals must use explicit delete or the new
-markers. Older omission-only producers remain update-compatible but cannot
-withdraw through omission. The Addon keeps legacy `post_ids` while adding
-markers, allowing migration from the older Cloud cleanup behavior. No runtime
-version check or new registry/queue is added. Candidate/merged/M4 evidence and
-production rollout must be reported separately.
 
 `site_knowledge_status.v1` additively accepts up to 20
 `media_attachment_ids`. Its `media_evidence_items` response returns existing
@@ -564,10 +559,8 @@ signed native article incremental lifecycle, normal refresh or explicit deletion
 The following remain environment-controlled runtime guardrails, because they
 bound workload shape rather than identify a provider secret:
 
-- `NPCINK_CLOUD_SITE_KNOWLEDGE_COMMENTS_ENABLED`: default `false`; when true,
-  Cloud may index approved public comments supplied by WordPress.
 - `NPCINK_CLOUD_SITE_KNOWLEDGE_MAX_SYNC_DOCUMENTS_PER_RUN`: default `500`.
-  Limits how many public documents or comments one sync run may index.
+  Limits how many documents one sync run may index.
 - `NPCINK_CLOUD_SITE_KNOWLEDGE_MAX_SYNC_CHUNKS_PER_RUN`: default `5000`.
   Limits how many chunks one sync run may embed and write.
 - `NPCINK_CLOUD_SITE_KNOWLEDGE_MAX_INDEXED_DOCUMENTS_PER_SITE`: default
@@ -634,32 +627,10 @@ become the quota control plane.
 
 ## Source Types
 
-Post and page content is supplied through `documents`. Comments are supplied
-through `comments` and are ignored unless
-`NPCINK_CLOUD_SITE_KNOWLEDGE_COMMENTS_ENABLED=true`.
-
-Comment input must be bounded public data:
-
-- `comment_id`
-- `post_id`
-- `comment_status`: `approved`, `approve`, or `1`
-- `created_gmt`
-- `url`
-- `content_excerpt`
-- `content_hash`
-
-Cloud must not accept or store comment author email, IP address, user agent,
-payment/contact identifiers, or WordPress credentials for Site Knowledge.
-
-Stored chunks include:
-
-- `source_type`: `post`, `page`, or `comment`
-- `source_id`: post/page ID or comment ID
-- `parent_post_id`: parent post ID for comments
-
-Search defaults to `source_types=["post","page"]`. Callers must explicitly pass
-`filters.source_types=["comment"]` or include `comment` in the list when a
-workflow should use comments, such as FAQ or user-feedback analysis.
+Search defaults to `source_types=["post","page"]`. A comment filter is
+rejected. Preserve historical `source_type`, `source_id` and `parent_post_id`
+for exact presence and cleanup checks. Media is a separate typed source;
+never infer its identity or authorization from a same-number article.
 
 ## Search Result Granularity
 
@@ -717,8 +688,7 @@ Supported first workflows:
 - `site_search`: site content Copilot. Results include `answer_source`,
   `copilot_action`, and `response_mode` so an assistant can answer with
   source-grounded site references.
-- `faq_candidates`: FAQ candidate mining from public content and explicitly
-  requested approved comments. Results include `faq_candidate`,
+- `faq_candidates`: FAQ candidate mining from public posts and pages. Results include `faq_candidate`,
   `suggested_action`, and `faq_mode=wordpress_local_only`.
 - `related_content`: topic cluster planning. Results include
   `cluster_candidate`, `cluster_role`, `planning_action`, and

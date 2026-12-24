@@ -17,8 +17,20 @@ function knowledge(p, key) {
     const article = p.data_classification === 'public_site_content';
     if (article && i.source_items) return cleanup(p, key);
     if (!keys(p, envelope + ' retention_ttl policy') || p.retention_ttl !== 86400 ||
-        !keys(p.policy, 'allow_fallback') || p.policy.allow_fallback !== false) return false;
+        !keys(p.policy, 'allow_fallback')) return false;
+    if (article && p.ability_name === 'npcink-cloud/site-knowledge-status') {
+        return p.contract_version === 'site_knowledge_status.v1' && p.execution_pattern === 'inline' &&
+            within(p.timeout_seconds, 20) && statusKey(key) && p.policy.allow_fallback === true &&
+            keys(i, 'contract_version include_coverage post_ids write_posture direct_wordpress_write') &&
+            i.contract_version === p.contract_version && i.include_coverage === true &&
+            Array.isArray(i.post_ids) && i.post_ids.length <= 1000 &&
+            i.post_ids.every((id, n, ids) => Number.isSafeInteger(id) && id > 0 && ids.indexOf(id) === n);
+    }
+    if (p.policy.allow_fallback !== false) return false;
     return article ? articles(p) : p.data_classification === 'internal' && media(p, key);
+}
+function statusKey(k) {
+    return /^site_knowledge_site_knowledge_status_v1_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(k);
 }
 function cleanup(p,k) {
     const i=p.input;
@@ -28,7 +40,7 @@ function cleanup(p,k) {
     const base='contract_version source_items write_posture direct_wordpress_write';
     if (p.ability_name==='npcink-cloud/site-knowledge-status') return keys(p,envelope) && keys(i,base) &&
         p.contract_version==='site_knowledge_status.v1' && p.execution_pattern==='inline' && within(p.timeout_seconds, 20) &&
-        /^site_knowledge_site_knowledge_status_v1_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(k);
+        statusKey(k);
     return keys(p,envelope+' retention_ttl policy') && keys(i,base+' sync_mode') && i.sync_mode==='delete' &&
         p.ability_name==='npcink-cloud/site-knowledge-sync' && p.contract_version==='site_knowledge_sync.v1' &&
         p.execution_pattern==='whole_run_offload' && within(p.timeout_seconds, 60) && p.retention_ttl===86400 &&
@@ -52,15 +64,23 @@ function articles(p) {
     }
     if (p.ability_name !== 'npcink-cloud/site-knowledge-sync' || p.contract_version !== 'site_knowledge_sync.v1' ||
         p.execution_pattern !== 'whole_run_offload' || !within(p.timeout_seconds, 60) ||
-        !keys(i,'contract_version index_surface source_revision sync_mode post_ids documents withdrawn_post_ids write_posture direct_wordpress_write') ||
+        !keys(i,'contract_version index_surface source_revision sync_mode post_ids documents withdrawn_post_ids write_posture direct_wordpress_write' +
+            (i.operation_source === 'admin_start' || i.operation_source === 'admin_continue' ? ' operation_source' : '')) ||
         i.contract_version !== 'native_article_change.v1' || i.index_surface !== surface || i.sync_mode !== 'refresh' ||
         !Number.isSafeInteger(i.source_revision) || i.source_revision <= 0 || !Array.isArray(i.post_ids) || i.post_ids.length !== 1 ||
         !Array.isArray(i.documents) || !Array.isArray(i.withdrawn_post_ids)) return false;
     const id = i.post_ids[0], d = i.documents[0];
     if (!Number.isSafeInteger(id) || id <= 0) return false;
-    if (!i.documents.length) return one(i.withdrawn_post_ids,id);
-    return !i.withdrawn_post_ids.length && i.documents.length === 1 && keys(d,'post_id post_type post_status title content_excerpt') &&
-        d.post_id === id && d.post_type === 'post' && d.post_status === 'publish' && typeof d.title === 'string' && typeof d.content_excerpt === 'string';
+    if (!i.documents.length) return !i.operation_source && one(i.withdrawn_post_ids,id);
+    return !i.withdrawn_post_ids.length && i.documents.length === 1 &&
+        keys(d,'post_id post_type post_status title content_excerpt url modified_gmt taxonomies delivery_evidence') &&
+        d.post_id === id && (d.post_type === 'post' || d.post_type === 'page') && d.post_status === 'publish' &&
+        typeof d.title === 'string' && typeof d.content_excerpt === 'string' && typeof d.url === 'string' &&
+        typeof d.modified_gmt === 'string' && keys(d.taxonomies,'category post_tag') &&
+        ['category','post_tag'].every(k => Array.isArray(d.taxonomies[k]) && d.taxonomies[k].length <= 10 &&
+            d.taxonomies[k].every(t => typeof t === 'string')) &&
+        keys(d.delivery_evidence,'contract_version projection_version length_basis source_bytes source_chars delivered_bytes delivered_chars max_bytes truncated') &&
+        d.delivery_evidence.projection_version === 'wordpress_public_text_bytes.v3';
 }
 // Private, synthetic draft selectors only. The operator pre-approves the exact
 // request except for its fresh article UUID. No grant directory in normal use.

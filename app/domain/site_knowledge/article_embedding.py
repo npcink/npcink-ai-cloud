@@ -1,8 +1,8 @@
-"""Trusted, site-specific text-only VL pilot. Never deserialize from a WP request."""
+"""Site-scoped text embedding grants. Never deserialize from a WP request."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import KW_ONLY, dataclass, field
 from functools import lru_cache
 from hashlib import sha256
 
@@ -29,6 +29,7 @@ from app.domain.site_knowledge.vector_profile_contract import (
 # Operator-confirmed full 32K context per query/document pair, including template.
 # Only short text pairs, never additional chunks. See native reader contract.
 ARTICLE_RANK_CAP = 3 * 32768
+ANSWER_QUERY = "site_answer_query_sha256"
 ARTICLE_SPACE = "native_article_embedding_space"
 
 
@@ -50,12 +51,15 @@ class ArticleEmbeddingGrant:
     price_revision: str
     price_input: float
     max_input_tokens: int
-    refresh_ids: frozenset[int] = frozenset()
 
+    _: KW_ONLY
     read_index: str = ""
     manifest: str = ""
     managed: bool = False
     incremental: bool = False
+    pages: bool = False
+    reference_search: bool = False
+    site_answer: bool = False
     rank_price: float | None = None
     rank_revision: str = ""
     retrieval: str = "postgres_json"
@@ -136,8 +140,8 @@ class ArticleEmbeddingGrant:
         if (
             not source
             or not target
+            or (source.metadata_json or {}).get("article_source_site")
             or source is target
-            or self.refresh_ids
             or not source.account_id
             or source.account_id != target.account_id
             or source.status != "active"
@@ -162,38 +166,36 @@ class ArticleEmbeddingGrant:
         }
 
     def permits_refresh(self, payload: dict) -> bool:
-        if self.managed:
-            return self.incremental and bool(self.read_index) and valid_article_change(payload)
-        docs = payload.get("documents")
         return (
-            not self.read_index
-            and payload.get("sync_mode") == "refresh"
-            and isinstance(docs, list)
-            and bool(docs)
-            and not any(
-                payload.get(k)
-                for k in (
-                    "comments",
-                    "media_items",
-                    "source_items",
-                    "withdrawn_post_ids",
-                    "withdrawn_comment_ids",
-                )
-            )
-            and all(
-                isinstance(d, dict)
-                and d.get("post_type") == "post"
-                and d.get("post_status") == "publish"
-                and type(d.get("post_id")) is int
-                and d["post_id"] > 0
-                and d["post_id"] in self.refresh_ids
-                for d in docs
-            )
-            and isinstance(payload.get("post_ids"), list)
-            and all(type(i) is int for i in payload["post_ids"])
-            and payload.get("post_ids") == [d["post_id"] for d in docs]
-            and len({d["post_id"] for d in docs}) == len(docs)
+            self.managed and self.incremental and bool(self.read_index)
+            and valid_article_change(payload)
+            and (not payload["documents"] or payload["documents"][0]["post_type"] == "post"
+                 or self.pages)
         )
+
+
+def has_article_partition(session: Session, site_id: str) -> bool:
+    """An absent reader must not expose the other side of a managed index."""
+    owner = Site.metadata_json["article_source_site"].as_string()
+    return session.scalar(select(Site.site_id).where(
+        ((Site.site_id == site_id) & owner.is_not(None)) | (owner == site_id)
+    ).limit(1)) is not None
+
+
+def rejects_parallel_write(session: Session, site_id: str, payload: dict) -> bool:
+    """A reader binding never grants deletion of the source site's old text roots."""
+    if "index_surface" in payload:
+        return False  # Authenticated separately at admission and execution.
+    if payload.get("documents") or payload.get("withdrawn_post_ids"):
+        return True
+    if "source_items" in payload:
+        return any(
+            item["source_type"] != "media" for item in payload["source_items"]
+        ) and (session.get(ServiceSetting, reader_key(site_id)) is not None
+               or has_article_partition(session, site_id))
+    return bool(payload.get("maintenance") or not (
+        payload.get("media_items") or payload.get("withdrawn_comment_ids")
+    ))
 
 
 def reader_key(site_id: str) -> str:
@@ -213,6 +215,9 @@ def _reader(
     rank_revision: str,
     incremental: bool,
     retrieval: str,
+    pages: bool,
+    reference_search: bool,
+    site_answer: bool,
 ) -> ArticleEmbeddingGrant:
     return ArticleEmbeddingGrant(
         site,
@@ -222,6 +227,9 @@ def _reader(
         price,
         1024,
         incremental=incremental,
+        pages=pages,
+        reference_search=reference_search,
+        site_answer=site_answer,
         retrieval=retrieval,
         read_index=index,
         manifest=digest,
@@ -276,6 +284,9 @@ def _configured_reader(session: Session, site_id: str) -> ArticleEmbeddingGrant 
         rank["revision"] if rank else "",
         cfg.get("incremental") is True,
         cfg.get("retrieval", "postgres_json"),
+        cfg.get("pages") is True,
+        cfg.get("reference_search") is True,
+        cfg.get("site_answer_internal_query") is True,
     )
 
 

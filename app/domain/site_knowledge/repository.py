@@ -12,6 +12,14 @@ from app.core.models import Account, RunRecord, Site, SiteKnowledgeChunk, SiteKn
 from app.domain.site_knowledge.contracts import SITE_KNOWLEDGE_STALE_POST_STATUS
 
 
+def _coverage_scope(model: Any, site_id: str, text_site: str) -> Any:
+    """Select a single authoritative partition per source, never every account sibling."""
+    if not text_site or text_site == site_id:
+        return model.site_id == site_id
+    text = model.source_type.in_(("post", "page"))
+    return ((model.site_id == text_site) & text) | ((model.site_id == site_id) & ~text)
+
+
 class SiteKnowledgeRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
@@ -139,7 +147,7 @@ class SiteKnowledgeRepository:
         return sorted(identities)
 
     def source_presence(
-        self, *, site_id: str, source_items: list[tuple[str, int]]
+        self, *, site_id: str, source_items: list[tuple[str, int]], text_site: str = ""
     ) -> list[dict[str, Any]]:
         """Physical SQL storage only. No vector read or WordPress-publicity claim."""
         parents = [
@@ -156,7 +164,7 @@ class SiteKnowledgeRepository:
                     func.sum(case((model.post_status == "publish", 1), else_=0)),
                 )
                 .where(
-                    model.site_id == site_id,
+                    _coverage_scope(model, site_id, text_site),
                     tuple_(model.source_type, model.source_id).in_(source_items),
                 )
                 .group_by(model.source_type, model.source_id)
@@ -381,13 +389,13 @@ class SiteKnowledgeRepository:
         statement = select(docs.scalar_subquery(), chunks.scalar_subquery())
         return self.session.execute(statement).one()._tuple()
 
-    def count_documents(self, site_id: str) -> int:
+    def count_documents(self, site_id: str, *, text_site: str = "") -> int:
         return int(
             self.session.scalar(
                 select(func.count())
                 .select_from(SiteKnowledgeDocument)
                 .where(
-                    SiteKnowledgeDocument.site_id == site_id,
+                    _coverage_scope(SiteKnowledgeDocument, site_id, text_site),
                     SiteKnowledgeDocument.post_status != SITE_KNOWLEDGE_STALE_POST_STATUS,
                 )
             )
@@ -487,13 +495,13 @@ class SiteKnowledgeRepository:
             in self.session.execute(statement).all()
         ]
 
-    def count_chunks(self, site_id: str) -> int:
+    def count_chunks(self, site_id: str, *, text_site: str = "") -> int:
         return int(
             self.session.scalar(
                 select(func.count())
                 .select_from(SiteKnowledgeChunk)
                 .where(
-                    SiteKnowledgeChunk.site_id == site_id,
+                    _coverage_scope(SiteKnowledgeChunk, site_id, text_site),
                     SiteKnowledgeChunk.post_status != SITE_KNOWLEDGE_STALE_POST_STATUS,
                 )
             )
@@ -567,18 +575,20 @@ class SiteKnowledgeRepository:
         )[0]
 
     def article_segments(
-        self, site_id: str, post_id: int, model: str, limit: int,
+        self, site_id: str, post_id: int, model: str, limit: int, *, source_type: str = "post",
     ) -> dict[tuple[int, str], list[float]]:
         """Only the previous published revision of this post in this index."""
+        if source_type not in ("post", "page"):
+            return {}
         c, d = SiteKnowledgeChunk, SiteKnowledgeDocument
         rows = self.session.execute(
             select(c.chunk_index, c.chunk_text, c.embedding_json)
             .join(d, (d.site_id == c.site_id) & (d.source_type == c.source_type)
                   & (d.source_id == c.source_id) & (d.content_hash == c.content_hash))
             .where(
-                c.site_id == site_id, c.source_type == "post", c.source_id == post_id,
-                c.post_id == post_id, c.post_type == "post", c.post_status == "publish",
-                d.post_id == post_id, d.post_type == "post", d.post_status == "publish",
+                c.site_id == site_id, c.source_type == source_type, c.source_id == post_id,
+                c.post_id == post_id, c.post_type == source_type, c.post_status == "publish",
+                d.post_id == post_id, d.post_type == source_type, d.post_status == "publish",
                 c.embedding_model == model, c.chunk_index >= 0, c.chunk_index < limit,
             )
         )
@@ -638,10 +648,10 @@ class SiteKnowledgeRepository:
             )
         return int(self.session.scalar(statement) or 0)
 
-    def count_truncated_documents(self, site_id: str) -> int:
+    def count_truncated_documents(self, site_id: str, *, text_site: str = "") -> int:
         documents: Iterable[Any] = self.session.scalars(
             select(SiteKnowledgeDocument.metadata_json).where(
-                SiteKnowledgeDocument.site_id == site_id
+                _coverage_scope(SiteKnowledgeDocument, site_id, text_site)
             )
         )
         return sum(
@@ -740,30 +750,30 @@ class SiteKnowledgeRepository:
                 source["chunks"][row.chunk_index] = row.chunk_text
         return metadata
 
-    def last_sync_at(self, site_id: str) -> datetime | None:
+    def last_sync_at(self, site_id: str, *, text_site: str = "") -> datetime | None:
         return self.session.scalar(
             select(func.max(SiteKnowledgeDocument.last_indexed_at)).where(
-                SiteKnowledgeDocument.site_id == site_id
+                _coverage_scope(SiteKnowledgeDocument, site_id, text_site)
             )
         )
 
-    def post_type_counts(self, site_id: str) -> dict[str, int]:
+    def post_type_counts(self, site_id: str, *, text_site: str = "") -> dict[str, int]:
         rows = self.session.execute(
             select(SiteKnowledgeDocument.post_type, func.count())
-            .where(SiteKnowledgeDocument.site_id == site_id)
+            .where(_coverage_scope(SiteKnowledgeDocument, site_id, text_site))
             .group_by(SiteKnowledgeDocument.post_type)
         ).all()
         return {str(post_type): int(count or 0) for post_type, count in rows}
 
-    def source_type_counts(self, site_id: str) -> dict[str, int]:
+    def source_type_counts(self, site_id: str, *, text_site: str = "") -> dict[str, int]:
         rows = self.session.execute(
             select(SiteKnowledgeDocument.source_type, func.count())
-            .where(SiteKnowledgeDocument.site_id == site_id)
+            .where(_coverage_scope(SiteKnowledgeDocument, site_id, text_site))
             .group_by(SiteKnowledgeDocument.source_type)
         ).all()
         return {str(source_type): int(count or 0) for source_type, count in rows}
 
-    def coverage_evidence(self, site_id: str) -> dict[str, Any]:
+    def coverage_evidence(self, site_id: str, *, text_site: str = "") -> dict[str, Any]:
         """Return indexed counts and only evidence-backed staleness signals.
 
         Whole-site denominators belong to the WordPress connector.  The Cloud
@@ -774,7 +784,7 @@ class SiteKnowledgeRepository:
         documents = list(
             self.session.scalars(
                 select(SiteKnowledgeDocument).where(
-                    SiteKnowledgeDocument.site_id == site_id
+                    _coverage_scope(SiteKnowledgeDocument, site_id, text_site)
                 )
             )
         )
@@ -790,8 +800,8 @@ class SiteKnowledgeRepository:
                 stale_count += 1
         return {
             "indexed_documents": len(documents),
-            "post_type_counts": self.post_type_counts(site_id),
-            "source_type_counts": self.source_type_counts(site_id),
+            "post_type_counts": self.post_type_counts(site_id, text_site=text_site),
+            "source_type_counts": self.source_type_counts(site_id, text_site=text_site),
             "stale_document_count": stale_count,
             "staleness_comparable_document_count": comparable_count,
         }

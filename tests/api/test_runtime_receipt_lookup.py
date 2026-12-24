@@ -7,14 +7,14 @@ from sqlalchemy import select
 from app.core.db import get_session
 from app.core.models import ProviderCallRecord, RunRecord, SiteApiKey, UsageMeterEvent
 from app.domain.runtime.service import RuntimeService
-from tests.api.test_site_knowledge_runtime import _build_client, _execute, _sync_payload
+from tests.api.test_site_knowledge_runtime import _build_client, _execute, _media_payload
 from tests.conftest import TEST_KEY_ID, build_auth_headers
 
 
 def test_receipt_lookup_recovers_lost_acceptance_without_execution(tmp_path: Path) -> None:
     database_url, settings, queue, client = _build_client(tmp_path)
     key = "receipt-recovery-original-key"
-    response = _execute(client, _sync_payload(), idempotency_key=key)
+    response = _execute(client, _media_payload(), idempotency_key=key)
     assert response["status_code"] == 200
     # The caller has lost this response. Only its original durable key survives.
     del response
@@ -56,7 +56,7 @@ def test_receipt_lookup_recovers_lost_acceptance_without_execution(tmp_path: Pat
 def test_receipt_lookup_is_signed_site_scoped_and_missing_is_read_only(tmp_path: Path) -> None:
     database_url, _, _, client = _build_client(tmp_path)
     key = "receipt-private-to-alpha"
-    assert _execute(client, _sync_payload(), idempotency_key=key)["status_code"] == 200
+    assert _execute(client, _media_payload(), idempotency_key=key)["status_code"] == 200
     path = f"/v1/runs/by-idempotency/{key}"
     assert client.get(path).status_code == 401
     other = client.get(

@@ -36,9 +36,17 @@ from app.domain.agent_workflow_metadata import (
     get_agent_handoff_metadata,
 )
 from app.domain.provider_connections.runtime_settings import is_local_preview_embedding_connection
+from app.domain.runtime.errors import RuntimeErrorBase
 from app.domain.site_knowledge import article_projection
 from app.domain.site_knowledge.anchor_context import source_prose_for_anchor
-from app.domain.site_knowledge.article_embedding import ARTICLE_SPACE, account_revision
+from app.domain.site_knowledge.article_embedding import (
+    ANSWER_QUERY,
+    ARTICLE_SPACE,
+    _configured_reader,
+    account_revision,
+    has_article_partition,
+    rejects_parallel_write,
+)
 from app.domain.site_knowledge.article_vectors import ArticleVectors
 from app.domain.site_knowledge.backends import (
     SiteKnowledgeBackendError,
@@ -49,10 +57,8 @@ from app.domain.site_knowledge.backends import (
 from app.domain.site_knowledge.contracts import (
     ALLOWED_RESULT_GRANULARITIES,
     ALLOWED_SEARCH_INTENTS,
-    ALLOWED_SYNC_MODES,
     MAX_SITE_KNOWLEDGE_STATUS_POST_IDS,
     NATIVE_ARTICLES_SURFACE,
-    PUBLIC_COMMENT_STATUSES,
     PUBLIC_POST_STATUSES,
     PUBLIC_POST_TYPES,
     PUBLIC_SOURCE_TYPES,
@@ -62,13 +68,13 @@ from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_SYNC_ABILITY,
     SiteKnowledgeContractViolation,
     coerce_positive_int,
-    looks_like_comment_document,
-    looks_like_media_document,
     normalize_media_source_page,
     normalize_source_items,
     normalize_source_passages,
+    reject_comment_search,
     valid_article_change,
     valid_projected_text,
+    validate_delivery_sources,
     validate_site_knowledge_runtime_contract,
 )
 from app.domain.site_knowledge.delivery_evidence import PUBLIC_TEXT_V3, normalize_delivery_evidence
@@ -255,15 +261,15 @@ class SiteKnowledgeService:
         input_payload: dict[str, Any],
         run_id: str,
     ) -> dict[str, Any]:
+        validate_delivery_sources(input_payload)
         self._reset_embedding_attempts(run_id)
         sync_mode = str(input_payload.get("sync_mode") or "refresh").strip().lower()
-        if sync_mode not in ALLOWED_SYNC_MODES:
-            raise SiteKnowledgeContractViolation(
-                "site_knowledge.invalid_sync_mode",
-                "site knowledge sync_mode must be refresh, rebuild, or delete",
-            )
-        # Refuse before maintenance, withdrawals or rebuild can touch an existing index.
+        source_items = normalize_source_items(
+            input_payload, ability_name=SITE_KNOWLEDGE_SYNC_ABILITY
+        )
         pending: list[dict[str, Any]] | None = None
+        if rejects_parallel_write(self.repository.session, site_id, input_payload):
+            raise SiteKnowledgeBackendError("site_knowledge.scope_invalid", "Use scoped changes")
         article_change = bool(self.article_index and site_id == self.article_index)
         if (self.article_index or "index_surface" in input_payload) and not (
             article_change and valid_article_change(input_payload)
@@ -286,9 +292,6 @@ class SiteKnowledgeService:
                     "site_knowledge.unsupported_refresh", "remote text refresh only"
                 )
             pending = []
-        source_items = normalize_source_items(
-            input_payload, ability_name=SITE_KNOWLEDGE_SYNC_ABILITY
-        )
         if source_items is not None:
             # Preflight the entire selection before any SQL/vector deletion.
             for source_type, source_id in source_items:
@@ -315,17 +318,8 @@ class SiteKnowledgeService:
         post_ids = _coerce_post_ids(input_payload.get("post_ids"))
         documents = input_payload.get("documents")
         documents = documents if isinstance(documents, list) else []
-        comments = input_payload.get("comments")
-        comments = comments if isinstance(comments, list) else []
         media_items = input_payload.get("media_items")
         media_items = media_items if isinstance(media_items, list) else []
-        if pending is not None and any(
-            isinstance(item, dict) and looks_like_media_document(item)
-            for item in [*documents, *comments]
-        ):
-            raise SiteKnowledgeBackendError(
-                "site_knowledge.unsupported_refresh", "remote text refresh only"
-            )
         withdrawn_post_ids = _refresh_withdrawal_ids(input_payload, "withdrawn_post_ids", sync_mode)
         withdrawn_comment_ids = _refresh_withdrawal_ids(
             input_payload, "withdrawn_comment_ids", sync_mode
@@ -335,19 +329,7 @@ class SiteKnowledgeService:
             for item in documents
             if isinstance(item, dict)
         }
-        delivered_comment_ids = {
-            _coerce_int(item.get("comment_id"), default=0)
-            for item in comments
-            if isinstance(item, dict)
-        }
-        comment_parent_ids = {
-            _coerce_int(item.get("post_id"), default=0)
-            for item in comments
-            if isinstance(item, dict)
-        }
-        if set(withdrawn_post_ids) & (delivered_post_ids | comment_parent_ids) or (
-            set(withdrawn_comment_ids) & delivered_comment_ids
-        ):
+        if set(withdrawn_post_ids) & delivered_post_ids:
             raise SiteKnowledgeContractViolation(
                 "site_knowledge.conflicting_withdrawal",
                 "a source cannot be delivered and withdrawn in the same refresh",
@@ -356,10 +338,10 @@ class SiteKnowledgeService:
             sync_mode=sync_mode,
             post_ids=post_ids,
             documents=documents,
-            comments=comments,
+            comments=[],
             media_items=media_items,
         )
-        total_documents = len(documents) + len(comments) + len(media_items)
+        total_documents = len(documents) + len(media_items)
 
         deleted_entries = 0
         self._emit_sync_progress(
@@ -369,7 +351,7 @@ class SiteKnowledgeService:
             sync_mode=sync_mode,
             total_documents=total_documents,
         )
-        if sync_mode == "delete":
+        if source_items is not None:
             self._emit_sync_progress(
                 status="running",
                 stage="cleaning",
@@ -377,37 +359,25 @@ class SiteKnowledgeService:
                 sync_mode=sync_mode,
                 total_documents=total_documents,
             )
-            if source_items is not None:
-                for source_type, source_id in source_items:
-                    related = (
-                        self.repository.associated_comment_ids(
-                            site_id=site_id, parent_post_id=source_id
-                        ) if source_type in ("post", "page") else []
-                    )
-                    identities = [(source_type, source_id)]
-                    identities.extend(("comment", item) for item in related)
-                    for identity_type, identity_id in identities:
-                        if self.vector_backend is not None:
-                            self.vector_backend.delete_source_index(
-                                site_id, identity_type, identity_id
-                            )
-                        deleted_entries += self.repository.delete_source_index(
-                            site_id=site_id, source_type=identity_type, source_id=identity_id
-                        )
-                    if self.vector_backend is not None and source_type in ("post", "page"):
-                        # Exact parent/type filter also reaches vector-only comments.
-                        self.vector_backend.delete_associated_comment_indexes(site_id, source_id)
-            elif self.vector_backend is not None:
-                if post_ids:
-                    self.vector_backend.delete_post_indexes(site_id, post_ids)
-                else:
-                    self.vector_backend.delete_site_index(site_id)
-            if source_items is None:
-                deleted_entries = (
-                    self.repository.delete_post_indexes(site_id, post_ids)
-                    if post_ids
-                    else self.repository.delete_site_index(site_id)
+            for source_type, source_id in source_items:
+                related = (
+                    self.repository.associated_comment_ids(
+                        site_id=site_id, parent_post_id=source_id
+                    ) if source_type in ("post", "page") else []
                 )
+                identities = [(source_type, source_id)]
+                identities.extend(("comment", item) for item in related)
+                for identity_type, identity_id in identities:
+                    if self.vector_backend is not None:
+                        self.vector_backend.delete_source_index(
+                            site_id, identity_type, identity_id
+                        )
+                    deleted_entries += self.repository.delete_source_index(
+                        site_id=site_id, source_type=identity_type, source_id=identity_id
+                    )
+                if self.vector_backend is not None and source_type in ("post", "page"):
+                    # Exact parent/type filter also reaches vector-only comments.
+                    self.vector_backend.delete_associated_comment_indexes(site_id, source_id)
             self._emit_sync_progress(
                 status="completed",
                 stage="completed",
@@ -450,27 +420,6 @@ class SiteKnowledgeService:
                 site_id=site_id, source_type="comment", source_id=comment_id
             )
 
-        if sync_mode == "rebuild":
-            self._emit_sync_progress(
-                status="running",
-                stage="cleaning",
-                message="Clearing old site index before rebuilding.",
-                sync_mode=sync_mode,
-                total_documents=total_documents,
-            )
-            if self.vector_backend is not None:
-                if post_ids:
-                    self.vector_backend.delete_post_indexes(site_id, post_ids)
-                else:
-                    self.vector_backend.delete_site_index(site_id)
-            deleted_entries = (
-                self.repository.delete_post_indexes(site_id, post_ids)
-                if post_ids
-                else self.repository.delete_site_index(site_id)
-            )
-        # Refresh replaces only delivered, prepared sources. Omitted IDs are not
-        # withdrawal evidence; explicit delete and full-manifest pruning own removal.
-
         accepted_documents = 0
         indexed_documents = 0
         indexed_chunks = 0
@@ -509,7 +458,7 @@ class SiteKnowledgeService:
         starting_chunks = site_chunk_count
         staged_sources: set[tuple[str, int]] = set()
 
-        for raw_document in [*documents, *comments, *media_items]:
+        for raw_document in [*documents, *media_items]:
             document = raw_document if isinstance(raw_document, dict) else {}
             self._emit_sync_progress(
                 status="running",
@@ -526,21 +475,12 @@ class SiteKnowledgeService:
                 skipped_due_to_quota=skipped_due_to_quota,
                 deleted_entries=deleted_entries,
             )
-            if looks_like_media_document(document):
-                normalized = _normalize_public_media(document)
-            elif looks_like_comment_document(document):
-                normalized = _normalize_public_comment(document)
+            if article_change:
+                normalized = _normalize_public_document(document)
             else:
-                normalized = _normalize_public_document(document, native_article=article_change)
+                normalized = _normalize_public_media(document)
             if normalized is None:
                 failed_documents += 1
-                processed_documents += 1
-                continue
-            if (
-                normalized["source_type"] == "comment"
-                and not self.settings.site_knowledge_comments_enabled
-            ):
-                skipped_documents += 1
                 processed_documents += 1
                 continue
             source_type = str(normalized["source_type"])
@@ -582,6 +522,20 @@ class SiteKnowledgeService:
                     raise SiteKnowledgeBackendError(
                         "site_knowledge.refresh_incomplete", "duplicate source in remote refresh"
                     )
+                # Publication removes the opposite WordPress type for this ID under
+                # lock. Credit its occupancy, never its content or embedding.
+                if article_change and source_type in ("post", "page"):
+                    other = "page" if source_type == "post" else "post"
+                    occupied, active = self.repository.document_occupancy(
+                        site_id=site_id, source_type=other, source_id=source_id,
+                    )
+                    if occupied:
+                        existing_document = True
+                        counted = counted or active
+                        existing_chunks += self.repository.count_chunks_for_source(
+                            site_id=site_id, source_type=other, source_id=source_id,
+                            include_stale=True,
+                        )
                 staged_sources.add((source_type, source_id))
             if remaining_run_documents <= 0:
                 skipped_documents += 1
@@ -922,6 +876,24 @@ class SiteKnowledgeService:
             ),
         )
 
+    def text_site(self, site_id: str) -> str:
+        """Resolve storage only. Never borrow a native quote, ability or provider."""
+        session = self.repository.session
+        try:
+            reader = (_configured_reader(session, site_id)
+                      if self.settings.environment in {"development", "test"} else None)
+        except RuntimeErrorBase as exc:
+            raise SiteKnowledgeBackendError(exc.error_code, "Text index unavailable") from exc
+        if reader is None:
+            if has_article_partition(session, site_id):
+                raise SiteKnowledgeBackendError(
+                    "site_knowledge.index_not_ready", "Missing article source binding"
+                )
+            return site_id
+        if not reader.owns_index(session, site_id):
+            raise SiteKnowledgeBackendError("site_knowledge.scope_invalid", "Invalid text index")
+        return reader.read_index
+
     def status(self, *, site_id: str, input_payload: dict[str, Any]) -> dict[str, Any]:
         media_page = normalize_media_source_page(
             input_payload, ability_name=SITE_KNOWLEDGE_STATUS_ABILITY
@@ -934,9 +906,10 @@ class SiteKnowledgeService:
             :MAX_SITE_KNOWLEDGE_STATUS_POST_IDS
         ]
         media_attachment_ids = _coerce_post_ids(input_payload.get("media_attachment_ids"))[:20]
-        indexed_posts = self.repository.count_documents(site_id)
-        indexed_chunks = self.repository.count_chunks(site_id)
-        last_sync_at = self.repository.last_sync_at(site_id)
+        text_site = self.text_site(site_id)
+        indexed_posts = self.repository.count_documents(site_id, text_site=text_site)
+        indexed_chunks = self.repository.count_chunks(site_id, text_site=text_site)
+        last_sync_at = self.repository.last_sync_at(site_id, text_site=text_site)
         active_run = self.repository.latest_active_sync(site_id)
         status = "ready" if indexed_chunks > 0 else "empty"
         if active_run is not None:
@@ -944,7 +917,7 @@ class SiteKnowledgeService:
         elif indexed_chunks == 0 and self.repository.latest_failed_sync(site_id) is not None:
             status = "failed"
 
-        coverage_evidence = self.repository.coverage_evidence(site_id)
+        coverage_evidence = self.repository.coverage_evidence(site_id, text_site=text_site)
         post_type_counts = coverage_evidence["post_type_counts"]
         source_type_counts = coverage_evidence["source_type_counts"]
         stale_count = int(coverage_evidence["stale_document_count"])
@@ -954,7 +927,9 @@ class SiteKnowledgeService:
         coverage = {
             "indexed_posts": indexed_posts,
             "indexed_chunks": indexed_chunks,
-            "truncated_documents": self.repository.count_truncated_documents(site_id),
+            "truncated_documents": self.repository.count_truncated_documents(
+                site_id, text_site=text_site,
+            ),
             "last_sync_at": _serialize_datetime(last_sync_at),
             "has_stale_content": (
                 stale_count > 0 if comparable_count > 0 else None
@@ -966,7 +941,6 @@ class SiteKnowledgeService:
             "source_type_counts": source_type_counts,
             "post_type_coverage": {},
             "source_type_coverage": {},
-            "comments_enabled": bool(self.settings.site_knowledge_comments_enabled),
         }
         stored_docs, stored_chunks = self.repository.site_storage(site_id)
         coverage["quota"] = self._quota_snapshot(
@@ -985,7 +959,7 @@ class SiteKnowledgeService:
             }
         if requested_post_ids:
             coverage["indexed_post_ids"] = self.repository.indexed_post_ids(
-                site_id,
+                text_site,
                 requested_post_ids,
             )
             coverage["indexed_post_ids_requested"] = len(requested_post_ids)
@@ -1030,7 +1004,7 @@ class SiteKnowledgeService:
                 "observed_at": observed_at,
                 "requested_count": len(source_items),
                 "items": self.repository.source_presence(
-                    site_id=site_id, source_items=source_items
+                    site_id=site_id, source_items=source_items, text_site=text_site
                 ),
             }
         if media_page is not None:
@@ -1085,14 +1059,22 @@ class SiteKnowledgeService:
         source_types = _filter_string_list(filters.get("source_types"), allowed=PUBLIC_SOURCE_TYPES)
         if not source_types:
             source_types = ["post", "page"]
-        if "comment" in source_types and self.settings.site_knowledge_comments_enabled:
-            post_types = [*post_types, "comment"] if "comment" not in post_types else post_types
-        else:
-            source_types = [source_type for source_type in source_types if source_type != "comment"]
+        reject_comment_search(filters)
         current_post_id = _coerce_int(input_payload.get("current_post_id"), default=0)
         source_passages = normalize_source_passages(input_payload.get("source_passages"))
 
-        index_site = self.article_index if native_articles and self.article_index else site_id
+        index_site = site_id
+        if self.article_index:
+            # This run already carries an authenticated, price-frozen index binding.
+            index_site = self.article_index
+        elif {"post", "page"}.intersection(source_types):
+            index_site = self.text_site(site_id)
+            if index_site != site_id and (
+                set(source_types) - {"post", "page"} or self.vector_backend
+            ):
+                raise SiteKnowledgeBackendError(
+                    "site_knowledge.unsupported_search", "Incompatible source spaces"
+                )
         indexed_embedding_models = self.repository.list_embedding_models(
             index_site,
             source_types=source_types,
@@ -1102,7 +1084,14 @@ class SiteKnowledgeService:
             query_embedding_model=self.embedding_space_id,
             requires_semantic_embedding=intent == "media_library_search",
         )
+        if (not indexed_embedding_models and self.budget_run is not None
+                and ANSWER_QUERY in (self.budget_run.policy_json or {})):
+            return {"status": "empty_index", "results": [], "evidence_gate": {"status": "failed"}}
+        if index_site != site_id and not self.article_index:
+            # Resolving storage does not authorize a query, even with identical models.
+            retrieval_readiness.update(status="scope_required", action="none")
         if retrieval_readiness["status"] in {
+            "scope_required",
             "embedding_space_mismatch",
             "semantic_embedding_required",
         }:
@@ -1170,7 +1159,7 @@ class SiteKnowledgeService:
             ability_name=SITE_KNOWLEDGE_SEARCH_ABILITY,
         )
         results = None if projection is not None else self._search_vector_backend(
-            site_id=site_id,
+            site_id=index_site,
             query_embedding=query_embedding,
             post_types=post_types,
             statuses=statuses or ["publish"],
@@ -1248,7 +1237,7 @@ class SiteKnowledgeService:
                 query=query, results=results, evidence_policy=evidence_policy, limit=max_results,
             )
         results = self._enrich_search_reference_metadata(
-            site_id=site_id,
+            site_id=index_site,
             intent=intent,
             results=results,
             source_passages=source_passages,
@@ -1462,10 +1451,11 @@ class SiteKnowledgeService:
         # Reuse only exact inputs in the same published revision and model space.
         # A metadata-only edit still publishes the new URL, taxonomy and chunk metadata.
         for document in pending:
-            if document["source_type"] != "post":
+            if document["source_type"] not in ("post", "page"):
                 continue
             previous = self.repository.article_segments(
-                site_id, document["source_id"], self.embedding_space_id, MAX_CHUNKS_PER_DOCUMENT
+                site_id, document["source_id"], self.embedding_space_id, MAX_CHUNKS_PER_DOCUMENT,
+                source_type=document["source_type"],
             )
             for vector in previous.values():
                 if not (
@@ -1515,6 +1505,13 @@ class SiteKnowledgeService:
         source = run.site_id
         before_docs, before_chunks = self.repository.site_storage(source, lock=True)
         for document in pending:
+            # A WordPress ID has one current type. Replace its old root only at
+            # publication, never while a new vector is in flight or after failure.
+            if self.article_index and document["source_type"] in ("post", "page"):
+                self.repository.delete_source_index(
+                    site_id=site_id, source_id=document["source_id"],
+                    source_type="page" if document["source_type"] == "post" else "post",
+                )
             self.repository.upsert_document_with_chunks(**document)
         after_docs, after_chunks = self.repository.site_storage(source)
         if (
@@ -2067,7 +2064,6 @@ class SiteKnowledgeService:
             "chunk_utilization": round(max(0.0, chunk_utilization), 4),
             "skipped_documents": max(0, int(skipped_documents)),
             "skipped_due_to_quota": max(0, int(skipped_due_to_quota)),
-            "comments_enabled": bool(self.settings.site_knowledge_comments_enabled),
         }
 
     def _emit_sync_progress(self, **progress: Any) -> None:
@@ -2270,9 +2266,7 @@ def _site_knowledge_truth_boundaries() -> dict[str, bool]:
     }
 
 
-def _normalize_public_document(
-    document: dict[str, Any], *, native_article: bool = False
-) -> dict[str, object] | None:
+def _normalize_public_document(document: dict[str, Any]) -> dict[str, object] | None:
     post_id = _coerce_int(document.get("post_id"), default=0)
     post_type = str(document.get("post_type") or "").strip().lower()
     post_status = str(document.get("post_status") or "").strip().lower()
@@ -2286,12 +2280,12 @@ def _normalize_public_document(
     delivery_evidence = normalize_delivery_evidence(
         document.get("delivery_evidence"), document.get("content_excerpt", "")
     )
-    projected = native_article or bool(
+    projected = bool(
         delivery_evidence and delivery_evidence["projection_version"] == PUBLIC_TEXT_V3
     )
     # Validate already projected text before preserving escaped tutorial examples.
     if projected:
-        if not valid_projected_text(document, native=native_article):
+        if not valid_projected_text(document):
             raise SiteKnowledgeContractViolation(
                 "site_knowledge.invalid_projection", "Expected public projected text"
             )
@@ -2352,10 +2346,7 @@ def _normalize_public_document(
 
 
 def _normalize_public_media(document: dict[str, Any]) -> dict[str, object] | None:
-    attachment_id = _coerce_int(
-        document.get("attachment_id") or document.get("post_id"),
-        default=0,
-    )
+    attachment_id = _coerce_int(document.get("attachment_id"), default=0)
     mime_type = str(document.get("mime_type") or "").strip().lower()
     if attachment_id <= 0 or not mime_type.startswith("image/"):
         return None
@@ -2589,41 +2580,6 @@ def _normalize_public_taxonomies(value: Any) -> dict[str, list[str]]:
             if len(normalized[taxonomy]) >= 20:
                 break
     return normalized
-
-
-def _normalize_public_comment(document: dict[str, Any]) -> dict[str, object] | None:
-    comment_id = _coerce_int(document.get("comment_id"), default=0)
-    post_id = _coerce_int(document.get("post_id"), default=0)
-    comment_status = str(document.get("comment_status") or "").strip().lower()
-    if comment_id <= 0 or post_id <= 0 or comment_status not in PUBLIC_COMMENT_STATUSES:
-        return None
-
-    content_excerpt = _normalize_site_knowledge_text(
-        document.get("content_excerpt"),
-        max_chars=4000,
-        remove_markup_noise=True,
-    )
-    content_hash = str(document.get("content_hash") or "").strip()
-    if not content_hash:
-        content_hash = hashlib.sha256(
-            f"{post_id}|{comment_id}|{content_excerpt}".encode()
-        ).hexdigest()
-    url = str(document.get("url") or "").strip()
-
-    return {
-        "post_id": post_id,
-        "source_type": "comment",
-        "source_id": comment_id,
-        "parent_post_id": post_id,
-        "post_type": "comment",
-        "post_status": "publish",
-        "title": f"Comment on post {post_id}",
-        "url": url[:2000],
-        "modified_gmt": str(document.get("created_gmt") or "").strip()[:64],
-        "excerpt": "",
-        "content_excerpt": content_excerpt,
-        "content_hash": content_hash[:128],
-    }
 
 
 def _normalize_site_knowledge_text(
@@ -3213,11 +3169,7 @@ def _serialize_search_result(
                         "title": title,
                         "url": url,
                     },
-                    "source_signal": (
-                        "approved_comment_question"
-                        if source_type == "comment"
-                        else "public_content_question"
-                    ),
+                    "source_signal": "public_content_question",
                 },
                 "suggested_action": "review_or_add_faq_after_editor_confirmation",
                 "faq_mode": "wordpress_local_only",

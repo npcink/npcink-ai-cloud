@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 SITE_KNOWLEDGE_SEARCH_ABILITY = "npcink-cloud/site-knowledge-search"
 SITE_KNOWLEDGE_STATUS_ABILITY = "npcink-cloud/site-knowledge-status"
@@ -48,14 +50,12 @@ ALLOWED_SEARCH_INTENTS = frozenset(
     }
 )
 ALLOWED_RESULT_GRANULARITIES = frozenset({"chunk", "document"})
-ALLOWED_SYNC_MODES = frozenset({"refresh", "rebuild", "delete"})
 PUBLIC_POST_STATUSES = frozenset({"publish"})
 # Cloud-side marker for indexed sources that a completed full-manifest sync no
 # longer lists. It is not a WordPress status: retrieval only serves public
 # statuses, so stale-marked rows stay auditable while staying unreachable.
 SITE_KNOWLEDGE_STALE_POST_STATUS = "stale"
 PUBLIC_POST_TYPES = frozenset({"post", "page", "attachment"})
-PUBLIC_COMMENT_STATUSES = frozenset({"approved", "approve", "1"})
 PUBLIC_SOURCE_TYPES = frozenset({"post", "page", "comment", "media"})
 
 FORBIDDEN_WRITE_KEYS = frozenset(
@@ -92,6 +92,49 @@ class SiteKnowledgeContractViolation(ValueError):
         self.message = message
 
 
+def validate_delivery_sources(payload: dict[str, Any]) -> None:
+    if payload.get("comments"):
+        raise SiteKnowledgeContractViolation(
+            "site_knowledge.scope_invalid", "Comment delivery is retired"
+        )
+    for field in ("documents", "media_items"):
+        items = payload.get(field, [])
+        if not isinstance(items, list):
+            raise SiteKnowledgeContractViolation("site_knowledge.scope_invalid", "Expected list")
+        for doc in items:
+            if not isinstance(doc, dict):
+                raise SiteKnowledgeContractViolation(
+                    "site_knowledge.scope_invalid", "Expected source object"
+                )
+            if (looks_like_comment_document(doc) or doc.get("source_type") == "comment"
+                    or doc.get("post_type") == "comment"):
+                raise SiteKnowledgeContractViolation(
+                    "site_knowledge.scope_invalid", "Comment delivery is retired"
+                )
+            if field == "media_items" and (
+                type(doc.get("attachment_id")) is not int or not 0 < doc["attachment_id"] < 2**63
+                or doc.get("source_type", "media") != "media"
+                or doc.get("post_type", "attachment") != "attachment"
+                or {"post_id", "content_excerpt", "delivery_evidence"}.intersection(doc)
+            ):
+                raise SiteKnowledgeContractViolation(
+                    "site_knowledge.scope_invalid", "Expected attachment identity"
+                )
+
+
+def reject_comment_search(filters: Any) -> None:
+    if not isinstance(filters, dict):
+        return
+    for field in ("post_types", "source_types"):
+        values = filters.get(field, [])
+        if any(str(item).strip().lower() == "comment" for item in (
+            values if isinstance(values, list) else [values]
+        )):
+            raise SiteKnowledgeContractViolation(
+                "site_knowledge.scope_invalid", "Comment retrieval is retired"
+            )
+
+
 def validate_site_knowledge_runtime_contract(
     *,
     ability_name: str,
@@ -125,24 +168,14 @@ def validate_site_knowledge_runtime_contract(
             "site knowledge input contract_version does not match runtime contract",
         )
     if ability_name == SITE_KNOWLEDGE_SYNC_ABILITY and "index_surface" not in input_payload:
-        from app.domain.site_knowledge.delivery_evidence import PUBLIC_TEXT_V3
-
-        documents = input_payload.get("documents")
-        for doc in documents if isinstance(documents, list) else ():
-            evidence = doc.get("delivery_evidence") if isinstance(doc, dict) else None
-            if (
-                isinstance(evidence, dict) and evidence.get("projection_version") == PUBLIC_TEXT_V3
-                and not looks_like_media_document(doc) and not looks_like_comment_document(doc)
-                and not valid_projected_text(doc, native=False)
-            ):
-                raise SiteKnowledgeContractViolation(
-                    "site_knowledge.invalid_projection", "Expected public projected text"
-                )
+        validate_delivery_sources(input_payload)
     if str(input_payload.get("write_posture") or "") != "suggestion_only":
         raise SiteKnowledgeContractViolation(
             "site_knowledge.write_posture_required",
             "site knowledge input must use suggestion_only write_posture",
         )
+    if ability_name == SITE_KNOWLEDGE_SEARCH_ABILITY:
+        reject_comment_search(input_payload.get("filters"))
     if "search_surface" in input_payload:
         limit = input_payload.get("max_results", 5)
         if (
@@ -212,7 +245,15 @@ def normalize_media_source_page(
 def normalize_source_items(
     input_payload: dict[str, Any], *, ability_name: str
 ) -> list[tuple[str, int]] | None:
-    """None is legacy input; an explicit invalid selector can never mean all-site."""
+    """No selector is valid for refresh/status, never for deletion."""
+    if ability_name == SITE_KNOWLEDGE_SYNC_ABILITY:
+        mode = str(input_payload.get("sync_mode", "refresh")).strip().lower()
+        if mode not in ("refresh", "delete") or (
+            mode == "delete" and "source_items" not in input_payload
+        ):
+            raise SiteKnowledgeContractViolation(
+                "site_knowledge.invalid_sync_mode", "Expected refresh or a typed deletion"
+            )
     if "source_items" not in input_payload:
         return None
     is_delete = ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
@@ -334,9 +375,31 @@ def coerce_positive_int(value: Any, *, default: int, maximum: int) -> int:
 ARTICLE_CHANGE_VERSION = "native_article_change.v1"
 
 
+def is_reference_query(payload: dict[str, Any]) -> bool:
+    """An ordinary standalone query limited to published WordPress text."""
+    filters = payload.get("filters", {})
+    if filters == []:  # WordPress serializes an empty PHP array as [].
+        filters = {}
+    return (
+        "search_surface" not in payload and "media_surface" not in payload
+        and payload.get("intent") in ("site_search", "internal_links", "related_content",
+                                      "writing_context")
+        and isinstance(filters, dict)
+        and filters.get("status", ["publish"]) == ["publish"]
+        and all(isinstance(filters.get(k, []), list)
+                and all(t in ("post", "page") for t in filters.get(k, []))
+                for k in ("source_types", "post_types"))
+    )
+
+
 def valid_article_change(payload: dict) -> bool:
+    if "operation_source" in payload and (
+        payload["operation_source"] not in ("admin_start", "admin_continue")
+        or not payload.get("documents")
+    ):
+        return False
     if (
-        set(payload)
+        set(payload) - {"operation_source"}
         != {
             "contract_version",
             "index_surface",
@@ -365,35 +428,56 @@ def valid_article_change(payload: dict) -> bool:
     if not (isinstance(docs, list) and len(docs) == 1 and isinstance(docs[0], dict) and gone == []):
         return False
     doc = docs[0]
-    return (
-        set(doc) == {"post_id", "post_type", "post_status", "title", "content_excerpt"}
-        and type(doc["post_id"]) is int
-        and doc["post_id"] == ids[0]
-        and doc["post_type"] == "post"
-        and doc["post_status"] == "publish"
-        and valid_projected_text(doc)
+    from app.domain.site_knowledge.delivery_evidence import (
+        PUBLIC_TEXT_V3,
+        normalize_delivery_evidence,
     )
+
+    if not (
+        set(doc) == {
+            "post_id", "post_type", "post_status", "title", "content_excerpt",
+            "url", "modified_gmt", "delivery_evidence", "taxonomies",
+        }
+        and type(doc["post_id"]) is int and doc["post_id"] == ids[0]
+        and doc["post_type"] in ("post", "page") and doc["post_status"] == "publish"
+        and isinstance(doc["url"], str) and len(doc["url"]) <= 2000
+        and doc["url"].startswith(("https://", "http://"))
+        and isinstance(doc["modified_gmt"], str)
+        and re.fullmatch(r"[0-9]{4}(-[0-9]{2}){2} [0-9]{2}(:[0-9]{2}){2}", doc["modified_gmt"])
+        and isinstance(doc["taxonomies"], dict)
+        and set(doc["taxonomies"]) == {"category", "post_tag"}
+        and all(
+            isinstance(terms, list) and len(terms) <= 10
+            and all(isinstance(term, str) and len(term) <= 50 for term in terms)
+            for terms in doc["taxonomies"].values()
+        )
+    ):
+        return False
+    try:
+        link = urlsplit(doc["url"])
+        if (not link.hostname or link.username is not None or link.port == 0
+                or re.search(r"[\s\x00-\x1f\x7f\\]", doc["url"]) or not valid_projected_text(doc)):
+            return False
+        datetime.strptime(doc["modified_gmt"], "%Y-%m-%d %H:%M:%S")
+        evidence = normalize_delivery_evidence(doc["delivery_evidence"], doc["content_excerpt"])
+        return bool(
+            evidence and evidence == doc["delivery_evidence"]
+            and evidence["projection_version"] == PUBLIC_TEXT_V3
+        )
+    except (SiteKnowledgeContractViolation, ValueError):
+        return False
 
 
 def looks_like_comment_document(document: dict[str, Any]) -> bool:
     return "comment_id" in document or "comment_status" in document
 
 
-def looks_like_media_document(document: dict[str, Any]) -> bool:
-    return (
-        "attachment_id" in document
-        or str(document.get("source_type") or "").strip().lower() == "media"
-        or str(document.get("post_type") or "").strip().lower() == "attachment"
-    )
-
-
-def valid_projected_text(doc: dict[str, Any], *, native: bool = True) -> bool:
+def valid_projected_text(doc: dict[str, Any]) -> bool:
     return (
         isinstance(doc.get("title"), str)
-        and len(doc["title"]) <= 500
-        and (native or len(doc["title"].encode()) <= 200)
+        and len(doc["title"].encode()) <= 200
         and isinstance(doc.get("content_excerpt"), str)
-        and len(doc["content_excerpt"]) <= 49500
+        and len(doc["content_excerpt"].encode()) <= 48000
         and not any(
             re.search(r"(?i)\[/?(?:content_hide|hide|vip|zrz_file|b2_file)\b|</?[a-z][^>]*>", field)
             for field in (doc["title"], doc["content_excerpt"])

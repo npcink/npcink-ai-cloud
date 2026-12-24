@@ -218,10 +218,12 @@ from app.domain.service_settings import (
 )
 from app.domain.site_knowledge import native_media
 from app.domain.site_knowledge.article_embedding import (
+    ANSWER_QUERY,
     ARTICLE_SPACE,
     ArticleEmbeddingGrant,
     _configured_for_change,
     article_fence,
+    rejects_parallel_write,
 )
 from app.domain.site_knowledge.backends import SiteKnowledgeBackendError
 from app.domain.site_knowledge.contracts import (
@@ -232,6 +234,7 @@ from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_STATUS_ABILITY,
     SITE_KNOWLEDGE_SYNC_ABILITY,
     SiteKnowledgeContractViolation,
+    is_reference_query,
 )
 from app.domain.site_knowledge.index_budget import INDEX_INTENT
 from app.domain.site_knowledge.metrics import (
@@ -239,7 +242,11 @@ from app.domain.site_knowledge.metrics import (
     record_site_knowledge_run_metric,
 )
 from app.domain.site_knowledge.repository import SiteKnowledgeRepository
-from app.domain.site_knowledge.service import ProgressCallback, SiteKnowledgeService
+from app.domain.site_knowledge.service import (
+    ProgressCallback,
+    SiteKnowledgeService,
+    _normalize_search_query,
+)
 from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
     VL_DIMENSIONS,
@@ -635,6 +642,25 @@ class RuntimeService:
                 merged_policy,
                 commercial_decision=commercial_decision,
             )
+            for reserved in (
+                ARTICLE_SPACE, ANSWER_QUERY, "embedding_price_cny", "rerank_price_cny"
+            ):
+                merged_policy.pop(reserved, None)
+            if (connector_envelope and request.execution_kind == "text"
+                    and request.ability_name == "npcink-cloud/connector-runtime"
+                    and request.data_classification == "internal"
+                    and request.storage_mode in {"no_store", "result_only"}
+                    and request.retry_max == 0
+                    and request.policy.get("allow_fallback", False) is False
+                    and self.settings.environment in {"development", "test"}
+                    and self.settings.site_knowledge_vector_backend == "postgres_json"
+                    and (digest := self._answer_query(connector_envelope))
+                    and (reader := _configured_for_change(session, request.site_id))
+                    and reader.site_answer and (price := reader.quote(session, request.site_id))):
+                merged_policy[ARTICLE_SPACE] = reader.binding
+                merged_policy[ANSWER_QUERY] = digest
+                merged_policy.update(allow_fallback=False, retry_max=0, max_retries=0)
+                merged_policy["embedding_price_cny"] = price
             should_enqueue = uses_run_queue(request.execution_pattern, merged_policy)
             storage_mode = self._get_storage_mode(merged_policy)
             prepared_input = self._prepare_input_for_storage(
@@ -765,6 +791,14 @@ class RuntimeService:
                 merged_policy[native_media.MEDIA] = media_pin
             # Scope a verified shared account to one isolated site, not global Settings.
             vl = None if media else self.article_embedding_grant
+            if (not media and existing is None
+                    and request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
+                    and rejects_parallel_write(session, request.site_id, request.input_payload)):
+                raise RuntimeErrorBase(403, "site_knowledge.scope_invalid", "Use scoped changes")
+            reference = (request.ability_name == SITE_KNOWLEDGE_SEARCH_ABILITY
+                         and is_reference_query(request.input_payload))
+            if reference and vl and vl.managed and not vl.reference_search:
+                vl = None  # Resolve storage but do not borrow the admin search budget.
             change = "index_surface" in request.input_payload
             if change and not (
                 request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
@@ -775,9 +809,7 @@ class RuntimeService:
             ):
                 raise RuntimeErrorBase(403, "site_knowledge.scope_invalid", "Invalid change")
             if (vl is not None and vl.site_id == request.site_id
-                    and request.ability_name != SITE_KNOWLEDGE_STATUS_ABILITY
-                    and not (request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
-                             and request.input_payload.get("sync_mode") == "delete")):
+                    and (change or request.ability_name == SITE_KNOWLEDGE_SEARCH_ABILITY)):
                 sync = request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
                 if (self.settings.environment not in {"development", "test"}
                         or self.settings.site_knowledge_vector_backend != "postgres_json"
@@ -787,15 +819,16 @@ class RuntimeService:
                         or request.policy.get("allow_fallback") is not False
                         or (sync and not vl.permits_refresh(request.input_payload))
                         or (not sync and (request.execution_pattern != "inline"
-                            or request.input_payload.get("search_surface")
-                            != NATIVE_ARTICLES_SURFACE))):
+                            or (request.input_payload.get("search_surface")
+                                != NATIVE_ARTICLES_SURFACE
+                                and not (reference and vl.managed and vl.reference_search))))):
                     raise RuntimeErrorBase(403, "site_knowledge.scope_invalid", "Invalid scope")
                 withdrawing = change and bool(request.input_payload["withdrawn_post_ids"])
                 quote = None if withdrawing else vl.quote(session, request.site_id, sync=sync)
                 if quote is None and not withdrawing:
                     raise RuntimeErrorBase(503, "provider.budget_configuration_missing",
                                            "Verified article embedding price required")
-                if not sync and quote and (rank_quote := vl.rank_quote(quote)):
+                if not sync and not reference and quote and (rank_quote := vl.rank_quote(quote)):
                     merged_policy["rerank_price_cny"] = rank_quote
                 merged_policy[ARTICLE_SPACE] = vl.binding
                 if quote:
@@ -809,8 +842,9 @@ class RuntimeService:
                 # Only after contract, signature and isolated grant checks. Never take a bucket
                 # or an amount from request.policy. Unmarked imports are initial-only.
                 source = request.input_payload.get("operation_source")
-                if change or (not media and ARTICLE_SPACE not in merged_policy
-                              and source == "change_bridge"):
+                if (change and source is None) or (
+                    not media and ARTICLE_SPACE not in merged_policy and source == "change_bridge"
+                ):
                     merged_policy[INDEX_INTENT] = "incremental"
                 elif source == "admin_continue":
                     merged_policy[INDEX_INTENT] = "manual"
@@ -4851,6 +4885,22 @@ class RuntimeService:
             and str(input_payload.get("task") or "") == "image_generation"
         )
 
+    def _answer_query(self, envelope: dict[str, Any]) -> str:
+        from hashlib import sha256
+
+        operation = self._dict_or_empty(envelope.get("operation_contract"))
+        scene = self._dict_or_empty(operation.get("request"))
+        task = self._dict_or_empty(scene.get("task_contract"))
+        if (operation.get("task") != "site_answer" or task.get("task") != "site_answer"
+                or task.get("ability_name") != "npcink-toolbox/answer-site-content"
+                or task.get("context_requirements") != ["site_knowledge_evidence"]
+                or scene.get("site_knowledge_reference") != {
+                    "enabled": True, "mode": "site_factual_evidence",
+                }):
+            return ""
+        query = _normalize_search_query(str(scene.get("prompt") or "")[:1200])
+        return sha256(query.encode()).hexdigest() if query else ""
+
     def _prepare_wordpress_operation_execution_input(
         self,
         run: RunRecord,
@@ -4867,13 +4917,42 @@ class RuntimeService:
             connector_envelope,
             source_artifact=source_artifact,
         )
+        policy = run.policy_json or {}
+        reader = None
+        executor = None
+        if ANSWER_QUERY in policy:
+            reader = _configured_for_change(repository.session, run.site_id)
+            if (not reader or not reader.site_answer or reader.binding != policy.get(ARTICLE_SPACE)
+                    or self.settings.environment not in {"development", "test"}
+                    or not policy[ANSWER_QUERY] or policy[ANSWER_QUERY] != self._answer_query(
+                        connector_envelope)
+                    or not (price := reader.quote(repository.session, run.site_id))
+                    or price != policy.get("embedding_price_cny")):
+                raise RuntimeExecutionContractError(
+                    "grounded_answer.retrieval_unavailable", "Article reader changed",
+                )
+            # The embedding claim reads this parent in its own transaction.
+            repository.session.commit()
+            executor = RuntimeProviderExecutionService(
+                usage_recorder=self.commercial_service, providers=self.providers,
+                budget_guard=ProviderBudgetService(
+                    article_grant=reader, article_settings=self.settings,
+                ),
+            )
         prepared_input = self.wordpress_operation_runtime.apply_site_knowledge_reference(
             site_id=run.site_id,
             run_id=run.run_id,
             input_payload=connector_envelope,
             provider_input=provider_input,
-            site_knowledge_for_run=lambda: self._site_knowledge_for_run(run, repository=repository),
+            site_knowledge_for_run=lambda: self._site_knowledge_for_run(
+                run, repository=repository, remote_execution=executor,
+                change_index=reader.read_index if reader else "",
+            ),
         )
+        if reader and reader.quote(repository.session, run.site_id) != price:
+            raise RuntimeExecutionContractError(
+                "grounded_answer.retrieval_unavailable", "Article reader changed",
+            )
         # Grounding content is transient; providers cannot supply citation identities.
         setattr(  # noqa: B010 - per-execution evidence, never an ORM column.
             run, "_wordpress_grounded_context",

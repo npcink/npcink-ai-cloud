@@ -59,6 +59,7 @@ from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_SEARCH_ABILITY,
     SITE_KNOWLEDGE_STATUS_ABILITY,
     SITE_KNOWLEDGE_SYNC_ABILITY,
+    is_reference_query,
 )
 from app.domain.web_search.contracts import (
     WEB_SEARCH_ABILITIES,
@@ -566,7 +567,8 @@ async def execute_runtime(
     try:
         runtime_request = _build_runtime_request(request, payload, auth)
         if ((runtime_request.ability_name == SITE_KNOWLEDGE_SEARCH_ABILITY
-             and runtime_request.input_payload.get("search_surface") == NATIVE_ARTICLES_SURFACE)
+             and (runtime_request.input_payload.get("search_surface") == NATIVE_ARTICLES_SURFACE
+                  or is_reference_query(runtime_request.input_payload)))
                 or (runtime_request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
                     and "index_surface" in runtime_request.input_payload)):
             service = await run_in_threadpool(

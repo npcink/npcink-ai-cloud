@@ -12,6 +12,7 @@ from app.domain.site_knowledge.contracts import SiteKnowledgeContractViolation
 from app.domain.site_knowledge.delivery_evidence import normalize_delivery_evidence
 from app.domain.site_knowledge.service import SiteKnowledgeService, _normalize_public_document
 from app.domain.site_knowledge.source_evidence import reconcile_source_evidence
+from tests.knowledge_fixtures import article_change, seed_historical
 
 
 def _document(post_id, text="public text", post_type="post"):
@@ -64,11 +65,7 @@ def seeded(tmp_path):
             ("own", [_document(1, "汉" * 600), _document(2), _document(3, post_type="page")]),
             ("other", [_document(2)]),
         ]:
-            service.sync(
-                site_id=site_id,
-                input_payload={"sync_mode": "refresh", "documents": docs},
-                run_id="seed",
-            )
+            seed_historical(service, site_id, docs)
         session.commit()
     document = _document(1, "汉" * 600)
     document["delivery_evidence"] = _evidence()
@@ -265,10 +262,14 @@ def test_delivery_metadata_does_not_change_content_hash_and_missing_is_unknown()
 def test_normal_sync_persists_upstream_clipping(seeded):
     settings, snapshot = seeded
     with get_session(settings.database_url) as session:
-        result = SiteKnowledgeService(session, settings=settings).sync(
-            site_id="own",
-            input_payload={"sync_mode": "refresh", "documents": snapshot["documents"]},
-            run_id="new-evidence",
+        doc = snapshot["documents"][0]
+        doc["content_excerpt"] = "汉" * 16000
+        doc["delivery_evidence"].update(
+            projection_version="wordpress_public_text_bytes.v3", max_bytes=48000,
+            delivered_bytes=48000, delivered_chars=16000, source_bytes=48003, source_chars=16001,
+        )
+        result = SiteKnowledgeService(session, settings=settings, article_index="own").sync(
+            site_id="own", input_payload=article_change(doc), run_id="new-evidence",
         )
         assert result["sync"]["truncated_documents"] == 1
         row = session.scalar(
@@ -276,7 +277,7 @@ def test_normal_sync_persists_upstream_clipping(seeded):
                 SiteKnowledgeDocument.site_id == "own", SiteKnowledgeDocument.post_id == 1
             )
         )
-        assert row.metadata_json["delivery_evidence"]["source_bytes"] == 2700
+        assert row.metadata_json["delivery_evidence"]["source_bytes"] == 48003
 
 
 def test_operator_apply_refuses_production_before_provider_or_database_access(
@@ -325,18 +326,10 @@ def test_full_body_delivery_projection_has_explicit_utf8_limit(text):
 def test_long_body_tail_is_searchable_and_completeness_is_retained(seeded):
     settings, _ = seeded
     text = "背景资料。" * 1800 + "尾部约定：蓝鲸计划将在明年启动。"
-    evidence = {
-        **_evidence(),
-        "projection_version": "wordpress_public_text_bytes.v2",
-        "source_bytes": len(text.encode("utf-8")), "source_chars": len(text),
-        "delivered_bytes": len(text.encode("utf-8")), "delivered_chars": len(text),
-        "max_bytes": 48000, "truncated": False,
-    }
     with get_session(settings.database_url) as session:
-        service = SiteKnowledgeService(session, settings=settings)
-        service.sync(site_id="own", input_payload={"sync_mode": "refresh", "documents": [
-            {**_document(44, text), "delivery_evidence": evidence}
-        ]}, run_id="long-body")
+        service = SiteKnowledgeService(session, settings=settings, article_index="own")
+        service.sync(site_id="own", input_payload=article_change(_document(44, text)),
+                     run_id="long-body")
         result = service.search(site_id="own", input_payload={
             "query": "蓝鲸计划", "intent": "writing_context", "max_results": 10,
             "evidence_policy": {"min_score": 0, "required_sources": 1, "no_hit_policy": "abstain"},
@@ -389,10 +382,10 @@ def test_projected_body_is_indexed_once_and_versioned_without_metadata(seeded, k
     }
     doc = dict(_document(42, text, kind), delivery_evidence=evidence, excerpt="蓝鲸",
                taxonomies={"category": ["Intro"]}, content_hash="client-supplied")
-    native = _normalize_public_document(_document(42, text), native_article=True)
+    native = _normalize_public_document(dict(_document(42, text), delivery_evidence=evidence))
     with get_session(settings.database_url) as session:
-        service = SiteKnowledgeService(session, settings=settings)
-        service.sync(site_id="own", input_payload={"sync_mode": "refresh", "documents": [doc]},
+        service = SiteKnowledgeService(session, settings=settings, article_index="own")
+        service.sync(site_id="own", input_payload=article_change(doc),
                      run_id="projected")
         row = session.query(SiteKnowledgeChunk).filter_by(post_id=42).one()
         assert row.chunk_text == "Article 42 " + text
@@ -421,8 +414,8 @@ def test_matching_prefix_cannot_upgrade_partial_projection_to_complete(seeded):
         delivered_bytes=48000, delivered_chars=16000, source_bytes=48003, source_chars=16001,
     )
     with get_session(settings.database_url) as session:
-        SiteKnowledgeService(session, settings=settings).sync(
-            site_id="own", input_payload={"sync_mode": "refresh", "documents": [doc]}, run_id="v3"
+        SiteKnowledgeService(session, settings=settings, article_index="own").sync(
+            site_id="own", input_payload=article_change(doc), run_id="v3"
         )
         session.flush()
         reconcile_source_evidence(session, settings=settings, snapshot=snapshot, apply=False)
@@ -431,27 +424,26 @@ def test_matching_prefix_cannot_upgrade_partial_projection_to_complete(seeded):
             reconcile_source_evidence(session, settings=settings, snapshot=snapshot, apply=True)
 
 
-@pytest.mark.parametrize("kind,native", [("page", False), ("post", False), ("post", True)])
-def test_comparisons_in_separate_fields_are_not_markup(kind, native):
+@pytest.mark.parametrize("kind", ["page", "post"])
+def test_comparisons_in_separate_fields_are_not_markup(kind):
     text = "若 x > 1，则继续。"
     doc = dict(_document(42, text, kind), title="判断 a<b")
-    if not native:
-        doc["delivery_evidence"] = dict(
-            _evidence(), projection_version="wordpress_public_text_bytes.v3", max_bytes=48000,
-            source_bytes=len(text.encode()), delivered_bytes=len(text.encode()),
-            source_chars=len(text), delivered_chars=len(text), truncated=False,
-        )
-    result = _normalize_public_document(doc, native_article=native)
+    doc["delivery_evidence"] = dict(
+        _evidence(), projection_version="wordpress_public_text_bytes.v3", max_bytes=48000,
+        source_bytes=len(text.encode()), delivered_bytes=len(text.encode()),
+        source_chars=len(text), delivered_chars=len(text), truncated=False,
+    )
+    result = _normalize_public_document(doc)
     assert result["title"] == "判断 a&lt;b" and result["content_excerpt"] == text
     for field in ("title", "content_excerpt"):
         for unsafe in ("<script>", "[hide]"):
             invalid = deepcopy(doc)
             invalid[field] = unsafe
-            if field == "content_excerpt" and not native:
+            if field == "content_excerpt":
                 invalid["delivery_evidence"].update(
                     source_bytes=len(unsafe), delivered_bytes=len(unsafe),
                     source_chars=len(unsafe), delivered_chars=len(unsafe),
                 )
             with pytest.raises(SiteKnowledgeContractViolation) as error:
-                _normalize_public_document(invalid, native_article=native)
+                _normalize_public_document(invalid)
             assert error.value.error_code == "site_knowledge.invalid_projection"

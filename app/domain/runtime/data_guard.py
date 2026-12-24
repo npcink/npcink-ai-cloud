@@ -110,20 +110,8 @@ def find_runtime_data_guard_finding(
     if sync and public_projection and "media_surface" not in value:
         from app.domain.site_knowledge.contracts import valid_article_change
 
-        if "index_surface" in value:
-            if valid_article_change(value):
-                public_fields.update(("documents", 0, k) for k in ("title", "content_excerpt"))
-        elif site_knowledge_sync and value.get("sync_mode") in ("refresh", "rebuild"):
-            docs = value.get("documents")
-            if isinstance(docs, list):
-                for i, doc in enumerate(docs):
-                    if _public_projection(doc):
-                        public_fields.update(
-                            ("documents", i, k) for k in ("title", "content_excerpt")
-                        )
-                        excerpt = doc.get("excerpt")
-                        if isinstance(excerpt, str) and doc["content_excerpt"].startswith(excerpt):
-                            public_fields.add(("documents", i, "excerpt"))
+        if valid_article_change(value):
+            public_fields.update(("documents", 0, k) for k in ("title", "content_excerpt"))
     return _find_runtime_data_guard_finding(
         value,
         path=path,
@@ -131,38 +119,6 @@ def find_runtime_data_guard_finding(
         site_knowledge_sync=site_knowledge_sync,
         public_fields=public_fields,
     )
-
-
-def _public_projection(doc: Any) -> bool:
-    from app.domain.site_knowledge.contracts import (
-        SiteKnowledgeContractViolation,
-        looks_like_comment_document,
-        looks_like_media_document,
-        valid_projected_text,
-    )
-    from app.domain.site_knowledge.delivery_evidence import (
-        PUBLIC_TEXT_V3,
-        normalize_delivery_evidence,
-    )
-
-    if not (
-        isinstance(doc, dict)
-        and doc.get("post_type") in ("post", "page")
-        and doc.get("post_status") == "publish"
-        and type(doc.get("post_id")) is int
-        and doc["post_id"] > 0
-        and doc.get("source_type", doc["post_type"]) == doc["post_type"]
-        and not looks_like_comment_document(doc)
-        and not looks_like_media_document(doc)
-    ):
-        return False
-    try:
-        if not valid_projected_text(doc, native=False):
-            return False
-        evidence = normalize_delivery_evidence(doc.get("delivery_evidence"), doc["content_excerpt"])
-    except (SiteKnowledgeContractViolation, UnicodeError):
-        return False
-    return bool(evidence and evidence["projection_version"] == PUBLIC_TEXT_V3)
 
 
 def _find_runtime_data_guard_finding(
