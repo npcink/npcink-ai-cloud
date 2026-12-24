@@ -137,11 +137,11 @@ function connector(p, key, body, proof) {
     const fields = envelope + ' site_id ability_family channel execution_kind retention_ttl';
     const digest = crypto.createHash('sha256').update(key + '\n').update(body).digest('hex');
     if (op.task === 'text_generation') {
-        if (proof !== undefined || !keys(p, fields) || p.storage_mode !== 'result_only' ||
+        if (!keys(p, fields) || p.storage_mode !== 'result_only' ||
             p.retention_ttl !== 86400 || !/^wp_ai_connector_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key) ||
             !op.request || typeof op.request.source_text !== 'string' || !op.request.source_text.trim() ||
             (op.request.max_tokens !== undefined && !within(op.request.max_tokens, 2048))) return false;
-        return consume('/run/wp119-text/' + digest);
+        return paired(proof, 'editor:' + digest);
     }
     if (op.task !== 'workspace_readonly' || !keys(p, fields + ' profile_id') ||
         !/^wp_ai_workspace_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key) ||
@@ -149,17 +149,17 @@ function connector(p, key, body, proof) {
         !(keys(op.request, 'messages tools system_instruction max_tokens') ||
             (keys(op.request, 'messages tools system_instruction max_tokens final_answer') && op.request.final_answer === true)) ||
         !within(op.request.max_tokens, 2048)) return false;
-    // Independent opt-in. Never downgrade a rejected daily request to a trial grant.
-    if (proof !== undefined) {
-        if (typeof proof !== 'string' || !/^[a-f0-9]{64}$/.test(proof)) return false;
-        const secret = fs.readFileSync('/run/wp119-daily.key', 'utf8');
-        if (!/^[a-f0-9]{64}$/.test(secret)) return false;
-        const expected = crypto.createHmac('sha256', secret).update(digest).digest('hex');
-        let diff = 0;
-        for (let j = 0; j < 64; j++) diff |= proof.charCodeAt(j) ^ expected.charCodeAt(j);
-        return diff === 0;
-    }
-    return consume('/run/wp119-workspace/' + digest);
+    return proof === undefined ? consume('/run/wp119-workspace/' + digest) : paired(proof, digest);
+}
+// The editor and Workspace share a pairing, never a proof or fallback grant.
+function paired(proof, digest) {
+    if (typeof proof !== 'string' || !/^[a-f0-9]{64}$/.test(proof)) return false;
+    const secret = fs.readFileSync('/run/wp119-daily.key', 'utf8');
+    if (!/^[a-f0-9]{64}$/.test(secret)) return false;
+    const expected = crypto.createHmac('sha256', secret).update(digest).digest('hex');
+    let diff = 0;
+    for (let j = 0; j < 64; j++) diff |= proof.charCodeAt(j) ^ expected.charCodeAt(j);
+    return diff === 0;
 }
 function consume(file) {
     const grant = fs.statSync(file);
