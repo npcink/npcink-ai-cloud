@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from itertools import batched
 from pathlib import Path
 from typing import Any
@@ -201,7 +201,7 @@ def ready(session: Session, settings: Settings, index: Site, items: dict[str, st
 
 def commit_changes(session: Session, settings: Settings, index: Site, changed: set[int]) -> None:
     """Commit SQL even if Milvus is down. Concurrent changes force explicit repair."""
-    if not changed:
+    if not changed or settings.environment == "production":
         session.commit()
         return
     source = (index.metadata_json or {})["media_source_site"]
@@ -385,3 +385,43 @@ def search(
                     raise _invalid()
                 scores[batch].append((score, aid))
     return _rank_media(*scores)
+
+
+def published_pixels(
+    session: Session, index: Site, items: dict[str, str], ids: list[int] | None = None,
+) -> Generator[tuple[int, list[float]], None, None]:
+    """One publication test for status, deduplication, preflight and SQL ranking."""
+    if not items:
+        return
+    c, d = SiteKnowledgeChunk, SiteKnowledgeDocument
+    statement = select(c).join(d, (d.site_id == c.site_id) & (d.source_type == c.source_type)
+                              & (d.source_id == c.source_id) & (d.content_hash == c.content_hash)
+    ).where(
+        c.site_id == index.site_id, c.source_type == "media", c.chunk_index == 0,
+        c.post_id == c.source_id, d.post_id == c.source_id, c.embedding_model == VL_SPACE_ID,
+        c.post_type == "attachment", d.post_type == "attachment",
+        c.post_status == "inherit", d.post_status == "inherit",
+    )
+    if ids is not None:
+        statement = statement.where(c.source_id.in_(ids))
+    rows = session.scalars(statement.execution_options(yield_per=PAGE_SIZE, populate_existing=True))
+    try:
+        for row in rows:
+            if items.get(str(row.source_id)) != row.content_hash:
+                continue
+            if row.metadata_json != {"embedding_input": "image_pixels.v1"}:
+                raise _invalid()
+            yield row.source_id, _chunk(row)["embedding"]
+    finally:
+        rows.close()
+
+
+def search_sql(
+    session: Session, index: Site, items: dict[str, str], vector: list[float]
+) -> list[int]:
+    """Use the already published vectors, not the development Milvus credential."""
+    from app.domain.site_knowledge.embedding import cosine_similarity
+    from app.domain.site_knowledge.native_media import _rank_media
+
+    return _rank_media([(cosine_similarity(vector, v), aid)
+                        for aid, v in published_pixels(session, index, items)], [])

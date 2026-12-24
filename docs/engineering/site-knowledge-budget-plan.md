@@ -149,3 +149,29 @@
 ### 2026-12-22 Free 真实验收与图片总量
 
 [实测、成本推算、去除试点上限前归档](free-index-evidence.md)覆盖上文“真实 Free 未验证”状态。首建 ¥3、周期 ¥0.30 不变，勿重复付费验证。
+
+### 2026-12-24 文章站点授权：迁移前记录（未部署）
+
+基线 01a7519f。签名请求经 runtime_route_support、RuntimeService 准入与 worker、SiteKnowledgeService.text_site，各自用开发环境判断；Addon 还要手工写 scope。替代目标：现有受管 reader 明确绑定部署环境，在同一签名状态的 coverage 中仅回传站点与公开文章投递资格，不回传索引、账户或价格。生产只接受 Cloud 明确为 production 配置且同账户、清单匹配的 postgres_json 文章 reader；缺省及 119 Milvus 挂载不迁移。状态只说明站点绑定，非费用许可。正式写入仍以服务端逐次检查增量资格、原有站点、版本栅栏、价格和预算为准；撤回不要求模型报价。禁止由 WP 自授、借用页面或媒体授权、隐式启用重排或问答；旧试点配置不可在生产生效。
+
+离线验证签名请求、未绑定、跨环境、撤回、排队后失效和供应商调用次数。未经现场授权不得配 reader、开通供应商或移除 119 宿主。回退停新接入，先查在途，再配对回退 Cloud/Addon；不重放、不清索引。只有隔离的生产配置与有界真实路径均验证后才可替代试点。
+
+**本地候选验证（归档 716da95d 后）**：旧 reader 不获生产权限，受管设置须显式 deployment=production 和 retrieval=postgres_json。增量 incremental 与后台文章检索 native_search 严格分开，生产不借用引用、页面上传、问答、试点 Milvus 或重排权限。原 site_knowledge_status.v1 的 include_coverage 响应增加 article_delivery（site_id、environment、enabled、native_search），仅表示已配置的资格，不是付费凭据；接收及 worker 仍复核。没有自动创建客户站的 reader 或索引。
+
+使用测试库和模拟供应商按 production 条件验证：不匹配的站点、旧试点和开发 Milvus 不放行；文章新增 1 次模拟调用，未授予搜索时 0，单独授权后搜索 1 次，撤销搜索后 0；文章撤回及排队后撤权 0 次。Cloud 文章、知识库、媒体与席位四组 251 通过、3 项私有 PostgreSQL socket 缺失跳过。Ruff、四个应用文件 mypy 通过。另有 Cloud 状态 → PHP Addon → 签名测试客户端 → worker 1 例通过。非生产服务器实测，未部署、无真实费用。Toolbox 入口与 Workspace d0ab0cc7 重叠，未接入；原生媒体仍依赖受信宿主清单，不能套用文章权限。不得直接替换 119 网关。
+
+### 2026-12-24 新站自动绑定（实施前，基线 0b91e304）
+
+`consume_wordpress_addon_connection` 已锁账户、检查订阅、创建站点和验证席位；`_configured_reader` 只读，现无正式新站写入方。仅在 production 新站激活成功的同一事务创建无密钥、无成员、无席位的空派生 Site 和原 reader。复用 ServiceSetting 保存服务方对新站的明确投递策略、同一供应商账户修订、探针与报价；不从其他站复制，不自动启用搜索，WP 不传授权。缺失或无效不影响连接，不迁移旧站、转移站、已停用授权或历史数据。禁用共享报价后不得继续付费，仍保留原撤回与回执。验证新站、重复、禁用、归属、席位、模拟费用和撤回。回退先停新绑定和付费，核对在途再回退，保留存量分区和撤回能力；不启用现场设置、不触发首建。只有新证据证明旧站迁移安全时再扩围。
+
+**本地实现与验证（归档 55ad1d65 后）**：`new_wordpress_article_delivery` 是显式、默认不存在的 Cloud ServiceSetting（同名 kind，enabled、ready），不是客户输入。仅适用于 production、postgres_json、incremental=true、有效 account_revision、probe_revision、price_revision、正数 price_input。新站只有在授权明确为 native_search=true 时才可搜索；每次读回仍核验共享开关，不复制价格或凭据。停用共享配置保留归属与免费撤回，付费准入/worker 不再取得报价。没有修改部署配置，也没有代替运营方验证真实供应商。已存在、转移、首次未激活或未配策略的站点不会在重连时自动迁移。
+
+测试库下经 Portal 新站兑换、无策略、停用、供应商错配、测试环境、重连、单席位及无密钥检查；签名新增一次模拟调用、停用后在途与新请求零调用，撤回成功零调用。五组共 259 通过、6 项私有 PG 未配置跳过，修改路径 Ruff、应用 mypy 通过。尚非生产验收。
+
+### 2026-12-24 正式图片变更（实施前，8fa3a548）
+
+原 `media_host.reconcile` 只接开发宿主，`native_media` 以其清单授权并依赖 119 Milvus。普通 `media_items` 有识图证据消费者，但不能充当像素检索授权。计划仅对新站在 Cloud 明确开通独立像素策略后创建空的原媒体分区，复用已有签名请求、同站 artifact、媒体计费/尝试栅栏、SQL 文档块、撤回和回执。不开放宿主接口，不接受站点完整清单、价格或预算类型。每次只提交单个变更及已观察代次，Cloud 锁内校验；换图、撤回后旧代不可改新数据。只读状态不创建绑定，不把清单成员等同已索引。正式站只读 SQL，不读试点密钥，不自动开放搜索或识图。对已绑定站拒绝普通媒体并行写入；旧站和 119 继续既有路径，不能据本次归档停宿主。验证重复、过期、跨站、账本、未知回执、停用和撤回。回退先停付费和新绑定，保留撤回及已接收任务，不删数据，生产切换另行验收。
+
+**离线结果（基线 6d908ef5）**：新站兑换走现有 site_created 事务，`new_wordpress_media_delivery` 缺失、禁用、供应商不符、测试环境或重连均不新授权；图片和文章共享站点归属，不增加席位或密钥。`site_knowledge_status.v1` 在 coverage、指定附件或来源分页请求上可返回 `media_delivery`：同站与环境、enabled、native_search、generation；单项返回 attachment_id、sha256（无记录为 null）、indexed；清单分页独立返回 after_source_id、has_more、next_after_source_id，不能用物理 SQL 页判断完成。原像素 sync 的生产 index 必须携带当前 generation，withdraw 同代同摘要才可清理。generation 不是权限。已绑定站拒绝普通媒体双写。
+
+独立审查指出空库也调用、孤块撤回遗漏、分页混用与索引误报。已复现空库一次模拟调用，改为共用文档和向量发布判定；新空库、孤块、全部撤回后均 0 调用和 0 新预算预留。孤块同摘要才删除；未知投递不得因未确认而再次收费。PHP 真实请求体经 Cloud 测试客户端模拟图片索引一次、再读状态不重发；文章投递与搜索各一次。聚焦套件 304 通过、6 私有 PG 项另验；独立 PostgreSQL 套件 114 通过，兑换 5 种模式通过，ruff 与 mypy 通过。未配置线上策略、未迁移旧站、未运行真实模型；未知回执仍须运营核对，不承诺自动修复损坏数据。SQL 检索成本随有效图片数增长，未压测生产规模。
