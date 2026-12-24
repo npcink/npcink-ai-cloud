@@ -579,3 +579,7 @@ Ruff/mypy 通过。三仓 `article-review-cross-repo-contract.py --extended` 六
 `f7816f7e` 复现：同一个隔离站点，受管签名正文进入 worker，初次模拟向量调用 1；打开独立 reference_search 后，以 `npcink-toolbox/answer-site-content` 契约发起签名 WordPress AI 请求，`grounded_answer.retrieval_unavailable`，文本调用 0，向量调用仍 1。旧的 `_apply_factual_evidence` 读对了分区，但按父文本任务默认向量空间查询；仅模拟 `search` 无法证明真实路径。不能直接借用原生或独立搜索权限，不能把父任务伪装成独立搜索，也不该再写一份正文。
 
 限定开发/测试环境同站 reader 显式启用站内问答（缺省关闭），仅管理员工具既有 site_answer 证据请求；未授权、无清单/跨账户、报价漂移或缺有效证据时拒绝模型，不回退。继续复用同一正文、站点权限、分块、检索、引用二次核验和既有费用账本。若使用远程查询向量，必须服务端独立锁定用途、输入、报价，单次结算、无额外重试或重复生成；禁止将 no_store 降级为存储查询结果。离线验证签名完整路径（非替换 search）、费用和撤权、回执重放、文章私密和缺证据。不得更改站点授权或使用真实模型。失败回退此组 Git，已有独立搜索保留；只有可证明预算及数据边界的方案才允许接通。
+
+**离线结果**：受管问答沿用一个父运行、同一批文章分块与向量；对问题生成一次查询向量，不重新向量化文章。实际 Connector 把提问归类为 internal（不是公开文章），所以使用受信 reader 独立的 `site_answer_internal_query: true`，默认关闭，不能用 `reference_search`、同模型空间、后台搜索或客户端字段替代。PII 不外发给该向量路径。实测托管文本默认策略会把无效回答扩为 4 次模拟调用，已限定此用途零重试、无回退。空库不发查询。检索后撤权、改价会阻断文本调用，已发生的查询如实结算。
+
+`test_bound_site_answer` 九例经过签名入口、临时 SQLite、worker、模拟向量供应商及模拟文本模型，不替换 search；验证回放、日/月预算、撤回、缺权限、错误任务、PII、变价、无效输出及 no_store 仅保留省略回执。另用 Toolbox 问题和输出 schema、按注册定义构造的 Ability、Addon 请求归一化及模拟 Cloud 回包复查 Toolbox 引用身份；不是在线 WordPress 注册或真实模型测试。相关 Cloud 回归 1171 通过、35 跳过（缺专用 PostgreSQL socket）；Ruff、mypy 通过，文章/页面跨端载荷 2 例及 119 网关离线 145 项通过。不能推导 119 已放行独立引用和问答，未修改信任配置、历史行、付费授权或部署。若发现新的任务未授权，应先核实独立用途，不新增索引或放宽原权限。

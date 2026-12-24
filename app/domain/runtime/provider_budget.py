@@ -89,6 +89,7 @@ from app.domain.runtime.provider_budget_policy import (
     invalid_native_budget_container,
 )
 from app.domain.site_knowledge.article_embedding import (
+    ANSWER_QUERY,
     ARTICLE_SPACE,
     ArticleEmbeddingGrant,
     account_revision,
@@ -463,12 +464,24 @@ class ProviderBudgetService:
             if isinstance(run.policy_json, dict)
             else None
         )
+        from hashlib import sha256
+
+        policy = run.policy_json or {}
+        text = request.input_payload.get("text")
+        answer = (
+            run.ability_name == "npcink-cloud/connector-runtime"
+            and request.ability_name == SITE_KNOWLEDGE_SEARCH_ABILITY
+            and ARTICLE_SPACE in policy and self.article_grant is not None
+            and self.article_grant.managed and self.article_grant.site_answer
+            and not request.budget_attempt_id and isinstance(text, str)
+            and policy.get(ANSWER_QUERY) == sha256(text.encode()).hexdigest()
+        )
         if (
             run.status != "running"
             or run.cancel_requested_at is not None
-            or run.ability_name not in (SITE_KNOWLEDGE_SYNC_ABILITY, SITE_KNOWLEDGE_SEARCH_ABILITY)
-            or (request.run_id, request.site_id, request.ability_name)
-            != (run.run_id, run.site_id, run.ability_name)
+            or (not answer and (run.ability_name != request.ability_name or run.ability_name
+                not in (SITE_KNOWLEDGE_SYNC_ABILITY, SITE_KNOWLEDGE_SEARCH_ABILITY)))
+            or (request.run_id, request.site_id) != (run.run_id, run.site_id)
             or request.execution_kind != "embedding"
             or request.endpoint_variant != "embeddings"
             or request.model_id != VL_MODEL

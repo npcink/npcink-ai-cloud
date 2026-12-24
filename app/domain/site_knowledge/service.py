@@ -40,6 +40,7 @@ from app.domain.runtime.errors import RuntimeErrorBase
 from app.domain.site_knowledge import article_projection
 from app.domain.site_knowledge.anchor_context import source_prose_for_anchor
 from app.domain.site_knowledge.article_embedding import (
+    ANSWER_QUERY,
     ARTICLE_SPACE,
     _configured_reader,
     account_revision,
@@ -1069,7 +1070,14 @@ class SiteKnowledgeService:
             query_embedding_model=self.embedding_space_id,
             requires_semantic_embedding=intent == "media_library_search",
         )
+        if (not indexed_embedding_models and self.budget_run is not None
+                and ANSWER_QUERY in (self.budget_run.policy_json or {})):
+            return {"status": "empty_index", "results": [], "evidence_gate": {"status": "failed"}}
+        if index_site != site_id and not self.article_index:
+            # Resolving storage does not authorize a query, even with identical models.
+            retrieval_readiness.update(status="scope_required", action="none")
         if retrieval_readiness["status"] in {
+            "scope_required",
             "embedding_space_mismatch",
             "semantic_embedding_required",
         }:

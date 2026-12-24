@@ -898,7 +898,7 @@ def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False, pages=Fal
         # A native quote alone must not start a paid query on another surface.
         res = _execute(client, _search_payload("page"), idempotency_key="ordinary-search")
         result = res["json"]["data"]["result"]
-        assert result["retrieval_readiness"]["status"] == "embedding_space_mismatch"
+        assert result["retrieval_readiness"]["status"] == "scope_required"
         assert not result["results"] and len(sent) == 2
         with get_session(url) as db:
             row = db.get(ServiceSetting, reader_key("site_alpha"))
@@ -1568,3 +1568,151 @@ def test_storage_partition_is_not_an_independent_text_site(pilot, target, action
     assert queue.consume(0) is None and not sent
     with get_session(url) as db:
         assert db.query(SiteKnowledgeDocument).count() == 2
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "result_only",
+        "no_store",
+        "reference_only",
+        "wrong_task",
+        "pii",
+        "revoked",
+        "bad_output",
+        "withdrawn",
+        "price_changed",
+    ],
+)
+def test_bound_site_answer(pilot, tmp_path, monkeypatch, case):
+    import re
+
+    from app.adapters.providers.registry import resolve_execution_provider_adapters
+    from app.domain.site_knowledge.article_embedding import reader_key
+    from tests.api import test_wordpress_ai_connector_runtime as wp
+    from tests.api.test_wordpress_ai_connector_runtime import ProviderExecutionResult
+
+    # Combine both fixtures' simulated provider accounts in the same temporary SQLite.
+    url, settings, queue, client, grant, sent = pilot
+    with get_session(url) as db:
+        row = db.get(ServiceSetting, "provider_account_spend_budget")
+        budgets = row.config_json["providers"]
+        db.delete(row)
+        db.get(ProviderConnection, "siliconflow").enabled = False
+        db.commit()
+    _, connector, provider = wp._build_client(tmp_path, database_url=url, price_text=True)
+    _bind(pilot)
+    with get_session(url) as db:
+        db.get(ProviderConnection, "siliconflow").enabled = True
+        setting = db.get(ServiceSetting, "provider_account_spend_budget")
+        setting.config_json = {"providers": {**budgets, **setting.config_json["providers"]}}
+        row = db.get(ServiceSetting, reader_key("site_alpha"))
+        row.config_json = dict(
+            row.config_json,
+            reference_search=case == "reference_only",
+            site_answer_internal_query=case != "reference_only",
+        )
+        db.commit()
+    body = _change()
+    a = _execute(client, body, idempotency_key="seed-article")
+    assert a["status_code"] == 200, a["json"].get("error_code")
+    worker = RuntimeService(
+        url,
+        settings=settings,
+        providers=resolve_execution_provider_adapters(settings),
+        runtime_queue=queue,
+    )
+    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+    assert len(sent) == 1
+    q = wp._grounded_payload()
+
+    def execute(request):
+        provider.requests.append(request)
+        prompt = request.input_payload["input"]
+        source_id = re.search(r"sk:post:123:0:[0-9a-f]+", prompt).group()
+        text = json.dumps(
+            {
+                "answer": "Public WordPress content is indexed.",
+                "citations": [
+                    {
+                        "id": source_id,
+                        "quote": "Cloud managed site knowledge indexes public WordPress content",
+                    }
+                ],
+            }
+        )
+        return ProviderExecutionResult(
+            output={"output_text": "{}" if case == "bad_output" else text},
+            latency_ms=1,
+            tokens_in=10,
+            tokens_out=10,
+            cost=0,
+        )
+
+    monkeypatch.setattr(provider, "execute", execute)
+    q["data_classification"] = "internal"
+    q.pop("policy")  # The Addon does not send a policy for registered tasks.
+    scene = q["input"]["operation_contract"]["request"]
+    scene["prompt"] = "Cloud   managed site knowledge"
+    if case != "wrong_task":
+        scene["task_contract"]["ability_name"] = "npcink-toolbox/answer-site-content"
+    if case in ("no_store", "pii"):
+        q.update(storage_mode="no_store", retention_ttl=0)
+    if case == "pii":
+        q.update(data_classification="pii")
+        scene["prompt"] = "person@example.org"
+    if case == "withdrawn":
+        withdrawal = _change(revision=2)
+        del withdrawal["input"]["operation_source"]
+        withdrawal["input"].update(documents=[], withdrawn_post_ids=[123])
+        assert (
+            _execute(client, withdrawal, nonce="private", idempotency_key="private")["status_code"]
+            == 200
+        )
+        assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+        assert len(sent) == 1
+    if case in ("revoked", "price_changed"):
+        original = SiliconFlowProviderAdapter.execute
+
+        def revoke(self, request):
+            result = original(self, request)
+            with get_session(url) as db:
+                row = db.get(ServiceSetting, reader_key("site_alpha"))
+                delta = (
+                    {"price_input": 0.8}
+                    if case == "price_changed"
+                    else {"site_answer_internal_query": False}
+                )
+                row.config_json = {**row.config_json, **delta}
+                db.commit()
+            return result
+
+        monkeypatch.setattr(SiliconFlowProviderAdapter, "execute", revoke)
+    response = wp._execute(connector, q, idempotency_key="answer")
+    assert response.status_code == 200, response.json().get("error_code")
+    data = response.json()["data"]
+    replay = _execute(connector, q, nonce="replay", idempotency_key="answer")["json"]["data"]
+    assert replay["idempotent_replay"] and replay["run_id"] == data["run_id"]
+    success = case in ("result_only", "no_store")
+    assert data["status"] == ("succeeded" if success else "failed"), data.get("error_code")
+    assert len(provider.requests) == int(success or case == "bad_output")
+    assert sent[1:] == (
+        [] if case in ("reference_only", "wrong_task", "pii", "withdrawn")
+        else ["Cloud managed site knowledge"]
+    )
+    with get_session(url) as db:
+        run = db.get(RunRecord, data["run_id"])
+        assert not run.input_json and not run.execution_input_ciphertext
+        assert "Cloud managed" not in json.dumps(run.policy_json)
+        assert (
+            db.query(ProviderCallRecord).filter_by(run_id=run.run_id, model_id=VL_MODEL).count()
+            == len(sent) - 1
+        )
+        claims = db.query(ProviderBudgetClaim).filter_by(
+            run_id=run.run_id, provider_id="siliconflow",
+        ).all()
+        assert len(claims) == 2 * (len(sent) - 1) and all(c.index_bucket is None for c in claims)
+        if case == "no_store":
+            assert run.result_json["output"] == {"stored": False, "status": "omitted"}
+            assert "grounded_evidence" not in json.dumps(run.result_json)
+            assert replay["result"] == run.result_json
