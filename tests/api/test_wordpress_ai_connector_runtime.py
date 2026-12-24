@@ -99,6 +99,7 @@ from tests.conftest import (
     seed_text_pricing,
     seed_verified_text_model_evidence,
 )
+from tests.knowledge_fixtures import article_change, seed_historical
 
 CONNECTOR_SITE_URL = "https://alpha.example.test"
 CONNECTOR_VERSION = "1.0.0-test"
@@ -5263,10 +5264,7 @@ def test_grounded_answer_rechecks_source_before_model(tmp_path, monkeypatch, fau
         document = {"post_id": 42, "post_type": "post", "post_status": "publish",
                     "title": "蓝鲸计划", "url": "https://alpha.example.test/42",
                     "content_excerpt": "蓝鲸计划将在明年启动。"}
-        SiteKnowledgeService(db, settings=settings).sync(
-            site_id="site_alpha", input_payload={"sync_mode": "refresh", "documents": [document]},
-            run_id="seed-current-source",
-        )
+        seed_historical(SiteKnowledgeService(db, settings=settings), "site_alpha", [document])
         db.flush()
         chunk = db.query(SiteKnowledgeChunk).one()
         doc = db.query(SiteKnowledgeDocument).one()
@@ -5311,19 +5309,15 @@ def test_grounded_answer_uses_current_public_chunks_and_validates_quotes(
         settings = Settings(_env_file=None, environment="test", database_url=database_url,
                             site_knowledge_embedding_provider="deterministic",
                             site_knowledge_embedding_dimensions=32)
-        evidence = {"contract_version": "site_knowledge_delivery_evidence.v1",
-            "projection_version": "wordpress_public_text_bytes.v2",
-            "length_basis": "sanitized_public_text_before_byte_limit",
-            "source_bytes": len(passage.encode()), "source_chars": len(passage),
-            "delivered_bytes": len(passage.encode()), "delivered_chars": len(passage),
-            "max_bytes": 48000, "truncated": False}
         document = {"post_id": 42, "post_type": kind, "post_status": "publish",
             "title": "蓝鲸计划", "url": "https://alpha.example.test/42", "content_excerpt": passage}
         if complete:
-            document["delivery_evidence"] = evidence
-        SiteKnowledgeService(session, settings=settings).sync(site_id="site_alpha",
-            input_payload={"sync_mode": "refresh", "documents": [document]},
-            run_id="seed-grounding")
+            writer = SiteKnowledgeService(session, settings=settings, article_index="site_alpha")
+            writer.sync(site_id="site_alpha", input_payload=article_change(document),
+                        run_id="seed-grounding")
+        else:
+            seed_historical(SiteKnowledgeService(session, settings=settings),
+                            "site_alpha", [document])
         session.commit()
         metadata = SiteKnowledgeRepository(session).grounding_metadata_for_post_ids(
             site_id="site_alpha", post_ids=[42],

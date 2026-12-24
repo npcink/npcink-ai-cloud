@@ -786,9 +786,7 @@ class RuntimeService:
             ):
                 raise RuntimeErrorBase(403, "site_knowledge.scope_invalid", "Invalid change")
             if (vl is not None and vl.site_id == request.site_id
-                    and request.ability_name != SITE_KNOWLEDGE_STATUS_ABILITY
-                    and not (request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
-                             and request.input_payload.get("sync_mode") == "delete")):
+                    and (change or request.ability_name == SITE_KNOWLEDGE_SEARCH_ABILITY)):
                 sync = request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
                 if (self.settings.environment not in {"development", "test"}
                         or self.settings.site_knowledge_vector_backend != "postgres_json"

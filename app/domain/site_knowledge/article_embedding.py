@@ -172,25 +172,18 @@ class ArticleEmbeddingGrant:
 
 
 def rejects_parallel_write(session: Session, site_id: str, payload: dict) -> bool:
-    """A bound site has one text writer, even while the reader is disabled."""
+    """A reader binding never grants deletion of the source site's old text roots."""
     if "index_surface" in payload:
-        return False  # These require separate signed admission and worker validation.
-    if session.get(ServiceSetting, reader_key(site_id)) is None:
-        return False
-    mode = payload.get("sync_mode", "refresh")
-    if mode == "delete":
-        items = payload.get("source_items")
-        return not (isinstance(items, list) and items and all(
-            isinstance(item, dict) and item.get("source_type") == "media" for item in items
-        ))
-    media = payload.get("media_items", [])
-    return bool(
-        not isinstance(media, list)
-        or any(not isinstance(item, dict) or "attachment_id" not in item for item in media)
-        or mode != "refresh" or payload.get("documents") or payload.get("comments")
-        or payload.get("withdrawn_post_ids") or payload.get("maintenance")
-        or not (payload.get("media_items") or payload.get("withdrawn_comment_ids"))
-    )
+        return False  # Authenticated separately at admission and execution.
+    if payload.get("documents") or payload.get("withdrawn_post_ids"):
+        return True
+    if "source_items" in payload:
+        return any(
+            item["source_type"] != "media" for item in payload["source_items"]
+        ) and session.get(ServiceSetting, reader_key(site_id)) is not None
+    return bool(payload.get("maintenance") or not (
+        payload.get("media_items") or payload.get("withdrawn_comment_ids")
+    ))
 
 
 def reader_key(site_id: str) -> str:

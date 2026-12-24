@@ -25,6 +25,7 @@ from tests.api.test_site_knowledge_runtime import (
     _native_articles,
     _sync_payload,
 )
+from tests.knowledge_fixtures import article_change, seed_historical
 
 
 def safe(body):
@@ -156,25 +157,7 @@ def _bind(pilot):
 def _change(doc=None, revision=1):
     body = safe(_sync_payload())
     doc = doc or body["input"]["documents"][0]
-    text = doc["content_excerpt"]
-    source = {key: doc[key] for key in (
-        "post_id", "post_type", "post_status", "title", "content_excerpt", "url",
-        "modified_gmt", "taxonomies",
-    )}
-    source["delivery_evidence"] = dict(
-        contract_version="site_knowledge_delivery_evidence.v1",
-        projection_version="wordpress_public_text_bytes.v3",
-        length_basis="sanitized_public_text_before_byte_limit",
-        source_bytes=len(text.encode()), source_chars=len(text), delivered_bytes=len(text.encode()),
-        delivered_chars=len(text), max_bytes=48000, truncated=False,
-    )
-    body["input"] = dict(
-        contract_version="native_article_change.v1", source_revision=revision,
-        index_surface="wordpress_native_articles_v1", sync_mode="refresh",
-        post_ids=[doc["post_id"]], withdrawn_post_ids=[], documents=[source],
-        write_posture="suggestion_only", direct_wordpress_write=False,
-        operation_source="admin_start",
-    )
+    body["input"] = dict(article_change(doc, revision), operation_source="admin_start")
     return body
 
 
@@ -369,20 +352,15 @@ def test_other_embedding_space_is_not_reused(pilot):
     from app.core.models import SiteKnowledgeChunk
 
     url, settings, queue, client, grant, sent = pilot
-    client.app.state.services.article_embedding_grant = None
-    assert _execute(client, safe(_sync_payload()), idempotency_key="old")["status_code"] == 200
-    worker = RuntimeService(url, settings=settings, providers={}, runtime_queue=queue)
-    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+    from app.domain.site_knowledge.service import SiteKnowledgeService
+
+    _bind(pilot)
     with get_session(url) as session:
+        seed_historical(SiteKnowledgeService(session, settings=settings), "site_beta",
+                        _sync_payload()["input"]["documents"])
+        session.commit()
         previous = list(session.scalars(select(SiteKnowledgeChunk.embedding_model)))
         assert previous
-    _bind(pilot)
-    from app.core.models import SiteKnowledgeDocument
-
-    with get_session(url) as session:
-        for model in (SiteKnowledgeDocument, SiteKnowledgeChunk):
-            session.query(model).update({"site_id": "site_beta"})
-        session.commit()
     assert _execute(client, safe(_native_articles()))["json"]["data"]["status"] == "failed"
     seed = _execute(client, _change(), idempotency_key="conflict")
     assert seed["json"]["data"]["status"] == "queued"

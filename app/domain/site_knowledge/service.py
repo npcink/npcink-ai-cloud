@@ -66,7 +66,6 @@ from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_SYNC_ABILITY,
     SiteKnowledgeContractViolation,
     coerce_positive_int,
-    looks_like_media_document,
     normalize_media_source_page,
     normalize_source_items,
     normalize_source_passages,
@@ -319,13 +318,6 @@ class SiteKnowledgeService:
         documents = documents if isinstance(documents, list) else []
         media_items = input_payload.get("media_items")
         media_items = media_items if isinstance(media_items, list) else []
-        if pending is not None and any(
-            isinstance(item, dict) and looks_like_media_document(item)
-            for item in documents
-        ):
-            raise SiteKnowledgeBackendError(
-                "site_knowledge.unsupported_refresh", "remote text refresh only"
-            )
         withdrawn_post_ids = _refresh_withdrawal_ids(input_payload, "withdrawn_post_ids", sync_mode)
         withdrawn_comment_ids = _refresh_withdrawal_ids(
             input_payload, "withdrawn_comment_ids", sync_mode
@@ -481,10 +473,10 @@ class SiteKnowledgeService:
                 skipped_due_to_quota=skipped_due_to_quota,
                 deleted_entries=deleted_entries,
             )
-            if looks_like_media_document(document):
-                normalized = _normalize_public_media(document)
-            else:
+            if article_change:
                 normalized = _normalize_public_document(document)
+            else:
+                normalized = _normalize_public_media(document)
             if normalized is None:
                 failed_documents += 1
                 processed_documents += 1

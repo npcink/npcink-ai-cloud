@@ -84,6 +84,7 @@ from tests.conftest import (
     seed_site_auth,
 )
 from tests.domain.test_provider_budget_postgres import disposable_pg_schema  # noqa: F401
+from tests.knowledge_fixtures import article_change, seed_historical
 
 
 def test_public_taxonomy_metadata_is_bounded_and_allowlisted() -> None:
@@ -327,6 +328,23 @@ def _sync_payload() -> dict[str, object]:
     }
 
 
+def _media_payload():
+    body = _sync_payload()
+    body["input"].pop("documents")
+    body["input"]["media_items"] = [{
+        "attachment_id": 123, "mime_type": "image/jpeg", "title": "Public photo",
+        "url": "https://example.test/photo.jpg", "visual_summary": "A lake at dawn",
+    }]
+    return body
+
+
+def _history(database_url, settings, docs=None):
+    with get_session(database_url) as session:
+        service = SiteKnowledgeService(session, settings=settings)
+        seed_historical(service, "site_alpha", docs or _sync_payload()["input"]["documents"])
+        session.commit()
+
+
 def test_public_projection_ingress(tmp_path: Path) -> None:
     url, settings, queue, client = _build_client(tmp_path)
     worker = RuntimeService(url, settings=settings, providers={}, runtime_queue=queue)
@@ -372,31 +390,23 @@ def test_public_projection_ingress(tmp_path: Path) -> None:
         result = _execute(client, payload, idempotency_key=f"mixed-{i}")
         assert result["status_code"] == 400
         assert result["json"]["error_code"] == "runtime.pii_classification_required"
+    plain_source = _sync_payload()["input"]["documents"][0]
     for i, changes in enumerate(({"title": "-----BEGIN PRIVATE KEY-----"}, {"token": "x"})):
-        payload["input"]["documents"] = [{**doc, **changes}]
+        # Exercise secret handling independently of the retired contact-data exception.
+        payload["input"]["documents"] = [dict(plain_source, **changes)]
         result = _execute(client, payload, idempotency_key=f"denied-{i}")
         assert result["status_code"] == 400
         assert result["json"]["error_code"] == "runtime.secret_input_detected"
+    # Old projection fields never confer a public-text exemption or a writer grant.
+    payload["input"]["documents"] = [doc]
+    assert _execute(client, payload)["json"]["error_code"] == "runtime.pii_classification_required"
+    payload["input"] = article_change(doc)
+    assert _execute(client, payload, idempotency_key="unbound")["status_code"] == 403
+    payload["input"]["documents"][0]["title"] = "界" * 67
+    assert _execute(client, payload, idempotency_key="over-limit")["status_code"] == 400
     assert worker.process_next_queued_run(timeout_seconds=0) is None
-    plain = "a" * len(text)
-    plain_doc = dict(doc, excerpt=plain, content_excerpt=plain)
-    payload["input"]["documents"] = [dict(plain_doc, title="界" * 67)]
-    too_long = _execute(client, payload, idempotency_key="over-limit")
-    assert too_long["status_code"] == 400
-    assert too_long["json"]["error_code"] == "site_knowledge.invalid_projection"
-    assert worker.process_next_queued_run(timeout_seconds=0) is None
-    payload["input"]["documents"] = [plain_doc]
-    assert _execute(client, payload, idempotency_key="at-limit")["status_code"] == 200
-    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
-    payload["input"]["documents"] = [doc, dict(doc, post_id=124, post_type="post")]
-    payload["input"]["post_ids"] = [123, 124]
-    accepted = _execute(client, payload)
-    assert accepted["status_code"] == 200
-    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
     with get_session(url) as session:
-        assert {r.post_id for r in session.query(SiteKnowledgeChunk) if text in r.chunk_text} == {
-            123, 124
-        }
+        assert not session.query(SiteKnowledgeChunk).count()
 
 
 def _search_payload(
@@ -472,8 +482,7 @@ def test_typed_delete_and_fresh_status_through_signed_runtime(tmp_path: Path) ->
     )
     sync = _sync_payload()
     sync["input"]["documents"][0]["post_type"] = "page"
-    _execute(client, sync, idempotency_key="typed-initial-sync")
-    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+    _history(database_url, settings, sync["input"]["documents"])
 
     # An old comment is evidence to preserve during cleanup, never a new write path.
     with get_session(database_url) as session:
@@ -521,10 +530,11 @@ def test_typed_delete_and_fresh_status_through_signed_runtime(tmp_path: Path) ->
     )
     assert after["items"][0]["associated_comment_stored_chunk_count"] == 0
 
-    # A later, already-dispatched producer can rebuild the same source. The
-    # existing replay contract requires a distinct compensation attempt key.
-    _execute(client, sync, idempotency_key="typed-old-writer-finishes")
-    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+    # No new legacy writer is accepted. Simulate a historical in-flight commit
+    # to verify a distinct compensation key is still needed.
+    assert _execute(client, sync, idempotency_key="typed-old-writer")["status_code"] == 403
+    assert worker.process_next_queued_run(timeout_seconds=0) is None
+    _history(database_url, settings, sync["input"]["documents"])
     assert presence("typed-reinserted")["items"][0]["public_document_present"]
     replay_d0 = _execute(
         client, deletion, idempotency_key="typed-D0", nonce="typed-D0-replay-nonce"
@@ -596,8 +606,7 @@ def test_typed_delete_worker_failure_is_failed_not_completed(
 
     database_url, settings, queue, client = _build_client(tmp_path)
     worker = RuntimeService(database_url, settings=settings, providers={}, runtime_queue=queue)
-    _execute(client, _sync_payload(), idempotency_key="typed-failure-seed")
-    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+    _history(database_url, settings)
     calls = []
 
     class FailingBackend:
@@ -764,10 +773,41 @@ def test_site_knowledge_contract_bounds_source_passages() -> None:
     assert wrong_intent.value.error_code == "site_knowledge.source_passages_intent_not_allowed"
 
 
-def test_toolbox_exact_sync_payload_queues_without_routing_fields(tmp_path: Path) -> None:
+@pytest.mark.parametrize("mode", ["post", "page", "withdraw", "mixed"])
+def test_unbound_legacy_writer_cannot_mutate_text_or_queue_calls(tmp_path, mode):
+    from app.domain.site_knowledge.backends import SiteKnowledgeBackendError
+
+    url, settings, queue, client = _build_client(tmp_path)
+    _history(url, settings)
+    payload = _sync_payload()
+    request = payload["input"]
+    if mode == "withdraw":
+        request.update(documents=[], withdrawn_post_ids=[123])
+    else:
+        request["documents"][0].update(
+            title="Not permitted", post_type="page" if mode == "page" else "post",
+        )
+        if mode == "mixed":
+            request.update(media_items=_media_payload()["input"]["media_items"])
+    response = _execute(client, payload)
+    assert response["status_code"] == 403
+    assert response["json"]["error_code"] == "site_knowledge.scope_invalid"
+    assert queue.consume(0) is None
+    with get_session(url) as session:
+        with pytest.raises(SiteKnowledgeBackendError) as rejected:
+            SiteKnowledgeService(session, settings=settings).sync(
+                site_id="site_alpha", input_payload=request, run_id="old-queued-job",
+            )
+        assert rejected.value.error_code == "site_knowledge.scope_invalid"
+        assert session.query(SiteKnowledgeDocument).one().title == "Cloud vector launch notes"
+        for model in (RunRecord, ProviderCallRecord, ProviderBudgetClaim, CreditLedgerEntry):
+            assert not session.query(model).count()
+
+
+def test_media_sync_payload_queues_without_routing_fields(tmp_path: Path) -> None:
     _, _, _, client = _build_client(tmp_path)
 
-    result = _execute(client, _sync_payload(), idempotency_key="sync-no-routing-fields")
+    result = _execute(client, _media_payload(), idempotency_key="sync-no-routing-fields")
 
     assert result["status_code"] == 200
     data = result["json"]["data"]
@@ -799,7 +839,7 @@ def test_sync_remains_available_after_ordinary_ai_credits_are_exhausted(
     )
     sync_result = _execute(
         client,
-        _sync_payload(),
+        _media_payload(),
         idempotency_key="sync-after-credit-exhaustion",
     )
 
@@ -871,13 +911,7 @@ def test_media_projection_sync_and_natural_language_search(
         tmp_path,
         providers={"fixture": embedding_provider},
     )
-    _execute(client, _sync_payload(), idempotency_key="legacy-post-space-sync")
-    RuntimeService(
-        database_url,
-        settings=settings,
-        providers={"fixture": embedding_provider},
-        runtime_queue=runtime_queue,
-    ).process_next_queued_run(timeout_seconds=0)
+    _history(database_url, settings)
     with get_session(database_url) as session:
         session.execute(
             update(SiteKnowledgeChunk)
@@ -1040,7 +1074,11 @@ def test_sync_then_search_and_status_coverage(
         tmp_path,
         providers={"fixture": _FakeEmbeddingProvider()},
     )
-    sync_result = _execute(client, _sync_payload(), idempotency_key="sync-then-search")
+    media = _media_payload()
+    media["input"]["post_ids"] = [901]
+    media["input"]["media_items"][0]["attachment_id"] = 901
+    _history(database_url, settings)
+    sync_result = _execute(client, media, idempotency_key="sync-then-search")
     run_id = sync_result["json"]["data"]["run_id"]
 
     queued_status = _execute(
@@ -1180,12 +1218,12 @@ def test_sync_then_search_and_status_coverage(
     assert status_data["ownership"]["final_write_owner"] == "local_wordpress_host"
     assert status_data["truth_boundaries"]["cloud_is_diagnostics_truth"] is True
     assert status_data["truth_boundaries"]["cloud_owns_local_approval"] is False
-    assert status_data["coverage"]["indexed_posts"] == 1
-    assert status_data["coverage"]["indexed_chunks"] >= 1
-    assert status_data["coverage"]["post_type_coverage"] == {"post": None}
-    assert status_data["coverage"]["source_type_coverage"] == {"post": None}
-    assert status_data["coverage"]["post_type_counts"] == {"post": 1}
-    assert status_data["coverage"]["source_type_counts"] == {"post": 1}
+    assert status_data["coverage"]["indexed_posts"] == 2
+    assert status_data["coverage"]["indexed_chunks"] >= 2
+    assert status_data["coverage"]["post_type_coverage"] == {"post": None, "attachment": None}
+    assert status_data["coverage"]["source_type_coverage"] == {"post": None, "media": None}
+    assert status_data["coverage"]["post_type_counts"] == {"post": 1, "attachment": 1}
+    assert status_data["coverage"]["source_type_counts"] == {"post": 1, "media": 1}
     assert status_data["coverage"]["coverage_basis"] == (
         "cloud_index_counts_without_whole_site_denominator"
     )
@@ -1228,7 +1266,7 @@ def test_sync_then_search_and_status_coverage(
     assert search_metric.query_hash
     assert "semantic search internal links" not in json.dumps(search_metric.filter_json or {})
     assert snapshots
-    assert snapshots[-1].document_count == 1
+    assert snapshots[-1].document_count == 2
     assert snapshots[-1].chunk_count >= 1
 
 
@@ -1266,15 +1304,7 @@ def test_related_content_defaults_to_unique_documents_and_excludes_current_post(
     )
     sync_input["post_ids"] = [123, 456]
 
-    sync_result = _execute(client, payload, idempotency_key="sync-related-content")
-    run_id = sync_result["json"]["data"]["run_id"]
-    worker = RuntimeService(
-        database_url,
-        settings=settings,
-        providers={"fixture": _FakeEmbeddingProvider()},
-        runtime_queue=runtime_queue,
-    )
-    assert worker.process_next_queued_run(timeout_seconds=0) is not None
+    _history(database_url, settings, documents)
 
     result = _execute(
         client,
@@ -1283,7 +1313,7 @@ def test_related_content_defaults_to_unique_documents_and_excludes_current_post(
             current_post_id=123,
             intent="related_content",
         ),
-        idempotency_key=f"related-content-{run_id}",
+        idempotency_key="related-content",
     )["json"]["data"]["result"]
 
     assert result["result_granularity"] == "document"
@@ -1403,13 +1433,7 @@ def test_document_search_returns_each_post_once_with_bounded_chunk_refs(
     )
     document["content_hash"] = "hash-document-level-dedupe"
 
-    _execute(client, sync_payload, idempotency_key="document-granularity-sync")
-    RuntimeService(
-        database_url,
-        settings=settings,
-        providers={"fixture": embedding_provider},
-        runtime_queue=runtime_queue,
-    ).process_next_queued_run(timeout_seconds=0)
+    _history(database_url, settings, documents)
 
     search_payload = _search_payload(
         "Document-level dedupe evidence",
@@ -1442,12 +1466,7 @@ def test_search_fails_closed_when_index_and_query_embedding_spaces_differ(
     tmp_path: Path, indexed_provider: str,
 ) -> None:
     database_url, settings, runtime_queue, client = _build_client(tmp_path)
-    _execute(client, _sync_payload(), idempotency_key="embedding-space-sync")
-    RuntimeService(
-        database_url,
-        settings=settings,
-        runtime_queue=runtime_queue,
-    ).process_next_queued_run(timeout_seconds=0)
+    _history(database_url, settings)
     if indexed_provider != "deterministic":
         with get_session(database_url) as session:
             session.execute(update(SiteKnowledgeChunk).values(embedding_model=f"{indexed_provider}:deterministic-v1"))
@@ -1581,13 +1600,7 @@ def test_site_knowledge_postgres_fallback_search_uses_chunk_limit(
 
 def test_search_intents_return_product_workflow_metadata(tmp_path: Path) -> None:
     database_url, settings, runtime_queue, client = _build_client(tmp_path)
-    _execute(client, _sync_payload(), idempotency_key="workflow-metadata-sync")
-    RuntimeService(
-        database_url,
-        settings=settings,
-        providers={},
-        runtime_queue=runtime_queue,
-    ).process_next_queued_run(timeout_seconds=0)
+    _history(database_url, settings)
 
     writing_context = _execute(
         client,
@@ -1624,13 +1637,7 @@ def test_search_intents_support_copilot_duplicate_and_cluster_workflows(
         tmp_path,
         providers={"fixture": _FakeEmbeddingProvider()},
     )
-    _execute(client, _sync_payload(), idempotency_key="high-value-workflows-sync")
-    RuntimeService(
-        database_url,
-        settings=settings,
-        providers={"fixture": _FakeEmbeddingProvider()},
-        runtime_queue=runtime_queue,
-    ).process_next_queued_run(timeout_seconds=0)
+    _history(database_url, settings)
 
     copilot = _execute(
         client,
@@ -1664,13 +1671,7 @@ def test_high_value_intents_return_advisory_product_metadata(tmp_path: Path) -> 
     input_payload = payload["input"]
     assert isinstance(input_payload, dict)
     database_url, settings, runtime_queue, client = _build_client(tmp_path)
-    _execute(client, payload, idempotency_key="high-value-intents-sync")
-    RuntimeService(
-        database_url,
-        settings=settings,
-        providers={},
-        runtime_queue=runtime_queue,
-    ).process_next_queued_run(timeout_seconds=0)
+    _history(database_url, settings)
 
     faq = _execute(
         client,
@@ -1741,13 +1742,7 @@ def test_writing_support_plan_returns_pre_draft_assistance_without_article_gener
     tmp_path: Path,
 ) -> None:
     database_url, settings, runtime_queue, client = _build_client(tmp_path)
-    _execute(client, _sync_payload(), idempotency_key="writing-support-plan-sync")
-    RuntimeService(
-        database_url,
-        settings=settings,
-        providers={},
-        runtime_queue=runtime_queue,
-    ).process_next_queued_run(timeout_seconds=0)
+    _history(database_url, settings)
 
     support = _execute(
         client,
@@ -1872,8 +1867,12 @@ def test_signed_vl_refuses_before_commercial_admission(tmp_path, monkeypatch, li
         ("sync", _sync_payload()),
     ):
         response = _execute(client, body, idempotency_key=key)
-        assert response["status_code"] == 503
-        assert response["json"]["error_code"] == "provider.budget_configuration_missing"
+        if key == "sync":
+            assert response["status_code"] == 403
+            assert response["json"]["error_code"] == "site_knowledge.scope_invalid"
+        else:
+            assert response["status_code"] == 503
+            assert response["json"]["error_code"] == "provider.budget_configuration_missing"
     assert queue.consume(0) is None and not provider.requests
     with get_session(url) as session:
         for model in (
@@ -1901,7 +1900,7 @@ def test_signed_vl_replays_before_refusal_and_allows_maintenance(tmp_path, faile
         if failed
         else {},
     )
-    payload = _sync_payload() if failed else _search_payload("needle")
+    payload = _media_payload() if failed else _search_payload("needle")
     first = _execute(client, payload)["json"]["data"]
     if failed:
         worker = RuntimeService(url, settings=settings, providers=providers, runtime_queue=queue)
@@ -2170,9 +2169,7 @@ def test_signed_native_article_projection(
 
 def test_signed_native_articles_sql_projection_and_failure(tmp_path, monkeypatch):
     url, settings, queue, client = _build_client(tmp_path)
-    _execute(client, _sync_payload(), idempotency_key="seed-article")
-    worker = RuntimeService(url, settings=settings, providers={}, runtime_queue=queue)
-    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+    _history(url, settings)
     payload = _native_articles()
     payload["input"]["query"] = "Cloud managed site knowledge"
     data = _execute(client, payload, idempotency_key="read-article")["json"]["data"]
@@ -2225,13 +2222,7 @@ def test_empty_index_search_returns_ready_empty_results(tmp_path: Path) -> None:
 
 def test_site_knowledge_index_is_isolated_by_site_id(tmp_path: Path) -> None:
     database_url, settings, runtime_queue, client = _build_client(tmp_path)
-    _execute(client, _sync_payload(), idempotency_key="isolation-sync-alpha")
-    RuntimeService(
-        database_url,
-        settings=settings,
-        providers={},
-        runtime_queue=runtime_queue,
-    ).process_next_queued_run(timeout_seconds=0)
+    _history(database_url, settings)
 
     beta_result = _execute(
         client,
@@ -2247,13 +2238,7 @@ def test_site_knowledge_index_is_isolated_by_site_id(tmp_path: Path) -> None:
 
 def test_search_evidence_policy_can_filter_low_confidence_results(tmp_path: Path) -> None:
     database_url, settings, runtime_queue, client = _build_client(tmp_path)
-    _execute(client, _sync_payload(), idempotency_key="evidence-policy-sync")
-    RuntimeService(
-        database_url,
-        settings=settings,
-        providers={},
-        runtime_queue=runtime_queue,
-    ).process_next_queued_run(timeout_seconds=0)
+    _history(database_url, settings)
 
     payload = _search_payload("Cloud managed site knowledge")
     input_payload = payload["input"]
@@ -2355,7 +2340,7 @@ def test_forbidden_write_fields_fail_closed(tmp_path: Path) -> None:
     assert result["json"]["error_code"] == "site_knowledge.write_field_forbidden"
 
 
-def test_sync_ignores_non_publish_documents(tmp_path: Path) -> None:
+def test_sync_rejects_non_publish_documents(tmp_path: Path) -> None:
     database_url, settings, runtime_queue, client = _build_client(tmp_path)
     payload = _sync_payload()
     input_payload = payload["input"]
@@ -2375,23 +2360,10 @@ def test_sync_ignores_non_publish_documents(tmp_path: Path) -> None:
     )
 
     sync_result = _execute(client, payload, idempotency_key="non-publish-sync")
-    RuntimeService(
-        database_url,
-        settings=settings,
-        providers={},
-        runtime_queue=runtime_queue,
-    ).process_next_queued_run(timeout_seconds=0)
-    worker_result = RuntimeService(
-        database_url,
-        settings=settings,
-        providers={},
-    ).get_run_result(sync_result["json"]["data"]["run_id"], site_id="site_alpha")
-
-    assert worker_result["result"]["sync"]["accepted_documents"] == 1
-    assert worker_result["result"]["sync"]["failed_documents"] == 1
+    assert sync_result["status_code"] == 403
+    assert runtime_queue.consume(0) is None
     with get_session(database_url) as session:
-        chunks = list(session.query(SiteKnowledgeChunk).all())
-    assert {chunk.post_id for chunk in chunks} == {123}
+        assert not session.query(SiteKnowledgeChunk).count()
 
 
 def test_sync_strips_style_script_noise_before_indexing(tmp_path: Path) -> None:
@@ -2419,13 +2391,9 @@ def test_sync_strips_style_script_noise_before_indexing(tmp_path: Path) -> None:
         "content_hash": "hash-ai-summary-noisy-page",
     }
 
-    _execute(client, payload, idempotency_key="strip-noise-sync")
-    RuntimeService(
-        database_url,
-        settings=settings,
-        providers={},
-        runtime_queue=runtime_queue,
-    ).process_next_queued_run(timeout_seconds=0)
+    assert _execute(client, payload, idempotency_key="raw-html")["status_code"] == 403
+    assert runtime_queue.consume(0) is None
+    _history(database_url, settings, documents)
 
     with get_session(database_url) as session:
         chunk = session.query(SiteKnowledgeChunk).one()
@@ -2456,22 +2424,19 @@ def test_sync_caps_long_documents_and_reports_truncation(tmp_path: Path) -> None
         "content_hash": "hash-long-ai-summary",
     }
 
-    sync_result = _execute(client, payload, idempotency_key="long-doc-truncation-sync")
-    RuntimeService(
-        database_url,
-        settings=settings,
-        providers={},
-        runtime_queue=runtime_queue,
-    ).process_next_queued_run(timeout_seconds=0)
-    worker_result = RuntimeService(
-        database_url,
-        settings=settings,
-        providers={},
-    ).get_run_result(sync_result["json"]["data"]["run_id"], site_id="site_alpha")
-
-    assert worker_result["result"]["sync"]["truncated_documents"] == 1
-    assert worker_result["result"]["sync"]["indexed_chunks"] <= 64
-    assert worker_result["result"]["sync"]["indexed_chunks"] > 1
+    doc = documents[0]
+    text = doc["content_excerpt"]
+    doc["content_excerpt"] = "汉" * 16000
+    change = article_change(doc)
+    change["documents"][0]["delivery_evidence"].update(
+        source_bytes=len(text.encode()), source_chars=len(text), truncated=True,
+    )
+    with get_session(database_url) as session:
+        service = SiteKnowledgeService(session, settings=settings, article_index="site_alpha")
+        result = service.sync(site_id="site_alpha", input_payload=change, run_id="long")
+        session.commit()
+    assert result["sync"]["truncated_documents"] == 1
+    assert 1 < result["sync"]["indexed_chunks"] <= 64
     status_result = _execute(
         client,
         {
@@ -2502,24 +2467,10 @@ def test_sync_enforces_per_run_document_quota(tmp_path: Path) -> None:
         tmp_path,
         settings_overrides={"site_knowledge_max_sync_documents_per_run": 1},
     )
-    payload = _sync_payload()
-    input_payload = payload["input"]
-    assert isinstance(input_payload, dict)
-    documents = input_payload["documents"]
-    assert isinstance(documents, list)
-    documents.append(
-        {
-            "post_id": 456,
-            "post_type": "page",
-            "post_status": "publish",
-            "title": "Skipped due to per-run quota",
-            "url": "https://example.test/quota-skipped",
-            "modified_gmt": "2026-06-03 04:00:00",
-            "excerpt": "This public page should wait for a later batch.",
-            "content_excerpt": "Cloud site knowledge quota protection.",
-            "content_hash": "quota-skipped-page",
-        }
-    )
+    payload = _media_payload()
+    items = payload["input"]["media_items"]
+    items.append(dict(items[0], attachment_id=456, title="Second photo"))
+    payload["input"]["post_ids"].append(456)
 
     sync_result = _execute(client, payload, idempotency_key="per-run-document-quota")
     RuntimeService(
@@ -2555,13 +2506,7 @@ def test_status_reports_site_knowledge_quota_limits(tmp_path: Path) -> None:
             "site_knowledge_quota_warning_ratio": 0.5,
         },
     )
-    _execute(client, _sync_payload(), idempotency_key="status-quota-sync")
-    RuntimeService(
-        database_url,
-        settings=settings,
-        providers={},
-        runtime_queue=runtime_queue,
-    ).process_next_queued_run(timeout_seconds=0)
+    _history(database_url, settings)
 
     status_result = _execute(
         client,
@@ -2606,14 +2551,7 @@ def test_site_knowledge_quota_settings_validate_positive_values(tmp_path: Path) 
 def test_targeted_refresh_preserves_missing_public_document(tmp_path: Path) -> None:
     database_url, settings, runtime_queue, client = _build_client(tmp_path)
 
-    initial_result = _execute(client, _sync_payload(), idempotency_key="targeted-prune-initial")
-    RuntimeService(
-        database_url,
-        settings=settings,
-        providers={},
-        runtime_queue=runtime_queue,
-    ).process_next_queued_run(timeout_seconds=0)
-    assert initial_result["status_code"] == 200
+    _history(database_url, settings)
     with get_session(database_url) as session:
         assert {chunk.post_id for chunk in session.query(SiteKnowledgeChunk).all()} == {123}
 
@@ -2628,20 +2566,8 @@ def test_targeted_refresh_preserves_missing_public_document(tmp_path: Path) -> N
         refresh_payload,
         idempotency_key="targeted-prune-refresh",
     )
-    RuntimeService(
-        database_url,
-        settings=settings,
-        providers={},
-        runtime_queue=runtime_queue,
-    ).process_next_queued_run(timeout_seconds=0)
-    worker_result = RuntimeService(
-        database_url,
-        settings=settings,
-        providers={},
-    ).get_run_result(refresh_result["json"]["data"]["run_id"], site_id="site_alpha")
-
-    assert worker_result["result"]["sync"]["deleted_entries"] == 0
-    assert worker_result["result"]["sync"]["indexed_documents"] == 0
+    assert refresh_result["status_code"] == 403
+    assert runtime_queue.consume(0) is None
     with get_session(database_url) as session:
         assert {chunk.post_id for chunk in session.query(SiteKnowledgeChunk).all()} == {123}
 
@@ -2744,10 +2670,10 @@ def test_zilliz_connection_failure_finishes_run_and_worker_processes_next_run(
     )
     monkeypatch.setattr(ZillizCloudSiteKnowledgeBackend, "_ensure_collection", lambda _self: None)
     database_url, settings, queue, client = _build_client(tmp_path)
-    first = _execute(client, _sync_payload(), idempotency_key="zilliz-failure")
+    first = _execute(client, _media_payload(), idempotency_key="zilliz-failure")
     second = _execute(
         client,
-        _sync_payload(),
+        _media_payload(),
         site_id="site_beta",
         key_id="key_beta",
         idempotency_key="zilliz-next",
@@ -2778,7 +2704,7 @@ def test_zilliz_connection_failure_finishes_run_and_worker_processes_next_run(
     assert worker.process_queued_runs(max_runs=2, timeout_seconds=0) == []
     replay = _execute(
         client,
-        _sync_payload(),
+        _media_payload(),
         idempotency_key="zilliz-failure",
         nonce="nonce-zilliz-replay",
     )
@@ -2832,7 +2758,7 @@ def test_sync_records_injected_embedding_usage(tmp_path: Path, offline_embedding
         tmp_path,
         providers={"fixture": provider},
     )
-    sync_payload = _sync_payload()
+    sync_payload = _media_payload()
     sync_input = sync_payload["input"]
     assert isinstance(sync_input, dict)
     sync_input["metering_class"] = "ordinary_ai_inference"
@@ -2928,7 +2854,7 @@ def test_remote_embedding_admission_precedes_guard_and_replay_never_dispatches(
     monkeypatch.setattr(SiteKnowledgeService, "_require_embedding_pricing", observe)
     worker = RuntimeService(database_url, settings=settings, providers={"siliconflow": provider},
                             runtime_queue=runtime_queue)
-    for key, payload in (("sync", _sync_payload()), ("search", _search_payload("notes"))):
+    for key, payload in (("sync", _media_payload()), ("search", _search_payload("notes"))):
         result = _execute(client, payload, idempotency_key=key)["json"]["data"]
         if key == "sync":
             assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "failed"
@@ -2947,10 +2873,7 @@ def test_remote_embedding_admission_precedes_guard_and_replay_never_dispatches(
 @pytest.mark.parametrize("intent", ["related_content", "internal_links"])
 def test_recommendations_abstain_healthy_without_task_evidence(tmp_path: Path, intent: str) -> None:
     database_url, settings, queue, client = _build_client(tmp_path)
-    _execute(client, _sync_payload(), idempotency_key="abstention-sync")
-    RuntimeService(
-        database_url, settings=settings, providers={}, runtime_queue=queue
-    ).process_next_queued_run(timeout_seconds=0)
+    _history(database_url, settings)
     response = _execute(
         client,
         _search_payload("夏日奶茶限时促销", intent=intent),
@@ -2968,8 +2891,7 @@ def test_recommendations_abstain_healthy_without_task_evidence(tmp_path: Path, i
 def test_retired_full_sync_refused_before_deleting_current_chunks(tmp_path):
     db, settings, queue, client = _build_client(tmp_path)
     runtime = RuntimeService(db, settings=settings, runtime_queue=queue)
-    _execute(client, _sync_payload(), idempotency_key='initial-sync')
-    runtime.process_next_queued_run(timeout_seconds=0)
+    _history(db, settings)
     with get_session(db) as session:
         ids = list(session.scalars(select(SiteKnowledgeChunk.id)))
         assert ids

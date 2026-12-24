@@ -9,7 +9,10 @@ from sqlalchemy import inspect, select
 from app.core.config import Settings
 from app.core.db import dispose_engine, get_session, init_schema
 from app.core.models import Account, Site, SiteKnowledgeChunk, SiteKnowledgeDocument
+from app.domain.site_knowledge.backends import SiteKnowledgeBackendError
+from app.domain.site_knowledge.contracts import SiteKnowledgeContractViolation
 from app.domain.site_knowledge.service import SiteKnowledgeService
+from tests.knowledge_fixtures import article_change
 
 
 def _document(post_id: int, text: str = "Original public content.") -> dict[str, Any]:
@@ -65,9 +68,10 @@ def service(tmp_path: Any) -> Iterator[SiteKnowledgeService]:
                 account_id="account",
                 account_vector_document_limit=2,
             )
-            value.sync(
-                site_id="site", input_payload=_payload([_document(1), _document(2)]), run_id="seed"
-            )
+            value.article_index = "site"
+            for post_id in (1, 2):
+                value.sync(site_id="site", input_payload=article_change(_document(post_id)),
+                           run_id=f"seed-{post_id}")
             session.commit()
             yield value
     finally:
@@ -80,9 +84,8 @@ def test_empty_or_invalid_refresh_keeps_existing_rows(
     documents: list[Any],
 ) -> None:
     before = _snapshot(service)
-    result = service.sync(site_id="site", input_payload=_payload(documents), run_id="invalid")
-    service.repository.session.commit()
-    assert result["sync"]["deleted_entries"] == 0
+    with pytest.raises((SiteKnowledgeBackendError, SiteKnowledgeContractViolation)):
+        service.sync(site_id="site", input_payload=_payload(documents), run_id="invalid")
     assert _snapshot(service) == before
 
 
@@ -91,18 +94,12 @@ def test_full_or_downgraded_account_refreshes_existing_without_deleting_omitted_
 ) -> None:
     service.account_vector_document_limit = 1  # Existing two rows already exceed the new plan.
     original_second = [row for row in _snapshot(service) if row["post_id"] == 2]
-    result = service.sync(
-        site_id="site",
-        input_payload=_payload(
-            [
-                _document(1, "Updated article text."),
-                _document(3, "New article text."),
-            ]
-        ),
-        run_id="limited",
-    )
-    service.repository.session.commit()
+    result = service.sync(site_id="site", run_id="edit",
+                          input_payload=article_change(_document(1, "Updated article text."), 2))
     assert result["sync"]["indexed_documents"] == 1
+    result = service.sync(site_id="site", run_id="limited",
+                          input_payload=article_change(_document(3, "New article text.")))
+    service.repository.session.commit()
     assert result["sync"]["skipped_due_to_quota"] == 1
     assert result["sync"]["deleted_entries"] == 0
     assert [row for row in _snapshot(service) if row["post_id"] == 2] == original_second
@@ -135,13 +132,15 @@ def test_failed_replacement_keeps_old_chunks_even_when_progress_is_committed(
         monkeypatch.setattr(service, "_build_chunks", fail)
     if failure == "empty_chunks":
         result = service.sync(
-            site_id="site", input_payload=_payload([_document(1, "Changed")]), run_id="failed"
+            site_id="site", input_payload=article_change(_document(1, "Changed"), 2),
+            run_id="failed"
         )
         assert result["sync"]["failed_documents"] == 1
     else:
         with pytest.raises(RuntimeError):
             service.sync(
-                site_id="site", input_payload=_payload([_document(1, "Changed")]), run_id="failed"
+                site_id="site", input_payload=article_change(_document(1, "Changed"), 2),
+                run_id="failed"
             )
     service.repository.session.commit()
     assert _snapshot(service) == before
@@ -150,22 +149,18 @@ def test_failed_replacement_keeps_old_chunks_even_when_progress_is_committed(
 def test_run_limit_keeps_unprocessed_existing_source(service: SiteKnowledgeService) -> None:
     service.settings.site_knowledge_max_sync_documents_per_run = 1
     original_second = [row for row in _snapshot(service) if row["post_id"] == 2]
-    result = service.sync(
-        site_id="site",
-        input_payload=_payload(
-            [
-                _document(1, "Changed one"),
-                _document(2, "Changed two"),
-            ]
-        ),
-        run_id="bounded",
-    )
-    assert result["sync"]["indexed_documents"] == 1
-    assert result["sync"]["skipped_due_to_quota"] == 1
+    batch = article_change(_document(1, "Changed one"))
+    batch["documents"].extend(article_change(_document(2, "Changed two"))["documents"])
+    batch["post_ids"].append(2)
+    before = _snapshot(service)
+    with pytest.raises(SiteKnowledgeBackendError):
+        service.sync(site_id="site", input_payload=batch, run_id="bounded")
+    assert _snapshot(service) == before
     assert [row for row in _snapshot(service) if row["post_id"] == 2] == original_second
 
 
 def test_explicit_delete_still_withdraws_selected_index(service: SiteKnowledgeService) -> None:
+    service.article_index = ""
     result = service.sync(
         site_id="site",
         input_payload={
@@ -196,7 +191,8 @@ def test_vector_refresh_upserts_before_scoped_obsolete_tail_cleanup(
     backend.collection = "local-fixture"
     service.vector_backend = backend
     result = service.sync(
-        site_id="site", input_payload=_payload([_document(1, "Replacement")]), run_id="replace"
+        site_id="site", input_payload=article_change(_document(1, "Replacement"), 2),
+        run_id="replace"
     )
     assert result["sync"]["indexed_documents"] == 1
     assert [kind for kind, _ in events] == ["upsert", "delete"]
@@ -232,7 +228,7 @@ def test_vector_upsert_failure_does_not_delete_old_source(
     with pytest.raises(SiteKnowledgeBackendError):
         service.sync(
             site_id="site",
-            input_payload=_payload([_document(1, "Replacement")]),
+            input_payload=article_change(_document(1, "Replacement"), 2),
             run_id="failed-vector",
         )
     service.repository.session.commit()
@@ -243,17 +239,15 @@ def test_explicit_refresh_withdrawal_survives_mixed_quota_skips(
     service: SiteKnowledgeService,
 ) -> None:
     service.account_vector_document_limit = 1
-    result = service.sync(
-        site_id="site",
-        input_payload=_payload(
-            [_document(2, "Updated retained source"), _document(3)],
-            withdrawn_post_ids=[1],
-        ),
-        run_id="withdrawal",
-    )
+    withdraw = dict(article_change(_document(1), 2), documents=[], withdrawn_post_ids=[1])
+    result = service.sync(site_id="site", input_payload=withdraw, run_id="withdrawal")
     assert result["sync"]["deleted_entries"] == 2
-    assert result["sync"]["skipped_due_to_quota"] == 1
+    result = service.sync(site_id="site", run_id="edit",
+                          input_payload=article_change(_document(2, "Updated retained source"), 2))
     assert result["sync"]["indexed_documents"] == 1
+    result = service.sync(site_id="site", run_id="limited",
+                          input_payload=article_change(_document(3)))
+    assert result["sync"]["skipped_due_to_quota"] == 1
     assert not service.repository.document_exists(site_id="site", source_type="post", source_id=1)
     assert service.repository.document_exists(site_id="site", source_type="post", source_id=2)
 
@@ -263,10 +257,9 @@ def test_invalid_explicit_withdrawal_cannot_change_index(
     service: SiteKnowledgeService,
     withdrawal: Any,
 ) -> None:
-    from app.domain.site_knowledge.contracts import SiteKnowledgeContractViolation
 
     before = _snapshot(service)
-    with pytest.raises(SiteKnowledgeContractViolation):
+    with pytest.raises((SiteKnowledgeContractViolation, SiteKnowledgeBackendError)):
         service.sync(
             site_id="site",
             input_payload=_payload([], withdrawn_post_ids=withdrawal),
@@ -278,10 +271,9 @@ def test_invalid_explicit_withdrawal_cannot_change_index(
 def test_delivery_withdrawal_conflict_rejected_before_any_cleanup(
     service: SiteKnowledgeService,
 ) -> None:
-    from app.domain.site_knowledge.contracts import SiteKnowledgeContractViolation
 
     before = _snapshot(service)
-    with pytest.raises(SiteKnowledgeContractViolation):
+    with pytest.raises((SiteKnowledgeContractViolation, SiteKnowledgeBackendError)):
         service.sync(
             site_id="site",
             input_payload=_payload([_document(1)], withdrawn_post_ids=[1, 2]),
@@ -293,6 +285,7 @@ def test_delivery_withdrawal_conflict_rejected_before_any_cleanup(
 def test_comment_withdrawal_uses_exact_type_without_touching_same_id_post(
     service: SiteKnowledgeService,
 ) -> None:
+    service.article_index = ""
     service.repository.session.add(SiteKnowledgeDocument(
         site_id="site", source_type="comment", source_id=1, post_id=2, parent_post_id=2,
         post_type="comment", post_status="publish", title="Historical", url="", content_hash="old",
@@ -314,10 +307,9 @@ def test_comment_withdrawal_uses_exact_type_without_touching_same_id_post(
 
 @pytest.mark.parametrize("mode", ["delete", "rebuild"])
 def test_withdrawal_markers_are_refresh_only(service: SiteKnowledgeService, mode: str) -> None:
-    from app.domain.site_knowledge.contracts import SiteKnowledgeContractViolation
 
     before = _snapshot(service)
-    with pytest.raises(SiteKnowledgeContractViolation):
+    with pytest.raises((SiteKnowledgeContractViolation, SiteKnowledgeBackendError)):
         service.sync(
             site_id="site",
             input_payload=_payload([], sync_mode=mode, withdrawn_post_ids=[1]),
@@ -327,10 +319,9 @@ def test_withdrawal_markers_are_refresh_only(service: SiteKnowledgeService, mode
 
 
 def test_parent_withdrawal_and_child_delivery_conflict(service: SiteKnowledgeService) -> None:
-    from app.domain.site_knowledge.contracts import SiteKnowledgeContractViolation
 
     before = _snapshot(service)
-    with pytest.raises(SiteKnowledgeContractViolation):
+    with pytest.raises((SiteKnowledgeContractViolation, SiteKnowledgeBackendError)):
         service.sync(
             site_id="site",
             input_payload=_payload(
@@ -355,7 +346,7 @@ def test_chunk_capacity_rejection_preserves_old_source(service: SiteKnowledgeSer
     before = _snapshot(service)
     result = service.sync(
         site_id="site",
-        input_payload=_payload([_document(1, "Longer replacement. " * 400)]),
+        input_payload=article_change(_document(1, "Longer replacement. " * 400), 2),
         run_id="chunk-limit",
     )
     assert result["sync"]["skipped_due_to_quota"] == 1
