@@ -45,3 +45,21 @@ Addon `class-cloud-runtime-client.php` 签名 → WP edge Nginx 精确 POST `/v1
 在 P1 `7f8757cf` 基础上，仍由 `workspace()` 核实站点、只读操作、原有限制。存在 `X-Npcink-Workspace-Proof` 时，仅接受开发站按本次授权代次派生的密钥对原 P1 摘要计算的 HMAC-SHA256；缺失配对文件 `/run/wp119-daily.key`、内容变化或证明无效即拒绝，不消费临时许可。无此头仍走 P1。Cloud 继续独立验证签名、重放与费用；MCP 复用文章检索，不走文本许可。无新增 Cloud 接口、账本或数据库迁移。Node 145 项及 119 隔离 njs 通过，切换前验证完成。关闭先撤 WP 授权再移除本次配对；仅在现有文件仍为候选且无其他会话写入时从 `workspace-p2-edge-1224/before.js` 恢复并复验。配对丢失须复核，不能自动重发。
 
 2026-12-24 119 切换回执：edge `9512643c`，已授权管理员的 Workspace REST 新会话完成，3 次文本和 2 次检索；MCP stdio 1 次检索。六次运行已核销，共 ¥0.01023363。详见 Toolbox `docs/platform/workspace-knowledge-p1.md`。未发生产。
+
+## 119 开发网关职责与退出条件（2026-12-24，变更前归档）
+
+开发环境复用正式业务链路。例外必须说明真实风险、已有保护的缺口、责任方及退出条件；不按标题、摘要、提示词或测试题加分支。试点通过不等于日常授权，未知操作默认拒绝。权限不同可以共用数据与校验，不能共用许可。
+
+**基线与复现**：`01a7519f` 已有单知识库，但不含 Workspace `6c61e589`。合并两者的恢复点 `4b0bc983` 与 119 挂载 `6e32bd68` 逐字相同，原 212 项通过。Addon `class-cloud-wordpress-ai-text-model.php` → `normalize_wordpress_ai_connector_request` → 签名 POST `/v1/runtime/execute` → `articles.js` → Cloud。原网关只认 `wp_ai_workspace_` + `workspace_readonly`；标准 `wp_ai_connector_` + `text_generation` 必拒。Addon `decode_response` 在识别 HTTP 错误前先解析 JSON，非空 HTML 拒绝会变成本地 502。计划将本层拒绝改为固定 JSON 403，不猜 Cloud 的报错，不记录明文。
+
+| 范围 | 责任及去留 |
+|---|---|
+| 状态、已受理回执 | 保留签名、站点和原查询范围。未知结果不重投。网关 GET 白名单只有原文章和来源回执，不借机放开任意运行读取。 |
+| 文章与媒体 | 保留独立读写授权、撤回、单项范围和数据分级。搜索可能付费。Cloud 无法代证 WP 匿名可见性、管理员首次建库许可或共享机影响；不删这些保护。 |
+| Smart Ask 合成选择器、文章审阅 | 前者只规范化特定合成引用，后者绑定原始字节；不兼容，保留各自范围。普通站点诊断仍非该选择器，不借许可。只有替代入口覆盖原调用者、窗口关闭且无在途才退出旧脚本。 |
+| Workspace / MCP | Workspace 保留独立常态证明和原单次许可，坏证明不得降级；MCP 走已有文章路径。只提取共用的站点、签名信封、超时、载荷限制和摘要算法，授权相互隔离。 |
+| 标准文本 | 原生 Ability 负责标题与摘要，Cloud `validate_standard_text_request` 负责文本、schema 与模型字段；网关只收受限内联文本，按已批准幂等键和原字节一次消费。拒绝未知授权、其他站点、工具、批量、PII、额外策略和写入；不自动给在线流量签发。 |
+
+Cloud `contract_validation.py` 核实站点和执行范围，`wordpress_ai_connector/runtime.py` 用托管配置覆盖请求重试与备用。一次许可不等于一次模型调用。119 `e4024b46` 只读快照：短文本一个 Flash Responses 槽，max_retries=0、allow_fallback=false，输入/输出 2/8 元每百万 token。发放前在同一锁内复核路由、限价、余额、实际数据范围及在途回执；无法保证单次或金额即停。日/月供应商预算不是站点额度，不另造钱包，不改共享限额。普通文本 Addon 默认 result_only、86400 秒，非 no_store；未经确认不外发私人稿件。
+
+**计划与回退**：正例用 Addon 原生信封，反例覆盖篡改、未授权、超时、过期、重复、混用证明、跨站、错误响应；回归知识库、媒体、选择器、审阅、Workspace。共享切换另核锁、版本、原件备份、临时许可及配对、nginx 检查与原用户路径；仅在目标摘要匹配时原位恢复切换前原件，复验，不回滚 Cloud 数据或覆盖并行工作。仅真实遗漏、费用或权限缺口重开，不移除仍有消费者的机制。
