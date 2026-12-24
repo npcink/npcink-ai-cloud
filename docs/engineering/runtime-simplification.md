@@ -551,3 +551,7 @@ Ruff/mypy 通过。三仓 `article-review-cross-repo-contract.py --extended` 六
 基线 feed5fcb。`ArticleEmbeddingGrant.refresh_ids → permits_refresh → RuntimeService → provider_budget` 允许未绑定 reader 的临时授权按任意数量的文章 ID 写入站点本身。仓库运行代码只有 `_reader` 创建受管授权，白名单仅剩模拟试点和历史导入测试；WordPress 已按变更版本投递。移除白名单与非受管写权限，不让旧授权绕开版本锁及清单，保留只读索引授权、签名回执与价格复核。首建及容量测试改用受管单篇，跨篇交换先收缩再增长，不再测试不存在的批量提交成功。验证旧批次不入队、撤权/变价/换密钥、额度、相同正文复用、检索和投影；按本组 Git 恢复，不删数据或补跑；仅当正式单篇投递存在真实业务阻塞才重开。
 
 结果：已移除 refresh_ids、非受管授权投递和旧的批量成功夹具。实际受管签名 API 与 worker、模拟提供方套件 89 通过（旧非投影元数据模式不再是成功场景），PHP 文章/页面配对 2 通过，Ruff 与应用 mypy 通过。未运行真实模型、未部署。
+
+### 2026-12-24 无绑定站点同样禁止普通正文写入（实施前）
+
+基线 a3a10b58。旧 `rejects_parallel_write` 在未找到 reader 时放行普通 `documents` 和 `withdrawn_post_ids`，`runtime/data_guard._public_projection` 还为其单独识别正文与摘要。Cloud 运行代码中只有 RuntimeService 建立 SiteKnowledgeService；识图专用 sync 明确使用 media_items。Addon b1818a6 和 Toolbox 4c001c08 无普通正文生产者；普通写的剩余调用来自旧测试。取消按绑定有无切换正文准入及第二套正文豁免。签名与 worker 均只允许受管版本化单篇正文，保留现有独立的图片读写、历史证据及精确清理/回执；不借正文权限买图片。保留旧行但不补录。按真实用途把旧测试区分为拒绝测试、单篇交付测试与离线预置历史数据的读取测试，不用测试环境开关绕过权限。核对所有签名、费用、同号、容量、读取、错误及媒体回归。出现不兼容时停发，恢复本组 Git；无已验证消费方不得恢复通用文章写入。
