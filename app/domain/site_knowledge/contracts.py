@@ -92,17 +92,34 @@ class SiteKnowledgeContractViolation(ValueError):
         self.message = message
 
 
-def reject_comment_delivery(payload: dict[str, Any]) -> None:
+def validate_delivery_sources(payload: dict[str, Any]) -> None:
+    if payload.get("comments"):
+        raise SiteKnowledgeContractViolation(
+            "site_knowledge.scope_invalid", "Comment delivery is retired"
+        )
     for field in ("documents", "media_items"):
-        items = payload.get(field)
-        if payload.get("comments") or (isinstance(items, list) and any(
-            isinstance(doc, dict) and (looks_like_comment_document(doc)
-                or doc.get("source_type") == "comment" or doc.get("post_type") == "comment")
-            for doc in items
-        )):
-            raise SiteKnowledgeContractViolation(
-                "site_knowledge.scope_invalid", "Comment delivery is retired"
-            )
+        items = payload.get(field, [])
+        if not isinstance(items, list):
+            raise SiteKnowledgeContractViolation("site_knowledge.scope_invalid", "Expected list")
+        for doc in items:
+            if not isinstance(doc, dict):
+                raise SiteKnowledgeContractViolation(
+                    "site_knowledge.scope_invalid", "Expected source object"
+                )
+            if (looks_like_comment_document(doc) or doc.get("source_type") == "comment"
+                    or doc.get("post_type") == "comment"):
+                raise SiteKnowledgeContractViolation(
+                    "site_knowledge.scope_invalid", "Comment delivery is retired"
+                )
+            if field == "media_items" and (
+                type(doc.get("attachment_id")) is not int or not 0 < doc["attachment_id"] < 2**63
+                or doc.get("source_type", "media") != "media"
+                or doc.get("post_type", "attachment") != "attachment"
+                or {"post_id", "content_excerpt", "delivery_evidence"}.intersection(doc)
+            ):
+                raise SiteKnowledgeContractViolation(
+                    "site_knowledge.scope_invalid", "Expected attachment identity"
+                )
 
 
 def reject_comment_search(filters: Any) -> None:
@@ -153,7 +170,7 @@ def validate_site_knowledge_runtime_contract(
     if ability_name == SITE_KNOWLEDGE_SYNC_ABILITY and "index_surface" not in input_payload:
         from app.domain.site_knowledge.delivery_evidence import PUBLIC_TEXT_V3
 
-        reject_comment_delivery(input_payload)
+        validate_delivery_sources(input_payload)
         documents = input_payload.get("documents")
         for doc in documents if isinstance(documents, list) else ():
             evidence = doc.get("delivery_evidence") if isinstance(doc, dict) else None

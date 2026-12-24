@@ -70,10 +70,10 @@ from app.domain.site_knowledge.contracts import (
     normalize_media_source_page,
     normalize_source_items,
     normalize_source_passages,
-    reject_comment_delivery,
     reject_comment_search,
     valid_article_change,
     valid_projected_text,
+    validate_delivery_sources,
     validate_site_knowledge_runtime_contract,
 )
 from app.domain.site_knowledge.delivery_evidence import PUBLIC_TEXT_V3, normalize_delivery_evidence
@@ -260,7 +260,7 @@ class SiteKnowledgeService:
         input_payload: dict[str, Any],
         run_id: str,
     ) -> dict[str, Any]:
-        reject_comment_delivery(input_payload)
+        validate_delivery_sources(input_payload)
         self._reset_embedding_attempts(run_id)
         sync_mode = str(input_payload.get("sync_mode") or "refresh").strip().lower()
         source_items = normalize_source_items(
@@ -2328,10 +2328,7 @@ def _normalize_public_document(document: dict[str, Any]) -> dict[str, object] | 
 
 
 def _normalize_public_media(document: dict[str, Any]) -> dict[str, object] | None:
-    attachment_id = _coerce_int(
-        document.get("attachment_id") or document.get("post_id"),
-        default=0,
-    )
+    attachment_id = _coerce_int(document.get("attachment_id"), default=0)
     mime_type = str(document.get("mime_type") or "").strip().lower()
     if attachment_id <= 0 or not mime_type.startswith("image/"):
         return None

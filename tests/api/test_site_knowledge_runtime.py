@@ -2657,6 +2657,23 @@ def test_comment_search_never_expands_to_default_text(tmp_path: Path, field: str
     assert worker.process_next_queued_run(timeout_seconds=0) is None
 
 
+@pytest.mark.parametrize("item", [
+    {"post_id": 123, "post_type": "post", "post_status": "publish", "content_excerpt": "body"},
+    {"attachment_id": True}, {"attachment_id": 123, "post_type": "page"},
+    {"attachment_id": 123, "content_excerpt": "body"}, {"attachment_id": "123"},
+])
+def test_media_field_never_accepts_text_or_ambiguous_ids(tmp_path: Path, item: dict) -> None:
+    url, settings, queue, client = _build_client(tmp_path)
+    payload = _sync_payload()
+    payload["input"].pop("documents")
+    payload["input"]["media_items"] = [item]
+    response = _execute(client, payload, idempotency_key="invalid-media")
+    assert response["status_code"] == 400
+    assert response["json"]["error_code"] == "site_knowledge.scope_invalid"
+    worker = RuntimeService(url, settings=settings, providers={}, runtime_queue=queue)
+    assert worker.process_next_queued_run(timeout_seconds=0) is None
+
+
 @pytest.mark.parametrize("field", ["comments", "documents", "media_items"])
 def test_comments_cannot_be_reintroduced_through_another_field(tmp_path: Path, field: str) -> None:
     url, settings, queue, client = _build_client(tmp_path)

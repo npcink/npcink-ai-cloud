@@ -543,3 +543,5 @@ Ruff/mypy 通过。三仓 `article-review-cross-repo-contract.py --extended` 六
 ### 2026-12-24 去掉媒体字段的正文回退（实施前）
 
 60491fbd：sync 将 documents 和 media_items 拼起来猜类型，未绑定站点能把文章放在媒体列表送入正文处理；_normalize_public_media 还允许用 post_id 冒充附件。Addon change-bridge 与 Cloud 识图均明确发送正整数 attachment_id。取消这种回退，准入与直接 worker 校验媒体身份，拒绝混入正文；保留正式图片、同 ID 隔离、识图及已有撤回。验证伪装、真实媒体、额度与存量保护。回退用前述 Git 点，只有实际合法消费者给出新的身份契约才重开。
+
+验证：站点知识库领域与签名 API 套件 411 通过、1 跳过。五类伪装均在入队前拒绝，合法的图片、识图与额度路径通过。未部署。
