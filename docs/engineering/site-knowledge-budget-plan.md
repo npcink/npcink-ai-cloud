@@ -159,3 +159,7 @@
 **本地候选验证（归档 716da95d 后）**：旧 reader 不获生产权限，受管设置须显式 deployment=production 和 retrieval=postgres_json。增量 incremental 与后台文章检索 native_search 严格分开，生产不借用引用、页面上传、问答、试点 Milvus 或重排权限。原 site_knowledge_status.v1 的 include_coverage 响应增加 article_delivery（site_id、environment、enabled、native_search），仅表示已配置的资格，不是付费凭据；接收及 worker 仍复核。没有自动创建客户站的 reader 或索引。
 
 使用测试库和模拟供应商按 production 条件验证：不匹配的站点、旧试点和开发 Milvus 不放行；文章新增 1 次模拟调用，未授予搜索时 0，单独授权后搜索 1 次，撤销搜索后 0；文章撤回及排队后撤权 0 次。Cloud 文章、知识库、媒体与席位四组 251 通过、3 项私有 PostgreSQL socket 缺失跳过。Ruff、四个应用文件 mypy 通过。另有 Cloud 状态 → PHP Addon → 签名测试客户端 → worker 1 例通过。非生产服务器实测，未部署、无真实费用。Toolbox 入口与 Workspace d0ab0cc7 重叠，未接入；原生媒体仍依赖受信宿主清单，不能套用文章权限。不得直接替换 119 网关。
+
+### 2026-12-24 新站自动绑定（实施前，基线 0b91e304）
+
+`consume_wordpress_addon_connection` 已锁账户、检查订阅、创建站点和验证席位；`_configured_reader` 只读，现无正式新站写入方。仅在 production 新站激活成功的同一事务创建无密钥、无成员、无席位的空派生 Site 和原 reader。复用 ServiceSetting 保存服务方对新站的明确投递策略、同一供应商账户修订、探针与报价；不从其他站复制，不自动启用搜索，WP 不传授权。缺失或无效不影响连接，不迁移旧站、转移站、已停用授权或历史数据。禁用共享报价后不得继续付费，仍保留原撤回与回执。验证新站、重复、禁用、归属、席位、模拟费用和撤回。回退先停新绑定和付费，核对在途再回退，保留存量分区和撤回能力；不启用现场设置、不触发首建。只有新证据证明旧站迁移安全时再扩围。
