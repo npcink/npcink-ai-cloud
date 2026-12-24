@@ -656,6 +656,7 @@ class RuntimeService:
                     and self.settings.site_knowledge_vector_backend == "postgres_json"
                     and (digest := self._answer_query(connector_envelope))
                     and (reader := _configured_for_change(session, request.site_id))
+                    and reader.available_in(self.settings.environment)
                     and reader.site_answer and (price := reader.quote(session, request.site_id))):
                 merged_policy[ARTICLE_SPACE] = reader.binding
                 merged_policy[ANSWER_QUERY] = digest
@@ -781,6 +782,13 @@ class RuntimeService:
                 request_fingerprint=request_fingerprint,
             )
             media = "media_surface" in request.input_payload
+            if (not media and existing is None
+                    and request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
+                    and (request.input_payload.get("media_items") or any(
+                        item.get("source_type") == "media"
+                        for item in request.input_payload.get("source_items", [])
+                    )) and native_media.managed_media(session, request.site_id)):
+                raise RuntimeErrorBase(403, "site_knowledge.scope_invalid", "Use scoped media")
             if media:
                 media_pin = native_media.admit_media(
                     session, self.settings, request,
@@ -811,7 +819,8 @@ class RuntimeService:
             if (vl is not None and vl.site_id == request.site_id
                     and (change or request.ability_name == SITE_KNOWLEDGE_SEARCH_ABILITY)):
                 sync = request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
-                if (self.settings.environment not in {"development", "test"}
+                if (not vl.allows_surface(self.settings.environment, change=change,
+                                          payload=request.input_payload)
                         or self.settings.site_knowledge_vector_backend != "postgres_json"
                         or request.data_classification != "public_site_content"
                         or request.storage_mode != RUNTIME_STORAGE_MODE_RESULT_ONLY
@@ -3137,7 +3146,7 @@ class RuntimeService:
             if run.cancel_requested_at is not None:
                 self.run_lifecycle_service.cancel_run_durably(repository=repository, run=run)
                 return
-            result = native_media.media_result(repository.session, run, payload, ids)
+            result = native_media.media_result(repository.session, run, payload, ids, settings)
         except (ProviderExecutionError, ArtifactInputError) as error:
             self.run_lifecycle_service.fail_run(
                 repository, run, error_code=error.error_code,
@@ -3225,7 +3234,8 @@ class RuntimeService:
                 )
             if ARTICLE_SPACE in article_policy:
                 withdrawing = change and bool(payload["withdrawn_post_ids"])
-                if (vl is None or self.settings.environment not in {"development", "test"}
+                if (vl is None or not vl.allows_surface(
+                        self.settings.environment, change=change, payload=payload)
                         or article_policy[ARTICLE_SPACE] != vl.binding
                         or (is_sync and not vl.permits_refresh(payload))
                         or (not withdrawing and (
@@ -4922,7 +4932,8 @@ class RuntimeService:
         executor = None
         if ANSWER_QUERY in policy:
             reader = _configured_for_change(repository.session, run.site_id)
-            if (not reader or not reader.site_answer or reader.binding != policy.get(ARTICLE_SPACE)
+            if (not reader or not reader.available_in(self.settings.environment)
+                    or not reader.site_answer or reader.binding != policy.get(ARTICLE_SPACE)
                     or self.settings.environment not in {"development", "test"}
                     or not policy[ANSWER_QUERY] or policy[ANSWER_QUERY] != self._answer_query(
                         connector_envelope)
