@@ -545,3 +545,7 @@ Ruff/mypy 通过。三仓 `article-review-cross-repo-contract.py --extended` 六
 60491fbd：sync 将 documents 和 media_items 拼起来猜类型，未绑定站点能把文章放在媒体列表送入正文处理；_normalize_public_media 还允许用 post_id 冒充附件。Addon change-bridge 与 Cloud 识图均明确发送正整数 attachment_id。取消这种回退，准入与直接 worker 校验媒体身份，拒绝混入正文；保留正式图片、同 ID 隔离、识图及已有撤回。验证伪装、真实媒体、额度与存量保护。回退用前述 Git 点，只有实际合法消费者给出新的身份契约才重开。
 
 验证：站点知识库领域与签名 API 套件 411 通过、1 跳过。五类伪装均在入队前拒绝，合法的图片、识图与额度路径通过。未部署。
+
+### 2026-12-24 退役历史文章 ID 白名单写入（实施前）
+
+基线 feed5fcb。`ArticleEmbeddingGrant.refresh_ids → permits_refresh → RuntimeService → provider_budget` 允许未绑定 reader 的临时授权按任意数量的文章 ID 写入站点本身。仓库运行代码只有 `_reader` 创建受管授权，白名单仅剩模拟试点和历史导入测试；WordPress 已按变更版本投递。移除白名单与非受管写权限，不让旧授权绕开版本锁及清单，保留只读索引授权、签名回执与价格复核。首建及容量测试改用受管单篇，跨篇交换先收缩再增长，不再测试不存在的批量提交成功。验证旧批次不入队、撤权/变价/换密钥、额度、相同正文复用、检索和投影；按本组 Git 恢复，不删数据或补跑；仅当正式单篇投递存在真实业务阻塞才重开。
