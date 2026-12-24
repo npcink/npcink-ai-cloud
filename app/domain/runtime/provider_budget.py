@@ -506,8 +506,11 @@ class ProviderBudgetService:
                            sync=run.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
                        ) != quote):
             raise self._native_budget_error("article embedding authorization changed")
-        if (shared and self.article_grant and self.article_grant.managed
-                and run.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY):
+        if shared and run.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY:
+            if not self.article_grant or not self.article_grant.managed or not (
+                self.article_grant.incremental
+            ):
+                raise self._native_budget_error("managed article change required")
             # Match revision admission: account before the index site fence.
             self._lock_credit_account(session, run)
             change = article_policy.get("article_revision")

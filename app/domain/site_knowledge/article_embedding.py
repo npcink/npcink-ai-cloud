@@ -1,8 +1,8 @@
-"""Trusted, site-specific text-only VL pilot. Never deserialize from a WP request."""
+"""Site-scoped text embedding grants. Never deserialize from a WP request."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import KW_ONLY, dataclass, field
 from functools import lru_cache
 from hashlib import sha256
 
@@ -50,8 +50,8 @@ class ArticleEmbeddingGrant:
     price_revision: str
     price_input: float
     max_input_tokens: int
-    refresh_ids: frozenset[int] = frozenset()
 
+    _: KW_ONLY
     read_index: str = ""
     manifest: str = ""
     managed: bool = False
@@ -139,7 +139,6 @@ class ArticleEmbeddingGrant:
             not source
             or not target
             or source is target
-            or self.refresh_ids
             or not source.account_id
             or source.account_id != target.account_id
             or source.status != "active"
@@ -164,41 +163,11 @@ class ArticleEmbeddingGrant:
         }
 
     def permits_refresh(self, payload: dict) -> bool:
-        if self.managed:
-            return (
-                self.incremental and bool(self.read_index) and valid_article_change(payload)
-                and (not payload["documents"] or payload["documents"][0]["post_type"] == "post"
-                     or self.pages)
-            )
-        docs = payload.get("documents")
         return (
-            not self.read_index
-            and payload.get("sync_mode") == "refresh"
-            and isinstance(docs, list)
-            and bool(docs)
-            and not any(
-                payload.get(k)
-                for k in (
-                    "comments",
-                    "media_items",
-                    "source_items",
-                    "withdrawn_post_ids",
-                    "withdrawn_comment_ids",
-                )
-            )
-            and all(
-                isinstance(d, dict)
-                and d.get("post_type") == "post"
-                and d.get("post_status") == "publish"
-                and type(d.get("post_id")) is int
-                and d["post_id"] > 0
-                and d["post_id"] in self.refresh_ids
-                for d in docs
-            )
-            and isinstance(payload.get("post_ids"), list)
-            and all(type(i) is int for i in payload["post_ids"])
-            and payload.get("post_ids") == [d["post_id"] for d in docs]
-            and len({d["post_id"] for d in docs}) == len(docs)
+            self.managed and self.incremental and bool(self.read_index)
+            and valid_article_change(payload)
+            and (not payload["documents"] or payload["documents"][0]["post_type"] == "post"
+                 or self.pages)
         )
 
 

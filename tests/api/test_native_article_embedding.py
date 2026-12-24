@@ -125,10 +125,76 @@ def pilot(tmp_path, monkeypatch):
             "fixture",
             0.7,
             8192,
-            frozenset({123}),
         )
     client.app.state.services.article_embedding_grant = grant
     return url, settings, queue, client, grant, sent
+
+
+def _bind(pilot):
+    from app.core.models import Site
+    from app.domain.site_knowledge.article_embedding import configured_reader, reader_key
+
+    url, _, _, client, grant, _ = pilot
+    client.app.state.services.article_embedding_grant = None
+    with get_session(url) as session:
+        source = session.get(Site, "site_alpha")
+        index = session.get(Site, "site_beta")
+        index.account_id = source.account_id
+        index.metadata_json = {"article_source_site": source.site_id, "digest": "current"}
+        session.add(ServiceSetting(
+            setting_id=reader_key(source.site_id), setting_kind="native_article_reader",
+            enabled=True, status="ready", config_json=dict(
+                site_id=source.site_id, index=index.site_id, manifest="current", incremental=True,
+                account_revision=grant.account_revision, price_revision="fixture", price_input=0.7,
+                probe_revision=VL_PROBE_REVISION,
+            ),
+        ))
+        session.commit()
+    return configured_reader(url, "site_alpha")
+
+
+def _change(doc=None, revision=1):
+    body = safe(_sync_payload())
+    doc = doc or body["input"]["documents"][0]
+    text = doc["content_excerpt"]
+    source = {key: doc[key] for key in (
+        "post_id", "post_type", "post_status", "title", "content_excerpt", "url",
+        "modified_gmt", "taxonomies",
+    )}
+    source["delivery_evidence"] = dict(
+        contract_version="site_knowledge_delivery_evidence.v1",
+        projection_version="wordpress_public_text_bytes.v3",
+        length_basis="sanitized_public_text_before_byte_limit",
+        source_bytes=len(text.encode()), source_chars=len(text), delivered_bytes=len(text.encode()),
+        delivered_chars=len(text), max_bytes=48000, truncated=False,
+    )
+    body["input"] = dict(
+        contract_version="native_article_change.v1", source_revision=revision,
+        index_surface="wordpress_native_articles_v1", sync_mode="refresh",
+        post_ids=[doc["post_id"]], withdrawn_post_ids=[], documents=[source],
+        write_posture="suggestion_only", direct_wordpress_write=False,
+        operation_source="admin_start",
+    )
+    return body
+
+
+def _seed_managed(pilot, docs):
+    from app.adapters.providers.registry import resolve_execution_provider_adapters
+    from app.domain.site_knowledge.article_embedding import reader_key
+
+    url, settings, queue, client, _, _ = pilot
+    _bind(pilot)
+    worker = RuntimeService(url, settings=settings, runtime_queue=queue,
+                            providers=resolve_execution_provider_adapters(settings))
+    for doc in docs:
+        key = f"seed-{doc['post_id']}"
+        resp = _execute(client, _change(doc), nonce=key, idempotency_key=key)
+        assert resp["status_code"] == 200, resp
+        assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+    # The read-only cases install their own binding, including negative ownership tests.
+    with get_session(url) as session:
+        session.delete(session.get(ServiceSetting, reader_key("site_alpha")))
+        session.commit()
 
 
 @pytest.mark.parametrize(
@@ -141,21 +207,22 @@ def pilot(tmp_path, monkeypatch):
         "regrant",
         "stale_adapter",
         "unfunded",
-        "wrong_ids",
+        "incremental_disabled",
     ],
 )
 def test_signed_article_vl(pilot, mode):
     from app.adapters.providers.registry import resolve_execution_provider_adapters
 
     url, settings, queue, client, grant, sent = pilot
-    seed = _execute(client, safe(_sync_payload()), idempotency_key="seed")
+    grant = _bind(pilot)
+    seed = _execute(client, _change(), idempotency_key="seed")
     assert seed["json"]["data"]["status"] == "queued", seed
     if mode == "price":
         grant = replace(grant, price_input=0)
     if mode == "revoked":
         grant = None
-    if mode == "wrong_ids":
-        grant = replace(grant, refresh_ids=frozenset())
+    if mode == "incremental_disabled":
+        grant = replace(grant, incremental=False)
     if mode == "unfunded":
         with get_session(url) as session:
             session.delete(session.get(ServiceSetting, "provider_account_spend_budget"))
@@ -180,6 +247,18 @@ def test_signed_article_vl(pilot, mode):
         runtime_queue=queue,
         article_embedding_grant=grant,
     )
+    if mode in ("revoked", "price", "regrant", "incremental_disabled"):
+        from app.domain.site_knowledge.article_embedding import reader_key
+
+        with get_session(url) as db:
+            row = db.get(ServiceSetting, reader_key("site_alpha"))
+            if not grant:
+                db.delete(row)
+            else:
+                row.config_json = dict(row.config_json, price_input=grant.price_input,
+                                       account_revision=grant.account_revision,
+                                       incremental=grant.incremental)
+            db.commit()
     if mode == "stale_adapter":
         worker.providers["siliconflow"].api_key = "obsolete-fixture"
     result = worker.process_next_queued_run(timeout_seconds=0)
@@ -219,9 +298,13 @@ def test_authorized_historical_refresh_requires_explicit_continue(pilot, monkeyp
 
     url, settings, queue, client, grant, sent = pilot
     monkeypatch.setattr(index_budget, "INITIAL", Decimal("0"))
-    payload = safe(_sync_payload())
+    grant = _bind(pilot)
+    payload = _change()
     payload["input"]["operation_source"] = source
     result = _execute(client, payload, idempotency_key="source-test")
+    if source in ("admin_rebuild", "change_bridge"):
+        assert result["status_code"] == 400 and not sent and queue.consume(0) is None
+        return
     assert result["json"]["data"]["status"] == "queued", result
     worker = RuntimeService(
         url,
@@ -252,11 +335,12 @@ def test_authorized_historical_refresh_requires_explicit_continue(pilot, monkeyp
 )
 def test_refuse_before_dispatch(pilot, fault):
     url, settings, queue, client, grant, sent = pilot
-    body = safe(_sync_payload())
+    grant = _bind(pilot)
+    body = _change()
     if fault == "draft":
         body["input"]["documents"][0]["post_status"] = "draft"
     if fault == "wrong_ids":
-        grant = replace(grant, refresh_ids=frozenset())
+        body["input"]["post_ids"] = [567]
     if fault == "extra":
         body["input"]["post_ids"].append(321)
     if fault == "fallback":
@@ -270,10 +354,11 @@ def test_refuse_before_dispatch(pilot, fault):
     if fault == "unverified":
         grant = replace(grant, account_revision="other")
     if fault == "generic":
+        grant = pilot[4]
         body = safe(_native_articles())
         del body["input"]["search_surface"]
     client.app.state.services.article_embedding_grant = grant
-    assert _execute(client, body)["status_code"] in (403, 503)
+    assert _execute(client, body)["status_code"] in (400, 403, 503)
     assert not sent and queue.consume(0) is None
     with get_session(url) as session:
         assert session.scalar(select(ProviderBudgetClaim)) is None
@@ -291,9 +376,15 @@ def test_other_embedding_space_is_not_reused(pilot):
     with get_session(url) as session:
         previous = list(session.scalars(select(SiteKnowledgeChunk.embedding_model)))
         assert previous
-    client.app.state.services.article_embedding_grant = grant
+    _bind(pilot)
+    from app.core.models import SiteKnowledgeDocument
+
+    with get_session(url) as session:
+        for model in (SiteKnowledgeDocument, SiteKnowledgeChunk):
+            session.query(model).update({"site_id": "site_beta"})
+        session.commit()
     assert _execute(client, safe(_native_articles()))["json"]["data"]["status"] == "failed"
-    seed = _execute(client, safe(_sync_payload()), idempotency_key="conflict")
+    seed = _execute(client, _change(), idempotency_key="conflict")
     assert seed["json"]["data"]["status"] == "queued"
     worker = RuntimeService(
         url,
@@ -317,7 +408,8 @@ def test_warm_vector_window_rechecks_rows_and_never_reuses_results(pilot):
     from app.domain.site_knowledge.repository import SiteKnowledgeRepository
 
     url, settings, queue, client, grant, sent = pilot
-    _execute(client, safe(_sync_payload()), idempotency_key="seed")
+    grant = _bind(pilot)
+    _execute(client, _change(), idempotency_key="seed")
     worker = RuntimeService(
         url,
         settings=settings,
@@ -347,7 +439,7 @@ def test_warm_vector_window_rechecks_rows_and_never_reuses_results(pilot):
 
             def visible():
                 return SiteKnowledgeRepository(session).list_search_chunks(
-                    site_id="site_alpha",
+                    site_id="site_beta",
                     post_types=["post"],
                     statuses=["publish"],
                     source_types=["post"],
@@ -359,21 +451,21 @@ def test_warm_vector_window_rechecks_rows_and_never_reuses_results(pilot):
             (row,) = visible()
             vector = [1.0] * 4096
             with pytest.raises(SiteKnowledgeBackendError):
-                grant.vectors.scores(session, "site_beta", [row], vector)
+                grant.vectors.scores(session, "wrong-site", [row], vector)
             row.content_hash = "changed"
             row.embedding_json = [-1.0] * 4096
             session.flush()
-            assert grant.vectors.scores(session, "site_alpha", visible(), vector)[
+            assert grant.vectors.scores(session, "site_beta", visible(), vector)[
                 row.id
             ] == pytest.approx(0)
             row.content_hash = "broken"
             row.embedding_json = [0.0]
             session.flush()
             with pytest.raises(SiteKnowledgeBackendError):
-                grant.vectors.scores(session, "site_alpha", visible(), vector)
+                grant.vectors.scores(session, "site_beta", visible(), vector)
             row.post_status = "draft"
             session.flush()
-            assert grant.vectors.scores(session, "site_alpha", visible(), vector) == {}
+            assert grant.vectors.scores(session, "site_beta", visible(), vector) == {}
             assert not grant.vectors._rows
     finally:
         event.remove(engine, "before_cursor_execute", capture)
@@ -397,19 +489,10 @@ def test_warm_vector_window_rechecks_rows_and_never_reuses_results(pilot):
     ],
 )
 def test_read_only_native_index(pilot, fault, monkeypatch):
-    from app.adapters.providers.registry import resolve_execution_provider_adapters
-    from app.core.models import Site, SiteKnowledgeChunk, SiteKnowledgeDocument
+    from app.core.models import Site
 
     url, settings, queue, client, grant, sent = pilot
-    _execute(client, safe(_sync_payload()), idempotency_key="seed")
-    worker = RuntimeService(
-        url,
-        settings=settings,
-        providers=resolve_execution_provider_adapters(settings),
-        runtime_queue=queue,
-        article_embedding_grant=grant,
-    )
-    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+    _seed_managed(pilot, _sync_payload()["input"]["documents"])
     with get_session(url) as session:
         src = session.get(Site, "site_alpha")
         dst = session.get(Site, "site_beta")
@@ -421,11 +504,9 @@ def test_read_only_native_index(pilot, fault, monkeypatch):
             "article_projection_pending": [123] if fault == "pending" else [],
             "milvus_manifest": "old" if fault == "unverified" else "current",
         }
-        for model in (SiteKnowledgeDocument, SiteKnowledgeChunk):
-            session.query(model).update({"site_id": dst.site_id})
         session.commit()
     sent.clear()
-    reader = replace(grant, read_index="site_beta", manifest="current", refresh_ids=frozenset())
+    reader = replace(grant, read_index="site_beta", manifest="current")
     client.app.state.services.article_embedding_grant = reader
     if fault in ("managed", "off", "unpriced", "revoked", "pending", "unverified", "invalid_store"):
         from app.domain.site_knowledge.article_embedding import reader_key
@@ -517,8 +598,7 @@ def test_read_only_native_index(pilot, fault, monkeypatch):
 )
 @pytest.mark.parametrize("projection", [False, True])
 def test_managed_article_top_three(pilot, mode, projection, monkeypatch):
-    from app.adapters.providers.registry import resolve_execution_provider_adapters
-    from app.core.models import Site, SiteKnowledgeChunk, SiteKnowledgeDocument
+    from app.core.models import Site, SiteKnowledgeChunk
     from app.domain.site_knowledge.article_embedding import reader_key
     from app.domain.site_knowledge.vector_profile_contract import RERANK_MODEL
 
@@ -544,25 +624,12 @@ def test_managed_article_top_three(pilot, mode, projection, monkeypatch):
         data["documents"][-1]["title"] = "雨天里空无一人的街道"
     if mode == "title_body":
         data["documents"][-1]["content_excerpt"] = "前言" + "示例" * 240 + "AI图像工具可生成封面"
-    grant = replace(grant, refresh_ids=frozenset(ids))
-    client.app.state.services.article_embedding_grant = grant
-    seeded = _execute(client, seed, idempotency_key="seed")
-    assert seeded["json"].get("data", {}).get("status") == "queued", str(seeded)[:600]
-    worker = RuntimeService(
-        url,
-        settings=settings,
-        providers=resolve_execution_provider_adapters(settings),
-        runtime_queue=queue,
-        article_embedding_grant=grant,
-    )
-    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+    _seed_managed(pilot, data["documents"])
     with get_session(url) as session:
         src = session.get(Site, "site_alpha")
         dst = session.get(Site, "site_beta")
         dst.account_id = src.account_id
         dst.metadata_json = {"article_source_site": src.site_id, "digest": "current"}
-        for model in (SiteKnowledgeDocument, SiteKnowledgeChunk):
-            session.query(model).update({"site_id": dst.site_id})
         config = dict(
             site_id=src.site_id,
             index=dst.site_id,
@@ -739,38 +806,13 @@ def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False, pages=Fal
     def enqueue(key, text="", *, status=200, fields=None, **extra):
         nonlocal revision
         revision += 1
-        body = safe(_sync_payload())
-        body["input"] = dict(
-            contract_version="native_article_change.v1",
-            source_revision=revision,
-            index_surface="wordpress_native_articles_v1",
-            sync_mode="refresh",
-            post_ids=[123],
-            withdrawn_post_ids=[] if text else [123],
-            documents=[
-                dict(
-                    post_id=123,
-                    post_type="post",
-                    post_status="publish",
-                    title="Public &amp; examples",
-                    url="https://example.test/123", modified_gmt="2026-12-23 00:00:00",
-                    taxonomies={"category": [], "post_tag": []},
-                    delivery_evidence=dict(
-                        contract_version="site_knowledge_delivery_evidence.v1",
-                        projection_version="wordpress_public_text_bytes.v3",
-                        length_basis="sanitized_public_text_before_byte_limit",
-                        source_bytes=len(text.encode()), source_chars=len(text),
-                        delivered_bytes=len(text.encode()), delivered_chars=len(text),
-                        max_bytes=48000, truncated=False,
-                    ),
-                    content_excerpt=text,
-                )
-            ]
-            if text
-            else [],
-            direct_wordpress_write=False,
-            write_posture="suggestion_only",
-        )
+        doc = dict(_sync_payload()["input"]["documents"][0], title="Public &amp; examples",
+                   url="https://example.test/123", modified_gmt="2026-12-23 00:00:00",
+                   taxonomies={"category": [], "post_tag": []}, content_excerpt=text)
+        body = _change(doc, revision)
+        del body["input"]["operation_source"]
+        if not text:
+            body["input"].update(documents=[], withdrawn_post_ids=[123])
         if fields:
             body["input"]["documents"][0].update(fields)
         body["input"].update(extra)
@@ -1338,41 +1380,48 @@ def test_remote_capacity_precedes_any_dispatch(pilot, limit):
     from app.core.models import SiteKnowledgeDocument
 
     url, settings, queue, client, grant, sent = pilot
-    payload = safe(_sync_payload())
-    data = payload["input"]
-    if limit == "single_long":
-        data["documents"][0]["content_excerpt"] = "x" * 1800
-    else:
+    grant = _bind(pilot)
+    if limit == "batch":
+        batch = _change()
+        data = batch["input"]
         data["post_ids"].append(124)
-        data["documents"].append(dict(data["documents"][0], post_id=124, title="Second"))
-    grant = replace(grant, refresh_ids=frozenset(data["post_ids"]))
-    client.app.state.services.article_embedding_grant = grant
-    setting = {
-        "documents": "site_knowledge_max_indexed_documents_per_site",
-        "batch": "site_knowledge_max_sync_documents_per_run",
-    }.get(limit, "site_knowledge_max_indexed_chunks_per_site")
+        data["documents"].append(dict(data["documents"][0], post_id=124))
+        for payload in (batch, safe(_sync_payload())):
+            key = payload["input"]["contract_version"]
+            rejected = _execute(client, payload, nonce=key, idempotency_key=key)
+            assert rejected["status_code"] in (400, 403) and not sent and queue.consume(0) is None
+        return
+    setting = ("site_knowledge_max_indexed_documents_per_site" if limit == "documents"
+               else "site_knowledge_max_indexed_chunks_per_site")
     worker = RuntimeService(
         url, settings=settings.model_copy(update={setting: 1}),
         providers=resolve_execution_provider_adapters(settings), runtime_queue=queue,
         article_embedding_grant=grant,
     )
-    for key in ("capacity-first", "capacity-retry"):
-        result = _execute(client, payload, nonce=key, idempotency_key=key)
+    doc = _sync_payload()["input"]["documents"][0]
+    if limit == "single_long":
+        doc["content_excerpt"] = "x" * 1800
+    else:
+        seeded = _execute(client, _change(doc), idempotency_key="seed")
+        assert seeded["status_code"] == 200
+        assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+        doc["post_id"] = 124
+    with get_session(url) as db:
+        models = (SiteKnowledgeDocument, ProviderBudgetClaim, ProviderCallRecord)
+        before = [db.query(model).count() for model in models]
+    calls = len(sent)
+    for rev, key in enumerate(("capacity-first", "capacity-retry"), 1):
+        result = _execute(client, _change(doc, rev), nonce=key, idempotency_key=key)
         assert result["json"]["data"]["status"] == "queued", result
         outcome = worker.process_next_queued_run(timeout_seconds=0)
-        assert outcome["status"] == "failed" and not sent, outcome
+        assert outcome["status"] == "failed" and len(sent) == calls, outcome
         with get_session(url) as db:
             run = db.get(RunRecord, outcome["run_id"])
-            assert run.error_code == (
-                "site_knowledge.refresh_incomplete" if limit == "batch"
-                else "site_knowledge.capacity_exhausted"
-            )
-            for model in (SiteKnowledgeDocument, ProviderBudgetClaim, ProviderCallRecord):
-                assert not db.query(model).count()
+            assert run.error_code == "site_knowledge.capacity_exhausted"
+            assert [db.query(model).count() for model in models] == before
 
 
-@pytest.mark.parametrize("projected", [False, True])
-def test_remote_metadata_only_republishes_without_charging(pilot, projected):
+def test_remote_metadata_only_republishes_without_charging(pilot):
     from app.adapters.providers.registry import resolve_execution_provider_adapters
     from app.core.models import SiteKnowledgeDocument
 
@@ -1381,27 +1430,16 @@ def test_remote_metadata_only_republishes_without_charging(pilot, projected):
         url, settings=settings, providers=resolve_execution_provider_adapters(settings),
         runtime_queue=queue, article_embedding_grant=grant,
     )
-    body = safe(_sync_payload())
-    doc = body["input"]["documents"][0]
-    if projected:
-        text = doc["content_excerpt"]
-        doc["delivery_evidence"] = {
-            "contract_version": "site_knowledge_delivery_evidence.v1",
-            "projection_version": "wordpress_public_text_bytes.v3",
-            "length_basis": "sanitized_public_text_before_byte_limit",
-            "source_bytes": len(text.encode()), "source_chars": len(text),
-            "delivered_bytes": len(text.encode()), "delivered_chars": len(text),
-            "max_bytes": 48000, "truncated": False,
-        }
-    for key in ("original", "link", "taxonomy", "changed"):
+    _bind(pilot)
+    doc = _sync_payload()["input"]["documents"][0]
+    for rev, key in enumerate(("original", "link", "taxonomy", "changed"), 1):
         if key == "link":
             doc["url"] = "https://example.test/updated"
         if key == "taxonomy":
             doc["taxonomies"]["category"] = ["Updated"]
-            doc["content_hash"] = "new-taxonomy"
         if key == "changed":
             doc["title"] = "Different input with same hash"
-        result = _execute(client, body, nonce=key, idempotency_key=key)
+        result = _execute(client, _change(doc, rev), nonce=key, idempotency_key=key)
         assert result["json"]["data"]["status"] == "queued", result
         outcome = worker.process_next_queued_run(timeout_seconds=0)
         assert outcome["status"] == "succeeded", outcome
@@ -1418,30 +1456,26 @@ def test_remote_capacity_counts_net_replacement_not_intermediate_peak(pilot):
     from app.core.models import SiteKnowledgeChunk
 
     url, settings, queue, client, grant, sent = pilot
-    grant = replace(grant, refresh_ids=frozenset({123, 124}))
-    client.app.state.services.article_embedding_grant = grant
+    grant = _bind(pilot)
     worker = RuntimeService(
         url, settings=settings.model_copy(update={"site_knowledge_max_indexed_chunks_per_site": 3}),
         providers=resolve_execution_provider_adapters(settings), runtime_queue=queue,
         article_embedding_grant=grant,
     )
-    for key, sizes in (("seed", (1, 1400)), ("swap", (1400, 1)), ("overflow", (1400, 1400))):
-        body = safe(_sync_payload())
-        data = body["input"]
-        data["post_ids"] = [123, 124]
-        data["documents"] = [
-            dict(data["documents"][0], post_id=i, content_excerpt="x" * size)
-            for i, size in zip(data["post_ids"], sizes, strict=True)
-        ]
-        result = _execute(client, body, nonce=key, idempotency_key=key)
+    changes = [(123, 1), (124, 1400), (124, 1), (123, 1400), (124, 1400)]
+    for rev, (post_id, size) in enumerate(changes, 1):
+        doc = dict(_sync_payload()["input"]["documents"][0], post_id=post_id,
+                   content_excerpt="x" * size)
+        key = f"change-{rev}"
+        result = _execute(client, _change(doc, rev), nonce=key, idempotency_key=key)
         assert result["json"]["data"]["status"] == "queued", result
         outcome = worker.process_next_queued_run(timeout_seconds=0)
-        assert outcome["status"] == ("failed" if key == "overflow" else "succeeded"), outcome
-        assert len(sent) == (3 if key == "seed" else 6)
+        assert outcome["status"] == ("failed" if rev == 5 else "succeeded"), outcome
+        assert len(sent) == [1, 3, 4, 6, 6][rev - 1]
         with get_session(url) as db:
-            assert db.query(SiteKnowledgeChunk).count() == 3
+            assert db.query(SiteKnowledgeChunk).count() == [1, 3, 2, 3, 3][rev - 1]
             assert db.query(SiteKnowledgeChunk).filter_by(post_id=123).count() == (
-                1 if key == "seed" else 2
+                1 if rev < 4 else 2
             )
 
 
@@ -1454,28 +1488,27 @@ def test_over_limit_contract_allows_replacement_but_not_growth(pilot, restore):
 
     url, settings, queue, client, grant, sent = pilot
     settings = settings.model_copy(update={"site_knowledge_max_indexed_chunks_per_site": 2})
-    grant = replace(grant, refresh_ids=frozenset({123, 124, 125}))
-    client.app.state.services.article_embedding_grant = grant
+    grant = _bind(pilot)
     worker = RuntimeService(
         url, settings=settings, providers=resolve_execution_provider_adapters(settings),
         runtime_queue=queue, article_embedding_grant=grant,
     )
 
-    def submit(key, ids, title, link):
-        body = safe(_sync_payload())
-        data = body["input"]
-        data["post_ids"] = ids
-        data["documents"] = [
-            dict(data["documents"][0], post_id=i, title=title, url=link) for i in ids
-        ]
-        if restore == "growth" and key != "seed":
-            data["documents"][0]["content_excerpt"] = "x" * 1800
-        result = _execute(client, body, nonce=key, idempotency_key=key)
+    revision = 0
+
+    def submit(key, post_id, title, link):
+        nonlocal revision
+        revision += 1
+        doc = dict(_sync_payload()["input"]["documents"][0], post_id=post_id, title=title, url=link)
+        if restore == "growth" and not key.startswith("seed"):
+            doc["content_excerpt"] = "x" * 1800
+        result = _execute(client, _change(doc, revision), nonce=key, idempotency_key=key)
         assert result["json"]["data"]["status"] == "queued", result
         return worker.process_next_queued_run(timeout_seconds=0)
 
     link = "https://example.test/old"
-    seed = submit("seed", [123, 124], "Original", link)
+    assert submit("seed-first", 123, "Original", link)["status"] == "succeeded"
+    seed = submit("seed", 124, "Original", link)
     assert seed["status"] == "succeeded" and len(sent) == 2
     cap = 1 if restore in ("active", "contract_full") else 2
     with get_session(url) as db:
@@ -1495,7 +1528,7 @@ def test_over_limit_contract_allows_replacement_but_not_growth(pilot, restore):
         )[1] == cap
     if restore in ("contract_full", "growth"):
         for key in ("restore", "retry"):
-            outcome = submit(key, [124], "Original", link)
+            outcome = submit(key, 124, "Original", link)
             assert outcome["status"] == "failed" and len(sent) == 2
             with get_session(url) as db:
                 assert db.get(RunRecord, outcome["run_id"]).error_code == (
@@ -1505,12 +1538,12 @@ def test_over_limit_contract_allows_replacement_but_not_growth(pilot, restore):
                 assert db.query(SiteKnowledgeDocument).filter_by(post_status="stale").count() == 1
         return
     title = "Original" if restore == "equal" else "New title"
-    assert submit("edit", [124], title, link)["status"] == "succeeded"
+    assert submit("edit", 124, title, link)["status"] == "succeeded"
     link = "https://example.test/new"
     for key in ("metadata", "repeat"):
-        assert submit(key, [124], title, link)["status"] == "succeeded"
+        assert submit(key, 124, title, link)["status"] == "succeeded"
     for key in ("insert", "retry"):
-        rejected = submit(key, [125], "Extra", link)
+        rejected = submit(key, 125, "Extra", link)
         assert rejected["status"] == "failed"
         with get_session(url) as db:
             assert db.get(RunRecord, rejected["run_id"]).error_code == (
