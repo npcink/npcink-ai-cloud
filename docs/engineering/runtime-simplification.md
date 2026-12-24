@@ -533,3 +533,7 @@ Ruff/mypy 通过。三仓 `article-review-cross-repo-contract.py --extended` 六
 `ece83f4a`：Addon `b1818a6` 已无评论采集、恢复和普通文章写入。Cloud 仍可通过 settings.site_knowledge_comments_enabled → SiteKnowledgeService.sync/_normalize_public_comment → search 维护另一种未经当前用户需求授权的来源。移除示例和部署模板的开关、评论写入和检索分支。拒绝在 documents/media_items 夹带评论，限定评论的查询不能自动扩大到正文。保留已存数据的精确存在性检查、身份冲突保护与父项撤回边界；不自动迁移、清理、重建或修改现场配置。FAQ 等仍使用公开文章证据。验证签名入口、worker、历史同 ID 隔离、混合写、媒体路径及 FAQ。若真实用户提出独立评论场景，先明确授权和删除边界；回退本组代码即可，无数据迁移。
 
 本地验证：退役实现的站点知识库、原生文章和 WordPress AI 相关套件 799 通过，1 项需 PostgreSQL 环境跳过。补充签名准入后评论专项 6 通过，覆盖两种筛选字段拒绝且不入队；Ruff 通过。未部署或修改存量。
+
+### 2026-12-24 移除无类型删除与全量重建（实施前）
+
+基线 01728c8e。SiteKnowledgeService.sync 的 delete 在没有 source_items 时按 post_ids 甚至整站删除，rebuild 先清旧索引。Addon b1818a6 仅以 source_items 撤回附件，受管正文走单 ID 变更；Toolbox 已无该写入，119 edge 同样只发精确选择器。删除上述无消费者的运行时分支，在签名入口和直接 worker 都拒绝，不删除媒体投影仍用的底层清理原语。验证空选择器、旧 ID、重建均不改数据，保留精确撤回与同号隔离。若真实调用方被阻断，暂停该调用并查明用途，必要时回退本组；不得自动重建、清库或用空清单推定撤回。
