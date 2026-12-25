@@ -63,7 +63,11 @@ def resolve_target(document: Path, raw_target: str) -> Path | None:
 
 def changed_documents(base: str | None = None) -> list[Path]:
     """Return changed or untracked Markdown documents in the current checkout."""
-    command = ["git", "diff", "--name-only", f"{base}...HEAD"] if base else ["git", "diff", "--name-only"]
+    command = (
+        ["git", "diff", "--name-only", f"{base}...HEAD"]
+        if base
+        else ["git", "diff", "--name-only"]
+    )
     paths: set[Path] = set()
     result = subprocess.run(command, cwd=ROOT, check=False, capture_output=True, text=True)
     if result.returncode == 0:
@@ -74,10 +78,14 @@ def changed_documents(base: str | None = None) -> list[Path]:
     )
     if result.returncode == 0:
         paths.update(ROOT / line.strip() for line in result.stdout.splitlines() if line.strip())
-    return sorted(path for path in paths if path.suffix == ".md" and path.is_file() and DOCS in path.parents)
+    return sorted(
+        path for path in paths if path.suffix == ".md" and path.is_file() and DOCS in path.parents
+    )
 
 
-def scan_links(documents: list[Path] | None = None) -> tuple[list[tuple[Path, str]], list[tuple[Path, str]]]:
+def scan_links(
+    documents: list[Path] | None = None,
+) -> tuple[list[tuple[Path, str]], list[tuple[Path, str]]]:
     errors: list[tuple[Path, str]] = []
     warnings: list[tuple[Path, str]] = []
     for document in sorted(DOCS.rglob("*.md")) if documents is None else documents:
@@ -109,7 +117,11 @@ def lifecycle_inventory(documents: list[Path] | None = None) -> Counter[str]:
         value = match.group(1).strip().lower()
         if value.startswith("current") or value.startswith("active"):
             category = "current"
-        elif value.startswith("history") or value.startswith("historical") or value.startswith("time-bounded"):
+        elif (
+            value.startswith("history")
+            or value.startswith("historical")
+            or value.startswith("time-bounded")
+        ):
             category = "history"
         elif value.startswith("plan"):
             category = "plan"
@@ -127,10 +139,20 @@ def lifecycle_inventory(documents: list[Path] | None = None) -> Counter[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--strict-history", action="store_true", help="fail on historical broken links too")
-    parser.add_argument("--strict-status", action="store_true", help="fail when any document lacks Status metadata")
-    parser.add_argument("--changed-only", action="store_true", help="check only changed and untracked Markdown documents")
-    parser.add_argument("--base", help="Git revision used with --changed-only, for example origin/master")
+    parser.add_argument(
+        "--strict-history", action="store_true", help="fail on historical broken links too"
+    )
+    parser.add_argument(
+        "--strict-status", action="store_true", help="fail when any document lacks Status metadata"
+    )
+    parser.add_argument(
+        "--changed-only",
+        action="store_true",
+        help="check only changed and untracked Markdown documents"
+    )
+    parser.add_argument(
+        "--base", help="Git revision used with --changed-only, for example origin/master"
+    )
     args = parser.parse_args()
 
     documents = changed_documents(args.base) if args.changed_only else None
@@ -140,9 +162,14 @@ def main() -> int:
     statuses = lifecycle_inventory(documents)
 
     for document, target in errors:
-        print(f"[error] broken current-document link: {document.relative_to(ROOT)} -> {target}", file=sys.stderr)
+        print(
+            f"[error] broken current-document link: {document.relative_to(ROOT)} -> {target}",
+            file=sys.stderr,
+        )
     for document, target in warnings:
-        print(f"[warning] broken historical-document link: {document.relative_to(ROOT)} -> {target}")
+        print(
+            f"[warning] broken historical-document link: {document.relative_to(ROOT)} -> {target}"
+        )
 
     print(
         "[info] documentation lifecycle statuses: "
