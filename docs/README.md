@@ -1,6 +1,8 @@
 # Npcink AI Cloud Documentation Index
 
-Status: active repository index.
+Status: current
+Owner: Cloud documentation
+Authority: self (navigation only)
 
 ## 当前规范、退役决策与历史证据
 
@@ -175,6 +177,7 @@ deleting the old decision history.
 - [AGENTS.md](../AGENTS.md) — tool-agnostic agent entry.
 - [engineering/definition-of-done.md](engineering/definition-of-done.md) — agent Definition of Done.
 - [engineering/phase-1-scope.md](engineering/phase-1-scope.md) — Phase 1 WP editor loop scope and pauses.
+- [engineering/wordpress-ai-current-evidence-matrix-2026-12-24.md](engineering/wordpress-ai-current-evidence-matrix-2026-12-24.md) — 跨 Cloud、Addon、Toolbox、Toolkit 的WordPress AI 历史证据快照与未验项，不代表当前部署。
 - [engineering/verification-commands.md](engineering/verification-commands.md) — real package/Make verification entry points.
 - [engineering/pr-contract.md](engineering/pr-contract.md) — PR Scope/Boundary/Verification/Risk pointer.
 - [engineering/agents-session-protocol-detail.md](engineering/agents-session-protocol-detail.md) — long session/M4/lane procedures.

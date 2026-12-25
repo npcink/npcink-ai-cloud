@@ -1,6 +1,6 @@
 # Documentation Authoring Standard v1
 
-Status: active engineering standard.
+Status: current
 
 Owner: repository engineering and AI development workflow.
 Authority: self; referenced by `AGENTS.md` for documentation changes.

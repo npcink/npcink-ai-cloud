@@ -1,6 +1,6 @@
 # Documentation Authority Map v1
 
-Status: active engineering standard.
+Status: current
 
 Owner: repository engineering and AI development workflow.
 Authority: self; referenced by `AGENTS.md` for documentation changes.
@@ -12,9 +12,8 @@ This map is a navigation layer; it does not replace the linked contracts.
 
 ## Reading rule
 
-Use the first applicable row as the current source of truth. Treat plans,
-acceptance records, closeouts, observations, and retrospectives as evidence
-unless the row explicitly names them as an active runbook or plan. When a
+Use the first applicable row as the current source of truth. Plans describe intent, not delivery. Acceptance records, closeouts,
+observations and retrospectives only establish what was checked at the time. When a
 linked record conflicts with current source or a newer decision, re-check the
 current authority and record the discrepancy instead of silently merging the
 claims.
@@ -24,7 +23,7 @@ claims.
 | Domain | Current authority | Execution / operator entry | Verification / evidence | History and pause boundary |
 | --- | --- | --- | --- | --- |
 | Phase 1 product scope | [Phase 1 Scope](engineering/phase-1-scope.md) | [Closed-loop runbook](engineering/phase-1-closed-loop-runbook-2026-10-19.md) | [WordPress AI loop checklist](wordpress-ai-loop-verification-checklist-2026-09-22.md) | [System simplification](engineering/system-simplification.md) and [paused capabilities](paused-capabilities/README.md) |
-| Runtime and provider | [Cloud Runtime Ownership](engineering/cloud-runtime-ownership-v1.md) | [Runtime simplification](engineering/runtime-simplification.md) | [Verification commands](engineering/verification-commands.md) and current task receipts | [Provider simplification](engineering/provider-simplification.md) and [runtime history](history/engineering/2026/) |
+| Runtime and provider | [Runtime decisions](engineering/runtime-simplification.md) and [Provider decisions](engineering/provider-simplification.md) | [Target ownership (plan)](engineering/cloud-runtime-ownership-v1.md) | [Verification commands](engineering/verification-commands.md) and current task receipts | [Runtime history](history/engineering/2026/) |
 | WordPress AI | [Cloud content-generation boundary](cloud-content-generation-boundary-v1.md) | [WordPress AI request path](wordpress-ai-request-path-map-v1.md) | [WordPress AI loop checklist](wordpress-ai-loop-verification-checklist-2026-09-22.md) and [standard text connector contract](wordpress-ai-standard-text-connector-contract-v1.md) | [WordPress AI history](history/engineering/2026/) and [capability pauses](reversible-feature-pauses-v1.md) |
 | Admin and Portal | [Cloud Admin visual information architecture review standard](cloud-admin-visual-information-architecture-review-standard-v1.md) | [Admin UI delivery playbook](cloud-admin-ui-review-and-delivery-playbook-v1.md) | [PC selective verification scope](frontend-pc-scope-and-selective-verification-v1.md) | [Admin history](history/admin/2026/) and [Portal history](history/portal/2026/) |
 | Commercial and entitlement | [Commercial development next stage](engineering/commercial-development-next-stage-v1.md) | [Customer trial and package policy](customer-trial-commercial-package-policy-v1.md) | [Compatibility matrix](compatibility-matrix.md) and transaction-specific receipts | [Commercial history](history/engineering/2026/) |

@@ -1,6 +1,8 @@
 # Repository Hygiene and Documentation Lifecycle Standard v1
 
-Status: active engineering standard.
+Status: current
+Owner: Cloud engineering
+Authority: self
 
 Purpose: govern the review, retirement, archival, and local cleanup of
 documentation, engineering commands, task contracts, generated state, and

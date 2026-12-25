@@ -107,10 +107,12 @@ def lifecycle_inventory(documents: list[Path] | None = None) -> Counter[str]:
             statuses["(missing)"] += 1
             continue
         value = match.group(1).strip().lower()
-        if value.startswith("active"):
-            category = "active"
-        elif value.startswith("historical") or value.startswith("time-bounded"):
-            category = "historical"
+        if value.startswith("current") or value.startswith("active"):
+            category = "current"
+        elif value.startswith("history") or value.startswith("historical") or value.startswith("time-bounded"):
+            category = "history"
+        elif value.startswith("plan"):
+            category = "plan"
         elif value.startswith("retired"):
             category = "retired"
         elif value.startswith("superseded"):
