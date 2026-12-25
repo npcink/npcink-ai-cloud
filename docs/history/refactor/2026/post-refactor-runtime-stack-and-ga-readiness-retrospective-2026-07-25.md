@@ -446,16 +446,16 @@ rollback is required.
 
 ## References
 
-- [Runtime Stack Decision History](runtime-stack-decision-history-2026-07-09.md)
+- [Runtime Stack Decision History](../../engineering/2026/runtime-stack-decision-history-2026-07-09.md)
 - [WordPress-first Cloud Runtime Refactor](../../../decisions/004-wordpress-first-cloud-runtime-refactor.md)
 - [P5-B4 Runtime Load/Soak Closeout](p5-b4-runtime-load-soak-closeout-2026-07-19.md)
 - [Post-P5 Final Integration And Production Validation Closeout](post-p5-final-integration-and-production-validation-closeout-2026-07-22.md)
-- [Provider Runtime Compatibility Development Retrospective](provider-runtime-compatibility-development-retrospective-2026-07-25.md)
-- [Provider Three-Item Closeout And Development Retrospective](provider-three-item-closeout-and-development-retrospective-2026-07-25.md)
-- [WordPress Title External Provider E2E Revalidation](wordpress-title-external-provider-e2e-revalidation-2026-07-25.md)
-- [Provider Call Ledger And Next-Stage Deferral](provider-call-ledger-and-next-stage-deferral-2026-07-25.md)
-- [Python 3.14 CVE Upstream Checkpoint](python-3-14-cve-upstream-checkpoint-2026-07-24.md)
-- [Python 3.14.6 Controlled Production Validation Risk Decision](python-3-14-6-controlled-production-validation-risk-decision-2026-07-21.md)
+- [Provider Runtime Compatibility Development Retrospective](../../engineering/2026/provider-runtime-compatibility-development-retrospective-2026-07-25.md)
+- [Provider Three-Item Closeout And Development Retrospective](../../engineering/2026/provider-three-item-closeout-and-development-retrospective-2026-07-25.md)
+- [WordPress Title External Provider E2E Revalidation](../../engineering/2026/wordpress-title-external-provider-e2e-revalidation-2026-07-25.md)
+- [Provider Call Ledger And Next-Stage Deferral](../../engineering/2026/provider-call-ledger-and-next-stage-deferral-2026-07-25.md)
+- [Python 3.14 CVE Upstream Checkpoint](../../production/2026/python-3-14-cve-upstream-checkpoint-2026-07-24.md)
+- [Python 3.14.6 Controlled Production Validation Risk Decision](../../../python-3-14-6-controlled-production-validation-risk-decision-2026-07-21.md)
 - [Development And Validation Operating Model](../../../development-validation-operating-model-v1.md)
 - [M4 Preview AI Development Standard](../../../m4-preview-ai-development-standard-v1.md)
 - [Frontend Public And Portal Release Checklist](../../../frontend-public-portal-release-checklist-v1.md)

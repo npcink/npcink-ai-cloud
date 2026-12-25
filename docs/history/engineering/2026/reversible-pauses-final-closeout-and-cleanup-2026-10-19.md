@@ -1,5 +1,7 @@
 # 可恢复暂停功能最终收口、音频播放与工作区清理 — 2026-10-19
 
+Status: historical evidence.
+
 状态：已合并到 `master`，M4 开发预览已接受；生产未部署，插件未分发。
 
 这份记录收口 `npcink-ai-cloud`、`npcink-cloud-addon` 与
@@ -143,7 +145,7 @@ M4 API、前端、代理、数据库和 Redis 健康；Alembic 为
 7. OCR、外部 Access、历史资源和非生产 M4 都要按证据状态单独标注，不能用截图、
    HTTP 200、已合并或候选分支互相替代。
 
-相关长期规范仍以 [`reversible-feature-pauses-v1.md`](../../reversible-feature-pauses-v1.md)、
+相关长期规范仍以 [`reversible-feature-pauses-v1.md`](../../../reversible-feature-pauses-v1.md)、
 M4 开发标准和单会话 worktree 生命周期文档为准；本文件是本批最终事实收口。
 
 ## 8. 下一阶段建议

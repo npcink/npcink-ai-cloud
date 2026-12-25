@@ -74,6 +74,6 @@ Result: passed and removed.
 - Production promotion: completed through PR #154.
 - Production migration and commerce tables: verified at `20260710_0058`.
 - Post-deploy backup and isolated restore: passed; see
-  [Production Backup Restore Drill - 2026-07-11](production-backup-restore-drill-2026-07-11.md).
+  [Production Backup Restore Drill - 2026-07-11](../../production/2026/production-backup-restore-drill-2026-07-11.md).
 - Real Alipay payment, Plus-to-Pro upgrade, full refund, and QQ login: deferred
   until the external provider credentials are configured.

@@ -757,6 +757,18 @@ jobs:
       - name: Verify every document is reachable from docs/README.md
         run: python3 scripts/check_doc_reachability.py
 
+      - name: Verify current documentation links and lifecycle coverage
+        run: python3 scripts/check_documentation_assets.py
+
+      - name: Verify changed documentation metadata and links
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            python3 scripts/check_documentation_assets.py --changed-only --strict-status --base "origin/${{ github.base_ref }}"
+          else
+            python3 scripts/check_documentation_assets.py --changed-only --strict-status
+          fi
+
   backend-docs:
     needs: [classify, backend-scope]
     if: (github.event_name != 'push' || github.ref != 'refs/heads/production') && needs.classify.outputs.static_terms_only != 'true' && needs.classify.outputs.docs_only == 'true' && needs['backend-scope'].outputs.requires_full_backend != '1'

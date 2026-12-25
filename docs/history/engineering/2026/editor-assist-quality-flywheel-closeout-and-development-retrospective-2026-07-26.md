@@ -696,4 +696,4 @@ events is part of the work; adding more machinery is not progress by itself.
 - [M4 Preview AI Development Standard v1](../../../m4-preview-ai-development-standard-v1.md)
 - [Cloud Runtime Reference Notes](cloud-runtime-reference-notes-2026-07.md)
 - [Project Remediation and Development Retrospective — 2026-07-25](project-remediation-and-development-retrospective-2026-07-25.md)
-- [Python 3.14.6 Controlled Production Validation Risk Decision](python-3-14-6-controlled-production-validation-risk-decision-2026-07-21.md)
+- [Python 3.14.6 Controlled Production Validation Risk Decision](../../../python-3-14-6-controlled-production-validation-risk-decision-2026-07-21.md)

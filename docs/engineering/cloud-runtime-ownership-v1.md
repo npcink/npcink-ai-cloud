@@ -1,11 +1,17 @@
 # Cloud Runtime Ownership v1
 
-Status: active planning contract for internal development; implementation
+Status: plan
+Owner: Cloud runtime
+Authority: [Runtime decisions](runtime-simplification.md)
+
+Planning contract for internal development; implementation
 migration is partial. The example below describes the target, not a wire payload accepted by the current API.
 
 ## One-sentence boundary
 
-WordPress AI / Ability defines the user task; Cloud executes a generic AI
+[选模、站点授权与 FAQ 替换边界](../wordpress-ai-request-path-map-v1.md#ai-接入取舍与验证2026-12-24)：下表描述托管路径，不要求所有 WordPress 推理经过 Cloud。
+
+WordPress AI / Ability defines the user task; when selected, Cloud executes a generic AI
 request through a hosted Provider and returns bounded runtime evidence.
 
 ## Ownership matrix

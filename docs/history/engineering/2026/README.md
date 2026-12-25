@@ -1,6 +1,9 @@
 # Engineering Development Evidence - 2026
 
-Status: historical evidence index; not contract, runtime, release, or
+Status: history
+Owner: Cloud engineering
+
+Historical evidence index; not contract, runtime, release, or
 production authority.
 
 Purpose: dated engineering development retrospectives, closeouts,
@@ -8,6 +11,7 @@ session syntheses, and stage summaries that do not belong to a more
 specific history collection. Migrated from the `docs/` root on
 2026-09-22 so dated evidence lives in the history namespace.
 
+- [Jev 类决策模型：适用场景、历史负结果与重开条件（2026-12-24）](decision-model-use-cases-2026-12-24.md)
 - [从功能清单回到实际任务：12 份历史材料的取舍（2026-12-20）](task-first-review-2026-12-20.md)
 - [PyMilvus / orjson 依赖审计修复（2026-12-11）](pymilvus-orjson-audit-remediation-2026-12-11.md)
 - [本地开发生图与 WordPress 闭环验证（2026-10-28）](development-image-wordpress-loop-2026-10-28.md)

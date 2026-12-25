@@ -1,6 +1,10 @@
 # WordPress AI 请求链路地图（含代码位置）
 
-Status: active reference map. 2026-12-15 按本地 Cloud 与 Addon `5fdbf93` 复核；修改取舍和反例查
+Status: current
+Owner: Cloud connector integration
+Authority: [入口与反馈边界](current-wordpress-ai-entry-to-feedback-flow-v1.md)
+
+链路图 2026-12-15 按本地 Cloud 与 Addon `5fdbf93` 复核；修改取舍和反例查
 [Runtime 维护记录](engineering/runtime-simplification.md)与[供应商维护记录](engineering/provider-simplification.md)。
 
 本文只做一件事：把「用户在编辑器点一下 AI 按钮，到结果回来、采用行为再回流」这条跨仓库链路
@@ -12,14 +16,41 @@ Status: active reference map. 2026-12-15 按本地 Cloud 与 Addon `5fdbf93` 复
 
 ## 一句话总览
 
-编辑器里的 AI 按钮由**官方 AI 插件**提供；Npcink Cloud Addon 不改它的界面，而是把自己
-注册成该插件的**一个 AI Provider**，请求因此落到 Npcink AI Cloud 执行，结果原路返回编辑器展示，
-用户的采用行为再作为元数据回流 Cloud。
+**先看谁提供模型，再看请求经过哪里。** 官方 AI 负责编辑任务，WordPress AI Client 选择模型。Addon 注册的是一个可选 Provider，不是所有 AI 的必经网关。下面的时序只描述选中 Npcink 的情况；生成、采用、保存和反馈要分别取证。
+
+## AI 接入取舍与验证（2026-12-24）
+
+| 用户场景 | 请求和费用归属 | 后续开发取舍 |
+| --- | --- | --- |
+| 没有模型密钥，希望连接一次就能用 | Portal 一次性授权码换取站点签名凭据（Addon `class-cloud-settings-actions.php`）。每次托管推理仍由 Cloud 校验权益、调用供应商、计量。 | 复用官方 Connectors 与现有站点授权。不向站点下发供应商主密钥。 |
+| 站点已自行连接其他模型 | 支持该模型的官方功能可直接使用对应 Connector；纯直连推理不走 Npcink Runtime，不应扣 Npcink 积分。数据交给所选服务，不等于留在本机。 | 不重建密钥和模型设置页，不把已连接当成允许转发正文或改换付费方。 |
+| Toolbox 通用文本任务 | 先查官方能力是否能完成，再查 AI Client 能否保留调用身份、数据外发、费用和结果契约。**当前 FAQ 和文章排版仍走 Addon 专用入口。** | 不为试点长期双跑；不能等价替代时保留原路，不自动换供应商。 |
+| 需要托管检索、联网搜索、图片服务等 | 这些服务仍按各自 Cloud 契约授权与计费。自带模型不授予检索权限，检索授权也不允许把结果转发给其他模型。 | 知识库、索引、账本和运行回执沿用各自唯一来源；WordPress 保留权限、审阅和最终写入。 |
+
+**不开发 Cloud 临时票据直连。** 站点签名凭据只供 Cloud 验证，不能替代供应商授权。仅在目标供应商原生支持受限、可撤销的委托凭据和可信用量核对，且有实际成本或延迟问题时重评；需先解决重放、并发额度和失败结算。不要新增临时密钥平台、第二套账本或跨供应商自动重试。
+
+### 先读这些证据，再决定是否改代码
+
+以下为当日核对，不是当前部署清单。生成、展示与采纳的区别见[证据快照](engineering/wordpress-ai-current-evidence-matrix-2026-12-24.md)。
+
+- **基线与证据范围。** Cloud `4a8a72e5`；本机从 Addon `cc1ec80`、Toolbox `7470d173` 导出干净源码运行离线测试，插件目录须保留完整仓库名。119 只读核对 WordPress 7.2、AI 1.6.0、Addon 0.4.5、Toolbox 0.6.0；版本号不证明部署了上述提交。先查 [ADR-061](decisions/061-wordpress-ai-capability-level-connector.md)、[标准文本验收与旧映射](wordpress-ai-standard-text-connector-contract-v1.md)、Addon `docs/wordpress-ai-acceptance-standard-v1.md` 和 Toolbox `docs/editor-body-faq-v1.md`，不重跑历史全量案例或旧环境。
+- **P0/P1：区分显式选择与默认排序。** 119 官方 `Abstract_Ability::set_provider_model_preference()` 在功能配置指定供应商和模型时用 `using_model()`，仅供应商时用 `using_provider()` 约束候选；Core `ModelResolver::resolve()` 处理显式模型和供应商限制。官方 `helpers.php` 即使无人指定也提供非空默认列表。Addon 的三个过滤器在相应能力可用时把 Cloud 放在候选首位；未验证或禁用时不改列表。不能把非空列表当成用户选择，也不能把默认排序当成执行失败后重试。现无覆盖显式选择的失败证据，保留原行为，不新增路由器。此结论只适用于上述调用路径。
+- **正文 FAQ 是 Toolbox 功能，不是官方 AI 的选模样本。** Toolbox 负责提问、正文提取、证据校验、预览与插入。Addon 负责传输，Cloud 提供共享文本推理。用户选择官方功能的模型，不等于允许把 FAQ 正文发往该模型。Toolbox `7470d173` 的 FAQ 离线夹具移除 Addon 函数、保留 AI Client 入口桩后，合法请求返回 `npcink_toolbox_faq_unavailable`（503），模型提交 0 次。此结论限该入口，不代表整个插件不可用。
+- **不排期迁移。** 改用 AI Client 的潜在收益是让已经配好其他模型的站长少装 Addon、少做一次 Cloud 连接，不是让 Toolbox 自带模型。当前没有该需求的实际受阻案例，也没有独立 FAQ 云服务可删。`Provider_Hosted_AI_Service.php` 仍共用 `npcink_cloud_addon_execute_toolbox_content_support_runtime`。保留现有单一路径，不以统一接口为由改造 FAQ 或排版。
+- **历史反例与重开条件。** `Editor_Body_FAQ::request()` 的 `npcink-toolbox/ai-content-support` 是载荷标识，不是官方 `ai/*` 上下文。Addon `tests/behavior-wordpress-ai-standard-text.php` 临时加入该标识与空上下文，均在 HTTP 前拒绝。不得冒用官方身份或失败转发。只有出现上述真实需求或明确改变产品范围才重评；替代前核对接收方、外发同意、费用、`pii`、`no_store`、零重试、禁止回退、原文证据、编辑权限和在途回执，先归档再切换。
+
+### 本轮离线回归与未验证项
+
+Addon `tests/behavior-wordpress-ai-{connector-registration,connector-runtime,standard-text}.php` 通过：覆盖默认排序、禁用和未验证状态、标准文本及回执恢复。标准文本回执缺失、运行中或结果未保留时不补发第二次 POST；这不是 FAQ 的恢复承诺。Toolbox `tests/editor-body-faq-behavior.php` 和同名 `.mjs` 通过：拒绝请求 0 次提交，正常预览 1 次模拟提交，超时不自动重试；合法空列表区别于无效结果、未完成和失败。勾选不写入，明确添加才插入编辑器，保存或发布仍由作者操作。
+
+119 的 WP-CLI 进程中 `getRegisteredProviderIds()` 仅返回 `npcink-cloud`，没有第二个已注册供应商可做共存实测；注册不代表已配置或调用成功。未改共享配置，未调用真实模型。仅 Cloud、仅其他供应商、两者并存、Cloud 不可用四种配置的端到端选模、实际费用、PC 人工采纳均未验证。获准后只针对受影响场景验证：同一任务记录实际接收方、提交数、供应商尝试、扣费和写入次数；查不到回执不能当作零费用或重发依据。若显式选择被覆盖或请求发往未经授权的服务，先停止并保留脱敏证据。无 CI、部署或生产验收结论。
+
+## 选中 Npcink 后的托管路径
 
 ```text
 WordPress 编辑器（官方 AI 插件 ai/ai.php 在标题旁画按钮）
-        ↓  官方插件经 wpai_* 过滤器选中 Cloud provider
-Npcink Cloud Addon（连接 / 授权 / 任务投影 / 实现官方 SDK 的 Provider 接口）
+        ↓  官方插件显式指定或经默认候选选中 Cloud Provider
+Npcink Cloud Addon（连接 / 授权 / 请求适配 / 实现官方 SDK 的 Provider 接口）
         ↓  POST /v1/runtime/execute
 Npcink AI Cloud（契约 → 幂等检查 → 路由与授权 → 创建 Run → Provider 执行 → 更新结果）
         ↓  返回建议
