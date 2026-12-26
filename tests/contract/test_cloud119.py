@@ -490,3 +490,43 @@ def test_exact_schema_delta_triggers_api_build(monkeypatch, bad):
     else:
         with pytest.raises(ValueError, match="迁移"):
             cli.check_source(HEAD, CURRENT)
+
+
+@pytest.mark.parametrize(
+    "drift", [None, "scripts", "dependencies", "deployed", "migration", "proxy", "lock", "prepare"]
+)
+def test_reviewed_frontend_manifest_requires_both_revisions(monkeypatch, drift):
+    import hashlib
+
+    reviewed = b'{"scripts":{"test":"reviewed"}}'
+    monkeypatch.setattr(cli, "FRONTEND_PACKAGE_SHA", hashlib.sha256(reviewed).hexdigest())
+    monkeypatch.setattr(cli, "PROXY_TEMPLATE_SHA", hashlib.sha256(b"proxy").hexdigest())
+    monkeypatch.setattr(op, "MIGRATION_SHA", hashlib.sha256(b"migration").hexdigest())
+
+    def git(cmd, *args):
+        if cmd == "diff" and cli.PROXY in args:
+            files = [cli.PROXY, cli.FRONTEND_PACKAGE, op.MIGRATION]
+            if drift == "lock":
+                files.append("pnpm-lock.yaml")
+            return ("\n".join(files) + "\n").encode()
+        if cmd == "diff" and "app" in args:
+            return b"app/runtime.py\n"
+        if cmd == "show":
+            rev, path = args[0].split(":")
+            if path == cli.FRONTEND_PACKAGE:
+                if rev == HEAD and drift in ("scripts", "dependencies"):
+                    return json.dumps({drift: {"new": "1"}}).encode()
+                return b"{}" if rev == CURRENT["frontend"] and drift == "deployed" else reviewed
+            if path == op.MIGRATION:
+                return b"changed" if drift == "migration" else b"migration"
+            if path == cli.PROXY:
+                return b"changed" if drift == "proxy" else b"proxy"
+            return b"{}"
+        return b""
+
+    monkeypatch.setattr(cli, "git", git)
+    if drift is None:
+        assert cli.check_source(HEAD, CURRENT) == ["api"]
+    else:
+        with pytest.raises(ValueError):
+            cli.check_source(HEAD, CURRENT, preparing=drift == "prepare")

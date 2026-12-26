@@ -607,7 +607,6 @@ async def execute_runtime(
         return _site_mismatch_response(auth)
 
     runtime_request: RuntimeRequest | None = None
-    service: Any | None = None
     build_started = perf_counter()
     try:
         runtime_request = _build_runtime_request(request, payload, auth)

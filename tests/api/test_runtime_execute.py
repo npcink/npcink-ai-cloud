@@ -798,6 +798,13 @@ def test_execute_route_success_log_includes_run_id(
     assert getattr(success_records[-1], "run_id", None) == SAMPLE_EXECUTE_RUN_ID
     assert f"run_id={SAMPLE_EXECUTE_RUN_ID}" in success_records[-1].getMessage()
 
+    timings = [r for r in caplog.records if getattr(r, "runtime_search_timing", False)]
+    assert len(timings) == 1
+    assert timings[0].run_id == response.json()["data"]["run_id"]
+    assert "service_resolve_ms=" in timings[0].getMessage()
+    assert "log run_id" not in timings[0].getMessage()
+    assert "service_resolve_ms" not in response.text
+
     dispose_engine(database_url)
 
 

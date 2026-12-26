@@ -29,13 +29,16 @@ PATHS = {
         "frontend/tsconfig.json",
     ],
 }
+FRONTEND_PACKAGE = "frontend/package.json"
+# 195e469b: only test:i18n-contract changed relative to the dependency image.
+FRONTEND_PACKAGE_SHA = "bf349d53b7bf4f5bf20edc16ae5de0679bc8fd847da5bfa9e4932b34283c5314"
 FIXED = [
     "Dockerfile",
     "pyproject.toml",
     "uv.lock",
     "migrations",
     "alembic.ini",
-    "frontend/package.json",
+    FRONTEND_PACKAGE,
     "pnpm-lock.yaml",
     "pnpm-workspace.yaml",
     "frontend/scripts",
@@ -86,6 +89,12 @@ def check_source(head, current, *, preparing=False):
             raise ValueError("版本格式不符")
         git("merge-base", "--is-ancestor", prev, head)
     fixed = git("diff", "--name-only", ops.BASE, head, "--", *FIXED)
+    if not preparing and fixed == f"{PROXY}\n{FRONTEND_PACKAGE}\n{ops.MIGRATION}\n".encode():
+        for rev in {head, current["frontend"]}:
+            manifest = git("show", rev + ":" + FRONTEND_PACKAGE)
+            if hashlib.sha256(manifest).hexdigest() != FRONTEND_PACKAGE_SHA:
+                raise ValueError("前端清单与已审核的部署版本不符")
+        fixed = f"{PROXY}\n{ops.MIGRATION}\n".encode()
     if not preparing and fixed == (PROXY + "\n" + ops.MIGRATION + "\n").encode():
         if hashlib.sha256(git("show", head + ":" + ops.MIGRATION)).hexdigest() != ops.MIGRATION_SHA:
             raise ValueError("0097 迁移文件与审核版本不符")
