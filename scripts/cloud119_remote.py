@@ -176,13 +176,105 @@ def state(config):
 BUILD_LIMITS = {"api": (2, 2880), "frontend": (4, 6144)}
 
 
+PREVIEW_IMAGES = {
+    "wp": "sha256:cbb5592372c7128bcd9cc29cf306a1e56f52a0e6df367e947e9c7514bcd09710",
+    "db": "sha256:539c92df902f18a8128404ed8f13ed30a5fb12ae6b0849187aafaa0e278cf7c0",
+}
+
+
+def check_preview(cid, project, service, *, generic=False):
+    # Inspect only isolation metadata, never the container's environment.
+    fmt = (
+        "{{.Name}} {{.Image}} {{.HostConfig.Privileged}} {{.HostConfig.PidsLimit}} "
+        "{{len .HostConfig.PortBindings}} {{len .HostConfig.CapAdd}} "
+        "{{len .HostConfig.Devices}} {{len .HostConfig.SecurityOpt}} "
+        "{{.HostConfig.IpcMode}} {{if .HostConfig.PidMode}}pid{{else}}private{{end}} "
+        "{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}{{json .Mounts}}"
+    )
+    meta = docker("inspect", "-f", fmt, cid).split(maxsplit=11)
+    net = project + "_default"
+    if generic:
+        root = DIR.parent / "preview" / project.removeprefix("preview-")
+        fmt = (
+            '{{index .Config.Labels "com.docker.compose.project.working_dir"}} '
+            "{{.HostConfig.ReadonlyRootfs}} {{len .HostConfig.DeviceRequests}} "
+            "{{if .HostConfig.UTSMode}}shared{{else}}private{{end}} {{.Config.Image}}"
+        )
+        details = docker("inspect", "-f", fmt, cid).split()
+        check(
+            len(details) == 5
+            and details[:4] == [str(root), "true", "0", "private"]
+            and re.fullmatch(r"[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}", details[4]),
+            "预览目录、权限或镜像摘要不符",
+        )
+        image = docker("image", "inspect", "-f", "{{.Id}}", details[4])
+    else:
+        image = PREVIEW_IMAGES[service]
+    check(
+        len(meta) == 12
+        and meta[:11]
+        == [
+            f"/{project}-{service}-1",
+            image,
+            "false",
+            "128",
+            "0",
+            "0",
+            "0",
+            "0",
+            "private",
+            "private",
+            net,
+        ]
+        and docker("network", "inspect", "-f", "{{.Internal}}", net) == "true",
+        "预览容器隔离不符",
+    )
+    mounts = json.loads(meta[-1])
+    if generic:
+        for mount in mounts:
+            source = Path(mount["Source"])
+            check(
+                mount["Type"] == "bind"
+                and mount["RW"] is False
+                and source.parent == root
+                and re.fullmatch(r"[a-z][a-z0-9_-]*", source.name)
+                and source.resolve(strict=True) == source
+                and source.is_dir(),
+                "预览挂载不符",
+            )
+        return
+    root = DIR.parent / "wp-preview" / project.removeprefix("npcink-preview-")
+    allowed = {"/run/secrets/db_pass": root / "private/db_pass"}
+    if service == "db":
+        allowed["/run/secrets/root_pass"] = root / "private/root_pass"
+    else:
+        allowed["/opt/wp-cli.phar"] = DIR.parent / "wp119/wp-cli.phar"
+    for mount in mounts:
+        dest = mount["Destination"]
+        if service == "wp" and re.fullmatch(
+            r"/var/www/html/wp-content/plugins/npcink-[a-z0-9-]+", dest
+        ):
+            allowed[dest] = root / "plugins" / Path(dest).name
+        check(
+            mount["Type"] == "bind"
+            and mount["RW"] is False
+            and allowed.get(dest) == Path(mount["Source"]),
+            "预览挂载不符",
+        )
+
+
+def slice_limits(group):
+    cpu = (group / "cpu.max").read_text().strip()
+    memory = (group / "memory.max").read_text().strip()
+    for cores, gib in ((12, 24), (16, 32)):
+        if cpu == f"{cores * 100000} 100000" and memory == str(gib * 1024**3):
+            return cores, gib
+    raise Stop("个人资源上限变化")
+
+
 def budget():
     group = Path("/sys/fs/cgroup/user.slice/user-1001.slice/user@1001.service/npcink.slice")
-    check(
-        (group / "cpu.max").read_text().strip() == "1200000 100000"
-        and int((group / "memory.max").read_text()) == 24 * 1024**3,
-        "个人资源上限变化",
-    )
+    limits = slice_limits(group)
     check(
         os.getloadavg()[0] < 8
         and shutil.disk_usage(DIR).free >= 100 * 1024**3
@@ -200,11 +292,13 @@ def budget():
             '{{index .Config.Labels "com.docker.compose.service"}} '
             "{{.State.Running}} {{.HostConfig.NanoCpus}} {{.HostConfig.Memory}}",
             *ids,
-        ).splitlines()
+        ).splitlines(),
+        ids,
+        limits=limits,
     )
 
 
-def check_limits(rows):
+def check_limits(rows, ids=None, *, limits=(12, 24)):
     expected = {
         PROJECT: CLOUD_SERVICES,
         "npcink-wp119-rehearsal": {"wp", "db", "edge"},
@@ -215,11 +309,41 @@ def check_limits(rows):
     }
     qa = {("ndi119qa-rev", name) for name in ("wp", "db")}
     cpu = memory = cloud_memory = qa_cpu = qa_memory = 0
-    for row in rows:
+    previews = {}
+    temporary = set()
+    check(ids is None or len(ids) == len(rows), "容器清单不完整")
+    for i, row in enumerate(rows):
         fields = row.split()
         check(len(fields) == 5, "容器缺少项目或服务标签")
         project, service, running, cores, size = fields
         key = (project, service)
+        if re.fullmatch(r"preview-[0-9a-f]{32}", project):
+            check(
+                ids
+                and running == "true"
+                and re.fullmatch(r"[a-z][a-z0-9_-]*", service)
+                and key not in temporary
+                and 0 < int(cores) <= 2 * 10**9
+                and 0 < int(size) <= 4 * 1024**3,
+                "通用预览服务重复或规格不符",
+            )
+            check_preview(ids[i], project, service, generic=True)
+            temporary.add(key)
+            qa.add(key)
+        elif re.fullmatch(r"npcink-preview-[0-9a-f]{32}", project):
+            seen = previews.setdefault(project, set())
+            check(
+                ids
+                and service in PREVIEW_IMAGES
+                and service not in seen
+                and running == "true"
+                and int(cores) == 10**9
+                and int(size) == (1 if service == "wp" else 2) * 1024**3,
+                "预览服务重复或规格不符",
+            )
+            check_preview(ids[i], project, service)
+            seen.add(service)
+            qa.add(key)
         check(running == "true" and (key in remaining or key in qa), "未知、重复或已停止的服务")
         cores, size = int(cores), int(size)
         check(cores > 0 and size > 0, "容器未设置 CPU 或内存上限")
@@ -233,13 +357,14 @@ def check_limits(rows):
             memory += size
             if project == PROJECT:
                 cloud_memory += size
+    check(all(pair == PREVIEW_IMAGES.keys() for pair in previews.values()), "预览组不完整")
     check(not remaining, "共享开发服务缺失")
     summary = f"常驻上限 {cpu / 10**9:g} 核 / {memory / 1024**3:g} GiB"
     check(cpu <= 7_500_000_000 and memory <= 17 * 1024**3, "构建余量不足：" + summary)
     check(cloud_memory <= 13 * 1024**3, "Cloud 内存上限超过 13 GiB")
     # Leave 0.5 CPU and 1 GiB for overhead even when both images are cached.
-    free_cpu = 11_500_000_000 - cpu - qa_cpu
-    free_memory = 23 * 1024**3 - memory - qa_memory
+    free_cpu = limits[0] * 10**9 - 500_000_000 - cpu - qa_cpu
+    free_memory = (limits[1] - 1) * 1024**3 - memory - qa_memory
     check(min(free_cpu, free_memory) >= 0, "临时验收占用超过可用额度")
     fits = [
         kind

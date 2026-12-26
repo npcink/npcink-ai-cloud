@@ -72,7 +72,7 @@ def page_for(rev):
     return data
 
 
-def transport(program, capture=False):
+def transport(program, capture=False, *, shared=False):
     config = Path.home() / ".ssh/npcink-119.conf"
     ssh = [
         "/usr/bin/ssh",
@@ -107,9 +107,10 @@ def transport(program, capture=False):
         or any(k in opts for k in ("proxyjump", "proxycommand", "hostkeyalias"))
     ):
         raise ValueError("专用 SSH 配置不符")
+    mode = "-s" if shared else "-x"
     command = (
         'cd "$HOME/npcink" && test "$(id -un)" = dxy && test -f .p2-cdb94abe.lock && '
-        "flock -n .p2-cdb94abe.lock /usr/bin/python3 -I -B -u -"
+        f"flock -n {mode} .p2-cdb94abe.lock /usr/bin/python3 -I -B -u -"
     )
     result = subprocess.run(
         [*ssh, alias, command],

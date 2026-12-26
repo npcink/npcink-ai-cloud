@@ -135,7 +135,7 @@ def archive(head, kind):
 
 def remote(req, read=False):
     program = Path(ops.__file__).read_text() + "\nmain(" + repr(req) + ")\n"
-    return transport(program, capture=read)
+    return transport(program, capture=read, shared=req["action"] == "status")
 
 
 def main(argv=None):
