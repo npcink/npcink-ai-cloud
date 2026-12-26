@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import math
 import re
 from hashlib import sha256
 from io import BytesIO
-from time import monotonic_ns
+from time import monotonic_ns, perf_counter
 from typing import Any
 from uuid import uuid4
 
@@ -54,6 +55,31 @@ from app.domain.site_knowledge.vector_profile_contract import (
 )
 
 MEDIA = "native_media_pixels.v1"
+logger = logging.getLogger(__name__)
+
+def _log_media_search_timing(
+    settings: Settings,
+    *,
+    run_id: str,
+    embedding_ms: float,
+    retrieval_ms: float,
+    total_ms: float,
+) -> None:
+    # Development/test diagnostics only. Never emit this internal timing from production.
+    if settings.environment not in {"development", "test"}:
+        return
+    logger.info(
+        "native media search timing run_id=%s surface=%s intent=%s "
+        "embedding_ms=%s retrieval_ms=%s total_ms=%s",
+        run_id,
+        SURFACE,
+        "media_library_search",
+        embedding_ms,
+        retrieval_ms,
+        total_ms,
+        extra={"run_id": run_id, "site_knowledge_timing": True},
+    )
+
 PREFIX = "Instruct: Retrieve an image that matches the following description.\nQuery: "
 
 
@@ -338,6 +364,7 @@ def execute_media(
     generation: str | None = None,
 ) -> list[int]:
     """One admitted run, at most one dispatch. Only return IDs for local WP revalidation."""
+    started = perf_counter()
     _require(
         settings.environment in {"test", "development", "production"}
         and settings.site_knowledge_vector_backend == "postgres_json"
@@ -471,11 +498,13 @@ def execute_media(
         start = monotonic_ns()
         error = None
         usage = None
+        embedding_started = perf_counter()
         try:
             vector, usage = adapter.embed_media(payload)
         except ProviderExecutionError as exc:
             error = exc
             usage = exc.reported_usage
+        embedding_ms = round((perf_counter() - embedding_started) * 1000, 1)
         with settle(usage) as proof:
             service.record_provider_call(
                 repository=RuntimeRepository(session),
@@ -552,9 +581,20 @@ def execute_media(
             )
             media_projection.commit_changes(session, settings, index, {attachment_id})
             return [attachment_id]
-        if projection is None:
-            return media_projection.search_sql(session, index, cfg["items"], vector)
-        return media_projection.search(session, projection, index, cfg["items"], vector, center)
+        retrieval_started = perf_counter()
+        ids = (
+            media_projection.search_sql(session, index, cfg["items"], vector)
+            if projection is None
+            else media_projection.search(session, projection, index, cfg["items"], vector, center)
+        )
+        _log_media_search_timing(
+            settings,
+            run_id=run_id,
+            embedding_ms=embedding_ms,
+            retrieval_ms=round((perf_counter() - retrieval_started) * 1000, 1),
+            total_ms=round((perf_counter() - started) * 1000, 1),
+        )
+        return ids
 
 
 def _withdrawal_valid(items: Any, generation: Any) -> bool:

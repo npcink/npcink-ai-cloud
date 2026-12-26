@@ -3,8 +3,10 @@ from __future__ import annotations
 import hashlib
 import html
 import json
+import logging
 import math
 import re
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import cached_property
@@ -124,6 +126,8 @@ from app.domain.site_knowledge.rerankers import (
     build_site_knowledge_reranker,
     mask_article_text,
 )
+
+logger = logging.getLogger(__name__)
 
 MAX_CHUNK_CHARS = 900
 CHUNK_OVERLAP_CHARS = 120
@@ -1056,6 +1060,7 @@ class SiteKnowledgeService:
         run_id: str,
     ) -> dict[str, Any]:
         self._reset_embedding_attempts(run_id)
+        search_started = time.perf_counter()
         query = _normalize_search_query(input_payload.get("query"))
         if not query:
             raise SiteKnowledgeContractViolation(
@@ -1175,12 +1180,15 @@ class SiteKnowledgeService:
                 projection = article_projection.ready(
                     self.repository.session, self.settings, site_id, binding
                 )
+        embedding_started = time.perf_counter()
         query_embedding = self._embed_text(
             query,
             site_id=site_id,
             run_id=run_id,
             ability_name=SITE_KNOWLEDGE_SEARCH_ABILITY,
         )
+        embedding_ms = round((time.perf_counter() - embedding_started) * 1000, 1)
+        retrieval_started = time.perf_counter()
         results = None if projection is not None else self._search_vector_backend(
             site_id=index_site,
             query_embedding=query_embedding,
@@ -1255,10 +1263,20 @@ class SiteKnowledgeService:
                 )
                 for score, chunk in scored
             ]
+        retrieval_ms = round((time.perf_counter() - retrieval_started) * 1000, 1)
         if native_articles:
-            return self._native_article_response(
+            response = self._native_article_response(
                 query=query, results=results, evidence_policy=evidence_policy, limit=max_results,
             )
+            self._log_search_timing(
+                run_id=run_id,
+                input_payload=input_payload,
+                intent=intent,
+                embedding_ms=embedding_ms,
+                retrieval_ms=retrieval_ms,
+                total_ms=round((time.perf_counter() - search_started) * 1000, 1),
+            )
+            return response
         results = self._enrich_search_reference_metadata(
             site_id=index_site,
             intent=intent,
@@ -1278,6 +1296,14 @@ class SiteKnowledgeService:
             result_grouping["candidate_window_limited"] = sql_count >= MAX_FALLBACK_SEARCH_CHUNKS
         workflow_support = _workflow_support_for_intent(intent)
         evidence_gate = _evidence_gate(results, evidence_policy)
+        self._log_search_timing(
+            run_id=run_id,
+            input_payload=input_payload,
+            intent=intent,
+            embedding_ms=embedding_ms,
+            retrieval_ms=retrieval_ms,
+            total_ms=round((time.perf_counter() - search_started) * 1000, 1),
+        )
 
         return {
             "artifact_type": "site_knowledge_results",
@@ -2142,6 +2168,35 @@ class SiteKnowledgeService:
             stage="not_started",
             message="Index has not been started yet.",
             sync_mode="refresh",
+        )
+
+    def _log_search_timing(
+        self,
+        *,
+        run_id: str,
+        input_payload: dict[str, Any],
+        intent: str,
+        embedding_ms: float,
+        retrieval_ms: float,
+        total_ms: float,
+    ) -> None:
+        # Development/test diagnostics only. Never emit this internal timing from production.
+        if self.settings.environment not in {"development", "test"}:
+            return
+        logger.info(
+            "site knowledge search timing run_id=%s surface=%s intent=%s "
+            "embedding_ms=%s retrieval_ms=%s total_ms=%s",
+            run_id,
+            (
+                NATIVE_ARTICLES_SURFACE
+                if input_payload.get("search_surface") == NATIVE_ARTICLES_SURFACE
+                else ""
+            ),
+            intent,
+            embedding_ms,
+            retrieval_ms,
+            total_ms,
+            extra={"run_id": run_id, "site_knowledge_timing": True},
         )
 
     def _search_vector_backend(

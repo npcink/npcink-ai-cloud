@@ -43,6 +43,7 @@ product work or override the current Phase 1 expansion freeze.
 | 修复 Cloud 成功但调用方没保存回执、重启后卡住的问题 | [跨系统回执与中断恢复要求](historical-issue-closure-and-release-evidence-standard-v1.md#15-cross-system-receipts-and-interrupted-callers) — 接受后保存失败/进程退出、真实 DB/cache、延迟 sender、恢复后推进及证据分层；Site Knowledge 实现见[运行时契约](site-knowledge-runtime-contract-v1.md#dispatch-receipt-recovery-2026-11-16-candidate) |
 | 核对能力验证超时修复与收尾 | [11 月 19 日合并与 M4 专项验收回执](history/engineering/2026/capability-probe-timeout-acceptance-2026-11-19.md) — #1443 已合并并部署 M4 accepted；关联[集成复盘](history/engineering/2026/capability-probe-timeout-integration-2026-11-19.md)，独立导航/上游问题及精确退休边界分别记账 |
 | 记录 12 月 18 日系统简化、TOTP CI 收尾与 worktree 清理边界 | [系统简化收尾记录 — 2026-12-18](history/engineering/2026/2026-12-18-system-simplification-closeout.md) — Cloud/Toolbox 合并状态、M4 开发候选、测试竞态修复和未授权 worktree 清理边界 |
+| 记录开发期耗时诊断的内部边界与验证 | [开发期耗时诊断恢复记录 — 2026-12-26](engineering/internal-development-timing-diagnostics-history-2026-12-26.md) — 仅 development/test，production 直接跳过；未推送、未部署、未合并
 | 回查历史问题、提交合并与资源收口 | [2026-11-23 编辑器闭环与仓库收口审计](history/engineering/2026/editor-loop-closeout-audit-2026-11-23.md) — 当日交付、CI、安全例外、M4 与工作树快照；附 12 月 2 日安全门禁恢复回执，不作为其他事项的当前状态 |
 | 排查取消草稿导航与 Grok 旧失败 | [11 月 19 日后续处理](history/engineering/2026/runtime-profile-followups-2026-11-19.md) — 导航竞态修复、请求级反例与供应商只读排查；不把目录可读当作生图恢复 |
 | 连接验收残项与维护发布收尾 | [2026-11-12 生产及验收回执](history/production/2026/connection-maintenance-release-2026-11-12.md)接续[准备记录](history/engineering/2026/connection-maintenance-release-closeout-2026-11-12.md)；采样和续费已有独立安排，源码、候选、生产与聊天归档分别记账。 |
