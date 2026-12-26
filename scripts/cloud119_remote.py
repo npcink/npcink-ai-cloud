@@ -263,13 +263,18 @@ def check_preview(cid, project, service, *, generic=False):
         )
 
 
+def slice_limits(group):
+    cpu = (group / "cpu.max").read_text().strip()
+    memory = (group / "memory.max").read_text().strip()
+    for cores, gib in ((12, 24), (16, 32)):
+        if cpu == f"{cores * 100000} 100000" and memory == str(gib * 1024**3):
+            return cores, gib
+    raise Stop("个人资源上限变化")
+
+
 def budget():
     group = Path("/sys/fs/cgroup/user.slice/user-1001.slice/user@1001.service/npcink.slice")
-    check(
-        (group / "cpu.max").read_text().strip() == "1200000 100000"
-        and int((group / "memory.max").read_text()) == 24 * 1024**3,
-        "个人资源上限变化",
-    )
+    limits = slice_limits(group)
     check(
         os.getloadavg()[0] < 8
         and shutil.disk_usage(DIR).free >= 100 * 1024**3
@@ -289,10 +294,11 @@ def budget():
             *ids,
         ).splitlines(),
         ids,
+        limits=limits,
     )
 
 
-def check_limits(rows, ids=None):
+def check_limits(rows, ids=None, *, limits=(12, 24)):
     expected = {
         PROJECT: CLOUD_SERVICES,
         "npcink-wp119-rehearsal": {"wp", "db", "edge"},
@@ -357,8 +363,8 @@ def check_limits(rows, ids=None):
     check(cpu <= 7_500_000_000 and memory <= 17 * 1024**3, "构建余量不足：" + summary)
     check(cloud_memory <= 13 * 1024**3, "Cloud 内存上限超过 13 GiB")
     # Leave 0.5 CPU and 1 GiB for overhead even when both images are cached.
-    free_cpu = 11_500_000_000 - cpu - qa_cpu
-    free_memory = 23 * 1024**3 - memory - qa_memory
+    free_cpu = limits[0] * 10**9 - 500_000_000 - cpu - qa_cpu
+    free_memory = (limits[1] - 1) * 1024**3 - memory - qa_memory
     check(min(free_cpu, free_memory) >= 0, "临时验收占用超过可用额度")
     fits = [
         kind

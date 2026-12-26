@@ -271,6 +271,27 @@ def shared_rows():
     ]
 
 
+def test_only_paired_slice_limits_and_preserved_reserve(tmp_path):
+    rows = shared_rows()
+    rows[-1] = f"npcink-article-milvus-dev milvus true 1500000000 {4992 * 1024**2}"
+    for cores, gib, expected in [(12, 24, "4 核 / 6.125 GiB"), (16, 32, "8 核 / 14.125 GiB")]:
+        (tmp_path / "cpu.max").write_text(f"{cores * 100000} 100000\n")
+        (tmp_path / "memory.max").write_text(str(gib * 1024**3))
+        limits = op.slice_limits(tmp_path)
+        assert expected in op.check_limits(rows, limits=limits)["summary"]
+    for cpu, gib in [
+        ("1200000 100000", 32),
+        ("1600000 100000", 24),
+        ("max 100000", 32),
+        ("1600000 50000", 32),
+        ("2000000 100000", 40),
+    ]:
+        (tmp_path / "cpu.max").write_text(cpu)
+        (tmp_path / "memory.max").write_text(str(gib * 1024**3))
+        with pytest.raises(op.Stop, match="个人资源上限变化"):
+            op.slice_limits(tmp_path)
+
+
 def test_shared_budget_boundary():
     rows = shared_rows()
     rows[-1] = f"npcink-article-milvus-dev milvus true 1500000000 {5 * 1024**3}"
