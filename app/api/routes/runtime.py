@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from time import perf_counter
 from typing import Any, Literal, NamedTuple
 from uuid import uuid4
 
@@ -49,6 +50,7 @@ from app.domain.runtime.models import (
     polling_queue_backend,
 )
 from app.domain.site_knowledge.contracts import (
+    ALLOWED_SEARCH_INTENTS,
     MAX_SITE_KNOWLEDGE_STATUS_POST_IDS,
     NATIVE_ARTICLES_SURFACE,
     SITE_KNOWLEDGE_ABILITIES,
@@ -487,6 +489,45 @@ def _site_mismatch_response(auth: RequestAuthContext) -> JSONResponse:
     )
 
 
+def _log_runtime_execute_timing(
+    service: Any,
+    *,
+    run_id: str,
+    surface: str,
+    intent: str,
+    auth_ms: float,
+    build_ms: float,
+    service_resolve_ms: float,
+    execute_ms: float,
+    response_ms: float,
+    total_ms: float,
+) -> None:
+    # Development/test diagnostics only. Never emit this internal timing from production.
+    if getattr(getattr(service, "settings", None), "environment", "production") not in {
+        "development", "test"
+    }:
+        return
+    safe_surface = surface if surface == NATIVE_ARTICLES_SURFACE else ""
+    safe_intent = (
+        intent if isinstance(intent, str) and intent in ALLOWED_SEARCH_INTENTS else "unknown"
+    )
+    logger.info(
+        "runtime execute timing run_id=%s surface=%s intent=%s "
+        "auth_ms=%s build_ms=%s service_resolve_ms=%s execute_ms=%s "
+        "response_ms=%s total_ms=%s",
+        run_id,
+        safe_surface,
+        safe_intent,
+        auth_ms,
+        build_ms,
+        service_resolve_ms,
+        execute_ms,
+        response_ms,
+        total_ms,
+        extra={"run_id": run_id, "runtime_search_timing": True},
+    )
+
+
 def _runtime_error_response(
     error: RoutingError | RuntimeErrorBase, *, trace_id: str, profile_id: str,
 ) -> JSONResponse:
@@ -552,6 +593,7 @@ async def execute_runtime(
     request: Request,
     payload: RuntimePayload,
 ) -> Any:
+    started = perf_counter()
     auth = await authorize_public_request(
         request,
         require_idempotency=True,
@@ -560,12 +602,17 @@ async def execute_runtime(
     if isinstance(auth, JSONResponse):
         return auth
 
+    auth_ms = round((perf_counter() - started) * 1000, 1)
     if payload.site_id and payload.site_id != auth.site_id:
         return _site_mismatch_response(auth)
 
     runtime_request: RuntimeRequest | None = None
+    service: Any | None = None
+    build_started = perf_counter()
     try:
         runtime_request = _build_runtime_request(request, payload, auth)
+        build_ms = round((perf_counter() - build_started) * 1000, 1)
+        service_started = perf_counter()
         if ((runtime_request.ability_name == SITE_KNOWLEDGE_SEARCH_ABILITY
              and (runtime_request.input_payload.get("search_surface") == NATIVE_ARTICLES_SURFACE
                   or is_reference_query(runtime_request.input_payload)))
@@ -577,6 +624,7 @@ async def execute_runtime(
             )
         else:
             service = runtime_service_for_request(request, resolve_providers=True)
+        service_resolve_ms = round((perf_counter() - service_started) * 1000, 1)
         # Keep long Provider waits off the shared limiter used by short reads.
         limiter: CapacityLimiter | None = getattr(
             request.app.state, "runtime_execute_limiter", None
@@ -584,7 +632,9 @@ async def execute_runtime(
         if limiter is None:
             limiter = CapacityLimiter(RUNTIME_EXECUTE_MAX_IN_FLIGHT)
             request.app.state.runtime_execute_limiter = limiter
+        execute_started = perf_counter()
         result = await to_thread.run_sync(service.execute, runtime_request, limiter=limiter)
+        execute_ms = round((perf_counter() - execute_started) * 1000, 1)
     except (RoutingError, RuntimeErrorBase) as error:
         return _runtime_error_response(
             error,
@@ -612,7 +662,8 @@ async def execute_runtime(
             result.trace_id,
             extra={"run_id": result.run_id, "trace_id": result.trace_id},
         )
-    return JSONResponse(
+    response_started = perf_counter()
+    response = JSONResponse(
         content=build_envelope(
             status=status,
             error_code=error_code,
@@ -626,3 +677,17 @@ async def execute_runtime(
             revision="m2",
         ),
     )
+    response_ms = round((perf_counter() - response_started) * 1000, 1)
+    _log_runtime_execute_timing(
+        service,
+        run_id=result.run_id,
+        surface=runtime_request.input_payload.get("search_surface", ""),
+        intent=runtime_request.input_payload.get("intent", ""),
+        auth_ms=auth_ms,
+        build_ms=build_ms,
+        service_resolve_ms=service_resolve_ms,
+        execute_ms=execute_ms,
+        response_ms=response_ms,
+        total_ms=round((perf_counter() - started) * 1000, 1),
+    )
+    return response
