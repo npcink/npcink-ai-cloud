@@ -1,10 +1,27 @@
 # Parallel AI Collaboration Standard v1
 
-Status: active conditional repository policy.
+Status: current
+Owner: Cloud repository engineering
+Authority: [repository instructions](../AGENTS.md)
+
+## Single-operator default
+
+The operator can describe the task once. The agent checks the current branch,
+local edits, upstream and relevant active work before editing. Keep unrelated
+work intact; isolate overlapping changes. If multiple sessions are declared,
+coordinate ownership of files and the one shared-environment writer here,
+not through repeated setup prompts. Never infer permission to deploy, spend,
+rebuild or discard work. The operator archives chats manually.
+
+At handoff, distinguish the local result, merged tree, CI, deployed source,
+rollback point and human acceptance. Compare actual content after a squash;
+retain unique commits, dirty drafts and worktrees referenced by recovery tools.
+
+## Applicability
 
 Purpose: allow several AI sessions to investigate and implement independent
 Cloud work without mixing source ownership, repeatedly invalidating protected
-merge checks, or overwriting the shared M4 candidate. This standard applies
+merge checks, or overwriting the shared 119 development environment. This standard applies
 only when the operator explicitly declares that two or more human or AI
 development sessions are active against this repository. Mere existence of
 old worktrees, open PRs, scheduled cleanup, or read-only observers does not
