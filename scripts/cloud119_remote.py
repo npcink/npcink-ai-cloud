@@ -182,7 +182,7 @@ PREVIEW_IMAGES = {
 }
 
 
-def check_preview(cid, project, service):
+def check_preview(cid, project, service, *, generic=False):
     # Inspect only isolation metadata, never the container's environment.
     fmt = (
         "{{.Name}} {{.Image}} {{.HostConfig.Privileged}} {{.HostConfig.PidsLimit}} "
@@ -193,12 +193,29 @@ def check_preview(cid, project, service):
     )
     meta = docker("inspect", "-f", fmt, cid).split(maxsplit=11)
     net = project + "_default"
+    if generic:
+        root = DIR.parent / "preview" / project.removeprefix("preview-")
+        fmt = (
+            '{{index .Config.Labels "com.docker.compose.project.working_dir"}} '
+            "{{.HostConfig.ReadonlyRootfs}} {{len .HostConfig.DeviceRequests}} "
+            "{{if .HostConfig.UTSMode}}shared{{else}}private{{end}} {{.Config.Image}}"
+        )
+        details = docker("inspect", "-f", fmt, cid).split()
+        check(
+            len(details) == 5
+            and details[:4] == [str(root), "true", "0", "private"]
+            and re.fullmatch(r"[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}", details[4]),
+            "预览目录、权限或镜像摘要不符",
+        )
+        image = docker("image", "inspect", "-f", "{{.Id}}", details[4])
+    else:
+        image = PREVIEW_IMAGES[service]
     check(
         len(meta) == 12
         and meta[:11]
         == [
             f"/{project}-{service}-1",
-            PREVIEW_IMAGES[service],
+            image,
             "false",
             "128",
             "0",
@@ -212,13 +229,27 @@ def check_preview(cid, project, service):
         and docker("network", "inspect", "-f", "{{.Internal}}", net) == "true",
         "预览容器隔离不符",
     )
+    mounts = json.loads(meta[-1])
+    if generic:
+        for mount in mounts:
+            source = Path(mount["Source"])
+            check(
+                mount["Type"] == "bind"
+                and mount["RW"] is False
+                and source.parent == root
+                and re.fullmatch(r"[a-z][a-z0-9_-]*", source.name)
+                and source.resolve(strict=True) == source
+                and source.is_dir(),
+                "预览挂载不符",
+            )
+        return
     root = DIR.parent / "wp-preview" / project.removeprefix("npcink-preview-")
     allowed = {"/run/secrets/db_pass": root / "private/db_pass"}
     if service == "db":
         allowed["/run/secrets/root_pass"] = root / "private/root_pass"
     else:
         allowed["/opt/wp-cli.phar"] = DIR.parent / "wp119/wp-cli.phar"
-    for mount in json.loads(meta[-1]):
+    for mount in mounts:
         dest = mount["Destination"]
         if service == "wp" and re.fullmatch(
             r"/var/www/html/wp-content/plugins/npcink-[a-z0-9-]+", dest
@@ -273,12 +304,27 @@ def check_limits(rows, ids=None):
     qa = {("ndi119qa-rev", name) for name in ("wp", "db")}
     cpu = memory = cloud_memory = qa_cpu = qa_memory = 0
     previews = {}
+    temporary = set()
+    check(ids is None or len(ids) == len(rows), "容器清单不完整")
     for i, row in enumerate(rows):
         fields = row.split()
         check(len(fields) == 5, "容器缺少项目或服务标签")
         project, service, running, cores, size = fields
         key = (project, service)
-        if re.fullmatch(r"npcink-preview-[0-9a-f]{32}", project):
+        if re.fullmatch(r"preview-[0-9a-f]{32}", project):
+            check(
+                ids
+                and running == "true"
+                and re.fullmatch(r"[a-z][a-z0-9_-]*", service)
+                and key not in temporary
+                and 0 < int(cores) <= 2 * 10**9
+                and 0 < int(size) <= 4 * 1024**3,
+                "通用预览服务重复或规格不符",
+            )
+            check_preview(ids[i], project, service, generic=True)
+            temporary.add(key)
+            qa.add(key)
+        elif re.fullmatch(r"npcink-preview-[0-9a-f]{32}", project):
             seen = previews.setdefault(project, set())
             check(
                 ids

@@ -345,6 +345,63 @@ def test_preview_group_is_bounded_and_counted(monkeypatch):
     assert not op.check_limits(rows + second, ["id"] * (len(rows) + 2))["fits"]
 
 
+def test_generic_preview_boundaries(tmp_path, monkeypatch):
+    monkeypatch.setattr(op, "DIR", tmp_path / "dev119")
+    project = "preview-" + "b" * 32
+    root = tmp_path / "preview" / ("b" * 32)
+    site = root / "site"
+    site.mkdir(parents=True)
+    mount = {"Source": str(site), "Type": "bind", "RW": False}
+    image = "sha256:" + "a" * 64
+    name = f"/{project}-web-1 {image} false 128 0 0 0 0 private private {project}_default "
+    info = f"{root} true 0 private example@{image}"
+
+    def docker(*args):
+        if args[0] == "network":
+            return "true"
+        if args[0] == "image":
+            return image
+        if "working_dir" in args[2]:
+            return details
+        return name + json.dumps([bind])
+
+    monkeypatch.setattr(op, "docker", docker)
+    rows = shared_rows()
+    rows[-1] = f"npcink-article-milvus-dev milvus true 1500000000 {4992 * 1024**2}"
+    row = f"{project} web true 250000000 134217728"
+
+    def capacity(*extra):
+        return op.check_limits(rows + list(extra), ["id"] * (len(rows) + len(extra)))
+
+    details, bind = info, mount
+    assert capacity(row)["fits"] == ["api"]
+    assert "3.75 核 / 6 GiB" in capacity(row)["summary"]
+    for extra in [
+        (row, row),
+        (row.replace("250000000", "0"),),
+        (row.replace("250000000", "2000000001"),),
+    ]:
+        with pytest.raises(op.Stop):
+            capacity(*extra)
+    for case in [
+        (info.replace("true", "false"), mount),
+        (info.replace(str(root), "/tmp"), mount),
+        (info.replace("@" + image, ":latest"), mount),
+        (info, dict(mount, RW=True)),
+        (info, dict(mount, Source="/var/run/docker.sock")),
+    ]:
+        details, bind = case
+        with pytest.raises(op.Stop):
+            capacity(row)
+
+
+def test_shared_lock_only_for_status(monkeypatch):
+    monkeypatch.setattr(cli, "transport", lambda program, **kwargs: kwargs["shared"])
+    assert cli.remote({"action": "status"}, True)
+    for action in ("sync", "build", "rollback", "prepare-proxy"):
+        assert not cli.remote({"action": action}, True)
+
+
 def test_preview_isolation(monkeypatch):
     project = "npcink-preview-" + "a" * 32
     prefix = f"/{project}-wp-1 {op.PREVIEW_IMAGES['wp']} false 128 "
