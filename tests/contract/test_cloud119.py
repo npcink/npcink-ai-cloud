@@ -324,6 +324,73 @@ def test_bounded_qa_only_reserves_actual_serial_step():
     op.require_capacity(cap, ["api", "frontend"], ["api", "frontend"])
 
 
+def test_preview_group_is_bounded_and_counted(monkeypatch):
+    rows = shared_rows() + [
+        "npcink-preview-" + "a" * 32 + " wp true 1000000000 " + str(1024**3),
+        "npcink-preview-" + "a" * 32 + " db true 1000000000 " + str(2 * 1024**3),
+    ]
+    rows[12] = f"npcink-article-milvus-dev milvus true 1500000000 {4992 * 1024**2}"
+    seen = []
+    monkeypatch.setattr(
+        op, "check_preview", lambda cid, project, service: seen.append((cid, project, service))
+    )
+    cap = op.check_limits(rows, ["id"] * len(rows))
+    assert seen == [
+        ("id", "npcink-preview-" + "a" * 32, "wp"),
+        ("id", "npcink-preview-" + "a" * 32, "db"),
+    ]
+    assert cap["fits"] == ["api"]
+    assert "可用 2 核 / 3.125 GiB" in cap["summary"]
+    second = [row.replace("a" * 32, "b" * 32) for row in rows[-2:]]
+    assert not op.check_limits(rows + second, ["id"] * (len(rows) + 2))["fits"]
+
+
+def test_preview_isolation(monkeypatch):
+    project = "npcink-preview-" + "a" * 32
+    prefix = f"/{project}-wp-1 {op.PREVIEW_IMAGES['wp']} false 128 "
+    prefix += f"0 0 0 0 private private {project}_default "
+    mount = {
+        "Type": "bind",
+        "Source": str(op.DIR.parent / "wp119/wp-cli.phar"),
+        "Destination": "/opt/wp-cli.phar",
+        "RW": False,
+    }
+
+    def docker(*args):
+        return network if args[0] == "network" else meta
+
+    monkeypatch.setattr(op, "docker", docker)
+    valid = prefix + json.dumps([mount])
+    network, meta = "true", valid
+    op.check_preview("id", project, "wp")
+    for case in [
+        ("false", valid),
+        ("true", valid.replace("false 128", "true 128")),
+        ("true", valid.replace("128 0", "128 1")),
+        ("true", valid.replace(op.PREVIEW_IMAGES["wp"], "other")),
+        ("true", prefix + json.dumps([dict(mount, RW=True)])),
+        ("true", prefix + json.dumps([dict(mount, Source="/var/run/docker.sock")])),
+    ]:
+        network, meta = case
+        with pytest.raises(op.Stop):
+            op.check_preview("id", project, "wp")
+
+
+def test_preview_group_rejects_partial_duplicate_or_wrong_limit(monkeypatch):
+    monkeypatch.setattr(op, "check_preview", lambda *args: None)
+    base = shared_rows()
+    wp = "npcink-preview-" + "a" * 32 + " wp true 1000000000 " + str(1024**3)
+    db = "npcink-preview-" + "a" * 32 + " db true 1000000000 " + str(2 * 1024**3)
+    with pytest.raises(op.Stop):
+        op.check_limits(base + [wp], ["id"] * len(base + [wp]))
+    with pytest.raises(op.Stop):
+        op.check_limits(base + [wp, wp, db], ["id"] * len(base + [wp, wp, db]))
+    with pytest.raises(op.Stop):
+        op.check_limits(
+            base + [wp.replace("1000000000", "1000000001"), db], ["id"] * len(base + [wp, db])
+        )
+
+
 def test_qa_memory_boundary_and_rejection():
     rows = shared_rows()
 
