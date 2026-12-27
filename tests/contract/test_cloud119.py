@@ -675,3 +675,53 @@ def test_reviewed_frontend_manifest_requires_both_revisions(monkeypatch, drift):
     else:
         with pytest.raises(ValueError):
             cli.check_source(HEAD, CURRENT, preparing=drift == "prepare")
+
+
+@pytest.mark.parametrize("case", ["match", "stale", "missing", "dirty", "moved", "fork", "offline"])
+def test_shared_sync_mainline_gate(monkeypatch, case):
+    def git(*args):
+        if args == ("remote", "get-url", "origin"):
+            if case == "fork":
+                return b"https://github.com/fork/npcink-ai-cloud.git"
+            return b"https://github.com/npcink/npcink-ai-cloud.git\n"
+        if args == ("ls-remote", "--exit-code", "--refs", "origin", "refs/heads/master"):
+            if case == "offline":
+                raise OSError()
+            if case == "missing":
+                return b""
+            rev = op.BASE if case == "stale" else HEAD
+            return f"{rev}\trefs/heads/master\n".encode()
+        if args == ("rev-parse", "HEAD"):
+            return (op.BASE if case == "moved" else HEAD).encode()
+        assert args == ("status", "--porcelain", "-uall")
+        return b"?? screenshot.png" if case == "dirty" else b""
+
+    monkeypatch.setattr(cli, "git", git)
+    if case == "match":
+        cli.require_current_master(HEAD)
+    else:
+        with pytest.raises(OSError if case == "offline" else ValueError):
+            cli.require_current_master(HEAD)
+
+
+def test_apply_must_pass_mainline_gate_before_remote_write(monkeypatch):
+    def remote(req, read=False):
+        assert read and req["action"] == "status"
+        return json.dumps(
+            {"current": CURRENT, "budget": {"summary": "ok", "fits": ["api"], "reuse": []}}
+        )
+
+    def git(*args):
+        if args[0] == "rev-parse":
+            return HEAD.encode()
+        if args[0] == "show":
+            return (cli.Path(cli.__file__).parents[1] / args[1].split(":")[1]).read_bytes()
+        assert args[0] == "remote"
+        return b"wrong-origin"
+
+    monkeypatch.setattr(cli, "git", git)
+    monkeypatch.setattr(cli, "check_source", lambda *a, **kw: ["api"])
+    monkeypatch.setattr(cli, "archive", lambda *_: "test")
+    monkeypatch.setattr(cli, "remote", remote)
+    with pytest.raises(ValueError, match="GitHub origin"):
+        cli.main(["sync", "--apply"])

@@ -81,6 +81,24 @@ def proxy_delta(head, current):
     return before, before.replace(token, b"")
 
 
+def require_current_master(head):
+    """Only the reviewed GitHub master commit may replace the shared development stack."""
+    origin = git("remote", "get-url", "origin").decode().strip().removesuffix(".git")
+    if origin not in {
+        "https://github.com/npcink/npcink-ai-cloud",
+        "git@github.com:npcink/npcink-ai-cloud",
+        "ssh://git@github.com/npcink/npcink-ai-cloud",
+    }:
+        raise ValueError("常驻同步仅接受 Cloud GitHub origin")
+    ref = "refs/heads/master"
+    if git("ls-remote", "--exit-code", "--refs", "origin", ref).splitlines() != [
+        f"{head}\t{ref}".encode()
+    ]:
+        raise ValueError("目标不是 GitHub 最新 master；请重新核对主线和同步计划")
+    if git("rev-parse", "HEAD").decode().strip() != head or git("status", "--porcelain", "-uall"):
+        raise ValueError("同步目录或提交已变化，请重新核对")
+
+
 def check_source(head, current, *, preparing=False):
     if git("status", "--porcelain", "-uall"):
         raise ValueError("当前工作树不干净；先在独立工作树提交本次改动")
@@ -212,6 +230,8 @@ def main(argv=None):
     for f in [Path(__file__), Path(ops.__file__), Path(__file__).with_name("dev119.py")]:
         if f.read_bytes() != git("show", head + ":scripts/" + f.name):
             raise ValueError("请先提交同步工具")
+    if req["action"] == "sync":
+        require_current_master(head)
     remote(req)
 
 
