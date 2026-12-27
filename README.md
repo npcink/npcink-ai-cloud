@@ -4,9 +4,11 @@ Dedicated specialist task IDs are retired, even with a projected task contract.
 WordPress decides which native features to expose. Standard text calls use
 `text_generation`; ALT and editorial notes still have bounded adapters.
 
-Npcink AI Cloud is the hosted runtime enhancement layer for Npcink AI. It
-owns hosted execution, provider adapters, usage and entitlement evidence,
-health diagnostics, artifacts, and bounded Cloud operator/customer surfaces.
+Npcink AI Cloud is the optional hosted execution, site-knowledge and
+operations service within Npcink AI's AI work-integration layer. It owns
+hosted Provider execution, usage and entitlement evidence, health diagnostics,
+artifacts, and bounded Cloud operator/customer surfaces. Cloud is one execution
+path, not the only way WordPress or another host may run an AI task.
 
 It is not a second WordPress control plane, ability registry, workflow
 registry, prompt/preset source of truth, approval system, or final WordPress
@@ -36,9 +38,12 @@ for the public model list. Browser URLs are unchanged. Deployment is separate.
 
 [接入与会员原则](docs/engineering/early-user-growth.md)：标准档位只区分启用站点数与周期积分，自购按用户输入的积分数计价。复用 WordPress 官方 AI，不另建同类编辑器功能。见[首次接入复盘](docs/engineering/first-use-value-review.md)。
 
-The current product focus is the normal WordPress Ability -> Addon -> Cloud
-runtime -> hosted model -> reviewed editor-adoption loop. Keep only the usage,
-error, provider, and quality evidence needed to prove that loop.
+The current technical focus is the normal WordPress Ability -> Addon ->
+Cloud runtime -> hosted model -> reviewed editor-adoption loop. This proves the
+optional hosted Connector/runtime seam; it does not make title, summary,
+translation or rewrite into Npcink-owned editor features. Keep only the usage,
+error, provider, and quality evidence needed to compare this hosted path with
+other execution paths, including a future local/BYOK Connector.
 
 The operator confirmed the
 [value-first development decision on 2026-10-27](docs/engineering/phase-1-scope.md#value-first-development-decision-2026-10-27):
