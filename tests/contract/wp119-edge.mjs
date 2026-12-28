@@ -235,6 +235,14 @@ try {
     check({ ...p, retry_max: 1 }, false, k);
     check({ ...p, extra: 'x' }, false, k);
   }
+  // The shared development gate is not the customer delivery endpoint. Do not
+  // grant production media traffic implicitly when the Addon contract evolves.
+  check({ ...status, input: { ...posture, contract_version: status.contract_version,
+    media_attachment_ids: [7] } }, false, coverageKey);
+  check({ ...media, ability_name: sync.ability_name, contract_version: sync.contract_version,
+    input: { ...posture, media_surface: media.input.media_surface, action: 'index',
+      attachment_id: 7, sha256: sha, source_artifact_id: 'art_' + sha.slice(0, 32),
+      generation: 'b'.repeat(32) } }, false, 'pixels_index_' + uuid);
   const probe = media_source_page => ({...page, input:{...page.input, media_source_page}});
   check(probe({after_source_id:123,limit:100}),true,coverageKey);
   for (const after_source_id of [-1,'0',false,1.5,Number.MAX_SAFE_INTEGER+1,null])

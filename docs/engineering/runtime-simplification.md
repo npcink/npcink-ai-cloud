@@ -3,6 +3,19 @@
 Status: current
 Owner: Cloud runtime
 
+### 2026-12-28 WordPress 投递：正式路径作为开发验收基线（隔离验证）
+
+Cloud `03c6b532` + Addon `004422f`。新站投递用同一套连接兑换、站点授权、Addon 签名、Cloud API、任务处理和回执，不在开发网关增加客户业务规则。复跑时仅指定**可信的本地 Addon 源码**（测试会执行其中 PHP，需 GD）；未提供目录时跳过，不算跨仓通过：
+
+```sh
+NPCINK_TEST_ADDON_DIR=/path/to/npcink-cloud-addon python -m pytest -q tests/integration/test_wordpress_delivery_roundtrip.py
+node tests/contract/wp119-edge.mjs
+```
+
+- 两个独立合成新站，各只开放所测的一项。经 Admin 保存策略、Portal 兑换，插件使用临时密钥；直接交接签名头和原始请求体，包括图片 multipart。模拟 WordPress 函数、已验证状态与站长同意，使用 SQLite、内存队列、临时文件和模拟供应商。没有真实网络、模型、费用或向共享环境写入。测试夹具不随客户安装，不代替浏览器授权、真实 HTTPS、PostgreSQL、Redis 和 WP-Cron。
+- 文章：响应丢失，原幂等键查询仍排队，再运行 worker，按原运行读终态和结果；重复唤醒、删除及撤回后无剩余分块。媒体：一张缩略图上传一次，建索引成功后丢响应，重查同一图片确认，不重传；父文章转私密后撤回，再唤醒不重复撤回。每组只发生一次索引、一次撤回、一次模拟供应商请求，只有一条供应商记录，队列为空。补漏、真实唤醒和低访问量站点仍待原生调度验证。
+- 共享 119 的旧网关、Milvus 试点和定时器不是普通客户依赖。仓库 `deploy/wp119/articles.js` 对正式媒体单项状态和带 generation 的索引请求拒绝转发；`wp119-edge.mjs` 固定该隔离边界，不扩大现场许可。共享站不能代替上述验证。未复核远端挂载、未切换调度，不能删除历史路径。后续先核实原生调度、补漏、撤回、失败及在途回执和健康状态，再判断可退役范围。回退本轮测试不改变业务行为。
+
 ### 2026-12-28 WordPress 站点投递状态（本地候选）
 
 复用 `site_knowledge_status.v1`，不增加路由、主动探测或另一份站点授权。生产 coverage 的 `delivery_state` 仅描述当前付费投递条件。文章 `article_delivery.enabled` 保持绑定资格语义，不能单独证明可付费：已绑定但策略暂停时继续保留免费撤回和在途回执。媒体单项读取在账户或预算失效时仍返回同代证据，不可据此发起新图片上传。实际准入及 worker 仍需复核权限与预算。见[开通状态及验证](site-knowledge-budget-plan.md)。
