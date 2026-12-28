@@ -65,3 +65,43 @@ test('ambiguous save locks writes until a GET, with no automatic retry', async (
   expect(methods.slice(-2)).toEqual(['PUT', 'GET']);
   expect(methods.filter(method => method === 'PUT')).toHaveLength(1);
 });
+
+test('delivery requires attestation and a fresh read after conflicting writes', async ({ page }, testInfo) => {
+  await installAdminMocks(page);
+  const off = { enabled: false, configured: false, revision: 'a'.repeat(64), blocked: '', text_price: null, image_price: null };
+  const delivery = { model: 'Qwen/Qwen3-VL-Embedding-8B', blocked: '', article: off, media: { ...off, text_price: null as number | null, image_price: null as number | null } };
+  const writes: unknown[] = [];
+  await page.route('**/api/admin/site-knowledge-vector-profile**', async route => {
+    const req = route.request();
+    if (req.method() === 'GET') return route.fulfill({ json: buildAdminApiEnvelope({ runtime: { ...baseVectorProfile.runtime, environment: 'production', provider_id: 'siliconflow', model_id: delivery.model }, delivery }) });
+    writes.push(req.postDataJSON());
+    if (writes.length > 1) return route.fulfill({ status: 409, json: {} });
+    delivery.media = { ...off, enabled: true, configured: true, revision: 'b'.repeat(64), text_price: 2, image_price: 3 };
+    return route.fulfill({ json: buildAdminApiEnvelope(delivery) });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/admin/vector-settings');
+  const button = (name: RegExp) => page.getByRole('button', { name });
+  await button(/启用媒体投递|Enable Media delivery/).click();
+  await page.getByLabel(/查询报价|Query rate/).fill('2');
+  await page.getByLabel(/图片报价|Image rate/).fill('3');
+  await page.getByLabel(/验证编号|Evidence ID/).fill('1234');
+  await page.screenshot({ path: testInfo.outputPath('rates-1440.png'), fullPage: true });
+  await button(/核对并启用|Review and enable/).click();
+  expect(writes).toHaveLength(0);
+  await button(/确认更改|Confirm change/).click();
+  const pause = button(/暂停媒体投递|Pause Media delivery/);
+  await expect(pause).toBeEnabled();
+  expect(writes).toEqual([{ enabled: true, kind: 'media', confirmed: true, revision: off.revision, evidence: '1234', text_price: 2, image_price: 3 }]);
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('saved-1024.png'), fullPage: true });
+  await pause.click();
+  await button(/确认更改|Confirm change/).click();
+  const reload = button(/^(Reload|重新读取)$/);
+  await expect(reload).toBeVisible();
+  await expect(pause).toBeDisabled();
+  await reload.click();
+  await expect(pause).toBeEnabled();
+  expect(writes).toHaveLength(2);
+});

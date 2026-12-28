@@ -1,5 +1,8 @@
 # Admin 数据只读 CLI 覆盖规范与清单 v1
 
+Status: current
+Owner: Cloud Admin and CLI
+
 适用于 Cloud Admin 的可读业务事实和只读 CLI。**人能在 Admin 查看、且允许本地 AI 读取的事实，原则上都应能由 CLI 取得。** 这是开发要求，不是对所有 GET、所有历史令牌或所有字段的授权。旧版 [CLI 交付记录](../cli-contract-and-admin-simplification-v1.md) 的命令列表是当时的快照。
 
 ## 开发约定
@@ -27,7 +30,7 @@
 | `ai-resources` | ai-resources, model-references | 部分 | events:health、provider-calls；历史观测不等于当前在售或可用目录 |
 | `external-services` | provider-connections | 部分 | 同上；连接配置、密钥及主动测试不开放 |
 | `runtime-profiles` | runtime-profiles, capability-probes/summary | 部分 | diagnostics runs 的实际选择；当前绑定和策略需配置读取权限 |
-| `vector-settings` | site-knowledge-vector-profile | 部分 | events:knowledge-index 可见历史后端；固定配置与重建已退役，文章测试连接的 Endpoint 和 Token 存在性仅供有目录管理权限的 Admin 编辑，不扩展只读 CLI |
+| `vector-settings` | site-knowledge-vector-profile | 部分 | events:knowledge-index 可见历史后端；固定配置与重建已退役，文章测试连接的 Endpoint 和 Token 存在性仅供有目录管理权限的 Admin 编辑；文章与媒体投递开关、报价、版本及阻塞原因属敏感配置，不扩展诊断 CLI 或验证编号读取权限 |
 | `sites/[siteId]` | sites, sites/:id, operations | 部分 | 按站点读取运行、插件活动；归属、站点目录和授权状态隔离，活动不等于在线 |
 | `accounts` | accounts, portal-users, sites | 隔离 | 目录、身份、创建回执和用户审计需账户权限 |
 | `accounts/[accountId]` | accounts/:id, quota-summary, credit-ledger, subscription, payment-orders | 隔离 | 配额、账本、调整回执和订单需独立权限 |
