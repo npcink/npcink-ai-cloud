@@ -155,7 +155,8 @@ def test_signed_delivery_lost_reply_and_withdraw(tmp_path, monkeypatch, kind):
         env={"PATH": os.environ["PATH"]},
     ) as peer:
         assert peer.stdin and peer.stdout
-        print(key, file=peer.stdin, flush=True)
+        peer.stdin.write(key + "\n")
+        peer.stdin.flush()
         for line in peer.stdout:
             request = json.loads(line)
             path = request["path"]
