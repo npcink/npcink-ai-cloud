@@ -1,4 +1,5 @@
 export type VectorProfile = {
+  delivery?: Delivery;
   article_draft?: { endpoint: string; token_configured: boolean };
   runtime: { environment: string; provider_id: string; model_id: string; dimensions: number; backend: string };
 };
@@ -14,5 +15,28 @@ export function readVectorProfile(value: unknown): VectorProfile {
     || typeof runtime.dimensions !== 'number' || !Number.isSafeInteger(runtime.dimensions) || runtime.dimensions <= 0) throw new Error('Invalid runtime');
   if (draft !== undefined && (!isRecord(draft) || typeof draft.endpoint !== 'string' || typeof draft.token_configured !== 'boolean'
     || !['development', 'test'].includes(String(runtime.environment)) || runtime.backend !== 'postgres_json')) throw new Error('Invalid article draft');
+  if (value.delivery !== undefined) readDelivery(value.delivery);
   return value as VectorProfile;
+}
+
+type Policy = {
+  revision: string; enabled: boolean; configured: boolean; blocked: string;
+  text_price: number | null; image_price: number | null;
+};
+export type Delivery = { model: string; blocked: string; article: Policy; media: Policy };
+
+export function readDelivery(value: unknown): Delivery {
+  if (!isRecord(value) || typeof value.model !== 'string' || !value.model || typeof value.blocked !== 'string') throw new Error('Missing delivery policy');
+  for (const key of ['article', 'media']) {
+    const row = value[key];
+    if (!isRecord(row) || typeof row.revision !== 'string' || !/^[a-f0-9]{64}$/.test(row.revision)
+      || typeof row.configured !== 'boolean' || typeof row.enabled !== 'boolean' || (row.enabled && !row.configured)
+      || typeof row.blocked !== 'string') throw new Error('Invalid delivery policy');
+    for (const field of ['text_price', 'image_price']) {
+      const price = row[field];
+      if (price === null && (!row.enabled || row.blocked || (key === 'article' && field === 'image_price'))) continue;
+      if (typeof price !== 'number' || !Number.isFinite(price) || price <= 0) throw new Error('Invalid rate');
+    }
+  }
+  return value as Delivery;
 }

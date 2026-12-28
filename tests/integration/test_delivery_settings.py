@@ -1,0 +1,174 @@
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select
+
+from app.core.db import get_session
+from app.core.models import ProviderConnection, RunRecord, ServiceAuditEvent, ServiceSetting, Site
+from app.domain.site_knowledge.article_embedding import NEW_ARTICLE_POLICY, _configured_reader
+from app.domain.site_knowledge.native_media import NEW_MEDIA_POLICY, media_index_id
+from tests.api import test_portal_routes as portal
+from tests.conftest import build_internal_headers
+from tests.integration.test_connection_credit_lifecycle import register
+
+PATH = "/internal/admin/v1/site-knowledge-vector-profile"
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_delivery_policy(tmp_path, existing):
+    db, client = portal._build_client(tmp_path)
+    account = register(client, "policy@example.com")
+    settings = client.app.state.services.settings
+
+    def read():
+        res = client.get(PATH, headers=build_internal_headers())
+        assert res.status_code == 200, res.text
+        assert "fixture-secret" not in res.text
+        return res.json()["data"]["delivery"]
+
+    def save(body, code=200):
+        res = client.put(
+            PATH + "/delivery",
+            headers=build_internal_headers(idempotency_key=uuid4().hex),
+            json=body,
+        )
+        assert res.status_code == code, res.text
+        assert "fixture-secret" not in res.text and "8374621" not in res.text
+        if code == 200:
+            assert res.json()["data"]["receipt"]["audit_state"] == "persisted"
+            return res.json()["data"]
+
+    def connect(seq):
+        _, connection = portal._connect_wordpress_addon(
+            client,
+            account_id=account,
+            site_url="https://binding.example.com",
+            site_name="Binding",
+            state=f"binding-addon-state-{seq}",
+            idempotency_key=f"connect-binding-{seq}",
+        )
+        return connection["site_id"]
+
+    body = dict(
+        kind="article",
+        enabled=True,
+        confirmed=True,
+        evidence="8374621",
+        text_price=0.7,
+        revision=read()["article"]["revision"],
+    )
+    assert read()["blocked"] == "environment"
+    assert client.put(PATH + "/delivery", json=body).status_code != 200
+    save(body, 409)
+    settings.environment = "production"
+    settings.browser_origin_allowlist = "https://cloud.example.com"
+    client.headers.update({"origin": "https://cloud.example.com"})
+    assert read()["blocked"] == "provider"
+    with get_session(db) as session:
+        session.add(
+            ProviderConnection(
+                connection_id="siliconflow",
+                provider_type="siliconflow",
+                display_name="shared",
+                enabled=True,
+                status="ready",
+                base_url="https://api.siliconflow.cn/v1",
+                secret_ciphertext="fixture-secret",
+                config_json={"kind": "siliconflow", "provider_id": "siliconflow"},
+            )
+        )
+        session.commit()
+    assert read()["blocked"] == "budget"
+    save(dict(body, revision=read()["article"]["revision"]), 409)
+    with get_session(db) as session:
+        session.add(
+            ServiceSetting(
+                setting_id="provider_account_spend_budget",
+                setting_kind="runtime",
+                enabled=True,
+                status="ready",
+                config_json={
+                    "providers": {
+                        "siliconflow": {"unit": "CNY", "daily_cny": 10, "monthly_cny": 50}
+                    }
+                },
+            )
+        )
+        session.commit()
+    before = read()
+    assert before["blocked"] == ""
+    body.update(revision=before["article"]["revision"])
+    for bad in [
+        dict(native_search=True),
+        dict(confirmed=False),
+        dict(evidence="fixture-secret"),
+        dict(text_price=0),
+        dict(kind="media"),
+        dict(image_price=1),
+    ]:
+        save({**body, **bad}, 422)
+    old_site = connect(0) if existing else None
+    article = save(body)
+    assert article["article"]["enabled"] and not article["media"]["configured"]
+    save(body, 409)
+    media = save(dict(body, kind="media", revision=before["media"]["revision"], image_price=1))
+    with get_session(db) as session:
+        if not existing:
+            assert not session.scalar(select(Site))
+        assert not session.scalar(select(RunRecord))
+        events = session.scalars(
+            select(ServiceAuditEvent).where(
+                ServiceAuditEvent.event_kind == "site_knowledge.delivery.save"
+            )
+        ).all()
+        assert len(events) == 2 and all(e.payload_json["evidence_id"] == "8374621" for e in events)
+    site = connect(1)
+    with get_session(db) as session:
+        reader = _configured_reader(session, site)
+        if existing:
+            assert site == old_site and reader is None
+            assert not session.get(ServiceSetting, media_index_id(site))
+            assert not session.scalar(select(RunRecord))
+            return
+        assert reader.quote(session, site) and not reader.native_search
+        grant = session.get(ServiceSetting, media_index_id(site))
+        assert (
+            grant.enabled
+            and not grant.config_json["native_search"]
+            and not grant.config_json["items"]
+        )
+        generation = grant.config_json["generation"]
+    pause = dict(
+        kind="article", enabled=False, confirmed=True, revision=media["article"]["revision"]
+    )
+    paused = save(pause)
+    assert not paused["article"]["enabled"] and paused["media"]["enabled"]
+    assert connect(2) == site
+    with get_session(db) as session:
+        assert _configured_reader(session, site).quote(session, site) is None
+        assert (
+            session.get(ServiceSetting, media_index_id(site)).config_json["generation"]
+            == generation
+        )
+    resumed = save(dict(body, revision=paused["article"]["revision"], text_price=1.2))
+    assert resumed["article"]["text_price"] == 1.2
+    save(pause, 409)
+    paused = save(dict(pause, revision=resumed["article"]["revision"]))
+    with get_session(db) as session:
+        policy = session.get(ServiceSetting, NEW_MEDIA_POLICY)
+        policy.config_json = {**policy.config_json, "native_search": True}
+        session.commit()
+    assert read()["media"]["blocked"] == "search_policy"
+    save(dict(pause, kind="media", revision=read()["media"]["revision"]), 409)
+    with get_session(db) as session:
+        policy = session.get(ServiceSetting, NEW_MEDIA_POLICY)
+        policy.config_json = {**policy.config_json, "native_search": False}
+        session.get(ProviderConnection, "siliconflow").secret_ciphertext = "rotated"
+        session.commit()
+    assert read()["media"]["blocked"] == "account_changed"
+    save(dict(body, revision=paused["article"]["revision"]), 409)
+    save(dict(body, revision=read()["article"]["revision"]), 409)
+    with get_session(db) as session:
+        assert not session.get(ServiceSetting, NEW_ARTICLE_POLICY).enabled
+        assert session.get(ServiceSetting, NEW_MEDIA_POLICY).enabled
+        assert not session.scalar(select(RunRecord))

@@ -1,0 +1,236 @@
+"""Operator attestation for the existing shared WordPress delivery policies."""
+
+from __future__ import annotations
+
+import json
+from hashlib import sha256
+from typing import Any, Literal
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, defer
+
+from app.adapters.providers.base import ProviderExecutionError
+from app.adapters.providers.registry import execution_connections_by_provider
+from app.adapters.repositories.commercial_service_audit_repository import (
+    CommercialServiceAuditRepository,
+)
+from app.core.config import Settings
+from app.core.db import begin_sqlite_write, get_session
+from app.core.models import ProviderConnection, ServiceSetting
+from app.domain.commercial.audit_context import ServiceAuditContext
+from app.domain.runtime.provider_budget import (
+    SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+    ProviderBudgetService,
+)
+from app.domain.site_knowledge.article_embedding import (
+    NEW_ARTICLE_POLICY,
+    _article_policy,
+    account_revision,
+)
+from app.domain.site_knowledge.native_media import NEW_MEDIA_POLICY, _media_policy, _ready_provider
+from app.domain.site_knowledge.vector_profile_contract import (
+    SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
+    VL_CONNECTION_ID,
+    VL_MODEL,
+    VL_PROBE_REVISION,
+)
+
+POLICIES = {"article": NEW_ARTICLE_POLICY, "media": NEW_MEDIA_POLICY}
+PROVIDER = SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
+
+
+class DeliveryChange(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    kind: Literal["article", "media"]
+    revision: str = Field(pattern="^[0-9a-f]{64}$")
+    enabled: bool
+    confirmed: bool
+    evidence: str | None = Field(default=None, pattern="^[0-9]{3,12}$")
+    text_price: float | None = Field(default=None, gt=0, le=1e9)
+    image_price: float | None = Field(default=None, gt=0, le=1e9)
+
+    @model_validator(mode="after")
+    def check_fields(self) -> DeliveryChange:
+        if (
+            not self.confirmed
+            or self.enabled != bool(self.evidence)
+            or self.enabled != (self.text_price is not None)
+            or (self.enabled and self.kind == "media") != (self.image_price is not None)
+        ):
+            raise ValueError("Confirm scope, evidence and applicable rates")
+        return self
+
+
+class DeliveryConflict(ValueError):
+    pass
+
+
+def _source(db: Session, settings: Settings, lock: bool) -> tuple[str, str, dict[str, Any]]:
+    if (
+        settings.environment != "production"
+        or settings.site_knowledge_vector_backend != "postgres_json"
+    ):
+        return "", "environment", {}
+    if settings.commercial_emergency_stop:
+        return "", "emergency_stop", {}
+    query = select(ProviderConnection).where(ProviderConnection.enabled.is_(True))
+    if lock:
+        db.scalars(
+            query.where(ProviderConnection.provider_type == PROVIDER).with_for_update()
+        ).all()
+    rows = execution_connections_by_provider(
+        db.scalars(query.options(defer(ProviderConnection.secret_ciphertext)))
+    ).get(PROVIDER, [])
+    if len(rows) != 1:
+        return "", "provider", {}
+    row = rows[0]
+    revision = account_revision(row)
+    if row.connection_id == VL_CONNECTION_ID or not _ready_provider(
+        row, {"account_revision": revision}
+    ):
+        return "", "provider", {}
+    try:
+        limits, _ = ProviderBudgetService().native_limits(db, [PROVIDER])
+    except ProviderExecutionError:
+        return "", "budget", {}
+    return revision, "", limits
+
+
+def _view(db: Session, settings: Settings, *, lock: bool = False) -> tuple[dict[str, Any], str]:
+    account, blocked, limits = _source(db, settings, lock)
+    result: dict[str, Any] = {"model": VL_MODEL, "blocked": blocked}
+    for kind, key in POLICIES.items():
+        row = db.get(ServiceSetting, key)
+        cfg = row.config_json if row and isinstance(row.config_json, dict) else {}
+        enabled = bool(row and row.enabled)
+        valid = (_article_policy if kind == "article" else _media_policy)(db) if enabled else None
+        reason = ""
+        if cfg.get("native_search") is True:
+            reason = "search_policy"
+        elif row and (
+            row.setting_kind != key
+            or row.status != "ready"
+            or not cfg
+            or (row.metadata_json is not None and not isinstance(row.metadata_json, dict))
+            or (enabled and not valid)
+            or (not enabled and not (row.metadata_json or {}).get("delivery_revision"))
+        ):
+            reason = "invalid"
+        elif row and account and cfg.get("account_revision") != account:
+            reason = "account_changed"
+        material = [
+            key,
+            account,
+            limits,
+            blocked,
+            enabled,
+            reason,
+            cfg,
+            row.metadata_json if row else None,
+        ]
+        result[kind] = {
+            "revision": sha256(json.dumps(material, sort_keys=True).encode()).hexdigest(),
+            "configured": row is not None,
+            "enabled": enabled,
+            "blocked": reason,
+            "text_price": cfg.get("price_input" if kind == "article" else "query_price")
+            if valid
+            else None,
+            "image_price": cfg.get("image_price") if valid and kind == "media" else None,
+        }
+    return result, account
+
+
+def delivery_profile(settings: Settings) -> dict[str, Any]:
+    with get_session(settings.database_url) as db:
+        return _view(db, settings)[0]
+
+
+def save_delivery(
+    settings: Settings, change: DeliveryChange, audit: ServiceAuditContext
+) -> dict[str, Any]:
+    key = POLICIES[change.kind]
+    with get_session(settings.database_url) as db:
+        begin_sqlite_write(db)
+        if change.enabled:
+            db.get(
+                ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET, with_for_update=True
+            )
+        row = db.get(ServiceSetting, key, with_for_update=True)
+        view, account = _view(db, settings, lock=change.enabled)
+        old = view[change.kind]
+        if (
+            view["blocked"] == "environment"
+            or old["revision"] != change.revision
+            or old["enabled"] == change.enabled
+            or old["blocked"] in ("invalid", "search_policy")
+            or (change.enabled and (view["blocked"] or old["blocked"]))
+        ):
+            raise DeliveryConflict
+        if row is None:
+            row = ServiceSetting(setting_id=key, setting_kind=key, status="ready")
+            db.add(row)
+        if change.enabled:
+            price_revision = uuid4().hex
+            cfg = dict(row.config_json or {})
+            cfg.update(
+                deployment="production",
+                retrieval="postgres_json",
+                incremental=True,
+                account_revision=account,
+            )
+            if change.kind == "article":
+                cfg.update(
+                    probe_revision=VL_PROBE_REVISION,
+                    price_revision=price_revision,
+                    price_input=change.text_price,
+                )
+            else:
+                cfg.update(
+                    probe="vl8b-pixels-4096.v1",
+                    revision=price_revision,
+                    query_price=change.text_price,
+                    image_price=change.image_price,
+                )
+            row.config_json = cfg
+        row.enabled = change.enabled
+        row.metadata_json = {**(row.metadata_json or {}), "delivery_revision": uuid4().hex}
+        try:
+            db.flush()
+            result, _ = _view(db, settings)
+            if change.enabled and (result["blocked"] or result[change.kind]["blocked"]):
+                raise DeliveryConflict
+            CommercialServiceAuditRepository(db).record_service_audit_event(
+                account_id=None,
+                site_id=None,
+                key_id=None,
+                subscription_id=None,
+                plan_id=None,
+                plan_version_id=None,
+                scope_kind="service_setting",
+                scope_id=key,
+                event_kind="site_knowledge.delivery.save",
+                outcome="succeeded",
+                method=audit.method,
+                path=audit.path,
+                trace_id=audit.trace_id,
+                idempotency_key=audit.idempotency_key,
+                actor_kind=audit.actor_kind,
+                actor_ref=audit.actor_ref,
+                payload_json={
+                    "enabled": change.enabled,
+                    "operator_attested": change.enabled,
+                    "evidence_id": change.evidence,
+                    "price_revision": price_revision if change.enabled else None,
+                    "text_price": change.text_price,
+                    "image_price": change.image_price,
+                    "revision": result[change.kind]["revision"],
+                },
+            )
+            db.commit()
+        except IntegrityError as exc:
+            raise DeliveryConflict from exc
+        return result

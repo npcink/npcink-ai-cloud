@@ -17,6 +17,7 @@ import { AdminCredentialField } from '@/components/admin/AdminCredentialField';
 import { ConfirmModal } from '@/components/ui/Modal';
 import { useLocale } from '@/contexts/LocaleContext';
 import { useAdminNavigationGuard } from '@/hooks/useAdminNavigationGuard';
+import { DeliverySettings } from '@/features/admin/vector-settings/DeliverySettings';
 import { readVectorProfile, type VectorProfile } from '@/features/admin/vector-settings/profile';
 import { createApiClient } from '@/lib/api-client';
 
@@ -41,10 +42,11 @@ export default function VectorSettingsPage() {
   const pending = useRef(false);
   const endpointBaseline = articleDraft?.endpoint ?? '';
   const editorDirty = Boolean(zillizToken || zillizEndpoint !== endpointBaseline);
+  const [editingDelivery, setEditingDelivery] = useState(false);
   const router = useRouter();
   const [pendingNavigationHref, setPendingNavigationHref] = useState('');
   const { confirmNavigation, cancelNavigation } = useAdminNavigationGuard(
-    editorDirty, setPendingNavigationHref, href => router.push(href),
+    editorDirty || editingDelivery, setPendingNavigationHref, href => router.push(href),
   );
 
   const load = useCallback(async () => {
@@ -87,7 +89,7 @@ export default function VectorSettingsPage() {
       });
       const next = readVectorProfile(response.data);
       if (!next.article_draft?.token_configured || next.article_draft.endpoint !== endpoint.replace(/\/+$/, '')) throw new Error('Unconfirmed');
-      setProfile(next);
+      setProfile({ ...next, delivery: profile?.delivery });
       setZillizEndpoint(next.article_draft.endpoint);
       setZillizToken('');
       setZillizTokenRevealed(false);
@@ -128,6 +130,12 @@ export default function VectorSettingsPage() {
         <p className="mt-2 break-all text-sm">{profile.runtime.environment} · {profile.runtime.backend} · {profile.runtime.provider_id} · {profile.runtime.model_id} · {profile.runtime.dimensions}</p>
         <Link className="underline text-sm" href="/admin/ai-resources">{zh ? '在 AI 资源中管理 SiliconFlow 账户' : 'Manage SiliconFlow in AI resources'}</Link>
       </BackofficeSectionPanel>}
+      {profile?.delivery && <DeliverySettings value={profile.delivery} zh={zh} disabled={busy || unknown}
+        onEdit={setEditingDelivery} onSave={delivery => setProfile({ ...profile, delivery })}
+        onUnknown={() => {
+          setUnknown(true);
+          setError(zh ? '策略发生变化或保存结果未确认，请重新读取。' : 'Policy changed or save unconfirmed. Reload before editing.');
+        }} />}
       {articleDraft && <BackofficeSectionPanel>
         <h2 className="font-semibold">{zh ? '文章搜索 · Zilliz 测试连接' : 'Article search · Zilliz test connection'}</h2>
         <p role="status" className="mt-2 text-sm">{editorDirty ? (zh ? '有未保存的修改。' : 'Unsaved changes.') : articleDraft.token_configured
