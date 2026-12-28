@@ -1,0 +1,39 @@
+# Opt-in overlay for the private WordPress preview template, not a standalone stack.
+services:
+  wp:
+    volumes:
+      - type: bind
+        source: ../../wp119/web/connect.sock
+        target: /run/wp119-connect.sock
+        read_only: true
+        bind: {create_host_path: false}
+    entrypoint:
+      - /bin/bash
+      - -ec
+      - |
+        test -S /run/wp119-connect.sock
+        a2enmod proxy proxy_http
+        a2disconf other-vhosts-access-log
+        sed -i '/^[[:space:]]*CustomLog /d' /etc/apache2/sites-available/000-default.conf
+        cat >/etc/apache2/conf-enabled/wp119-connect.conf <<'APACHE'
+        Listen 127.0.0.1:18010
+        <VirtualHost 127.0.0.1:18010>
+            ProxyRequests Off
+            ProxyAddHeaders Off
+            ProxyPass / unix:/run/wp119-connect.sock|http://localhost/ disablereuse=On
+        </VirtualHost>
+        APACHE
+        apache2ctl configtest
+        exec docker-entrypoint.sh apache2-foreground
+    environment:
+      WORDPRESS_CONFIG_EXTRA: |
+        define('DISABLE_WP_CRON',true);
+        define('WP_ENVIRONMENT_TYPE','development');
+        define('WP_AUTO_UPDATE_CORE',false);
+        define('WP_HTTP_BLOCK_EXTERNAL',true);
+        define('WP_ACCESSIBLE_HOSTS','127.0.0.1');
+        define('AUTOMATIC_UPDATER_DISABLED',true);
+        define('DISALLOW_FILE_MODS',true);
+        define('COOKIEHASH','${COMPOSE_PROJECT_NAME:?required}');
+        define('NPCINK_CLOUD_ADDON_ALLOW_LOCAL_REQUESTS',true);
+        define('NPCINK_CLOUD_ADDON_DEFAULT_BASE_URL','http://127.0.0.1:18010');
