@@ -43,7 +43,7 @@ Cloud runtime -> hosted model -> reviewed editor-adoption loop. This proves the
 optional hosted Connector/runtime seam; it does not make title, summary,
 translation or rewrite into Npcink-owned editor features. Keep only the usage,
 error, provider, and quality evidence needed to compare this hosted path with
-other execution paths, including a future local/BYOK Connector.
+other execution paths, including the existing official WordPress AI Provider path.
 
 The operator confirmed the
 [value-first development decision on 2026-10-27](docs/engineering/phase-1-scope.md#value-first-development-decision-2026-10-27):

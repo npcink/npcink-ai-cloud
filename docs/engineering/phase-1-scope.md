@@ -19,8 +19,9 @@ operator/customer projections. WordPress AI / Ability remains responsible for
 editor task semantics, review and final WordPress writes. The Phase 1 title and
 summary focus therefore evaluates the usefulness of the existing WordPress
 editor loop and the hosted Connector/runtime seam; it does not make those
-editor tasks Npcink-owned features. A future local/BYOK path would be compared
-with this hosted path, not validated by duplicating the editor. See the [Cloud
+editor tasks Npcink-owned features. The existing official WordPress AI Provider path, where the site owner supplies
+a Provider connection such as DeepSeek, is the comparison path. Compare it with
+Cloud hosting; do not build a second local Connector or duplicate the editor. See the [Cloud
 Runtime Ownership](cloud-runtime-ownership-v1.md), [API Namespace](cloud-api-namespace-v1.md)
 and [slimming inventory](cloud-runtime-slimming-inventory-2026-12-21.md).
 
@@ -65,6 +66,30 @@ availability change.
    保持未知，保留预算、幂等、租户隔离、隐私和写入边界。
 4. 已有商业、检索、图片/ALT、历史读取、备份恢复、保留清理与必要支持的
    正常运行。安全、数据正确性和核心路径阻断不因扩张冻结而搁置。
+
+### Cloud 托管价值盘点（2026-12-27）
+
+WordPress 官方 AI 已提供站点管理员自配 Provider 的连接入口，例如由站点
+管理员自行配置 DeepSeek。Npcink Cloud 不因“也能调用 DeepSeek”而形成独有
+价值；标题、摘要、翻译和改写只是比较两条执行路径时的中性任务样本。
+
+当前只保留以下产品判断边界：
+
+| 能力 | 当前归属与证据判断 | Phase 1 处置 |
+| --- | --- | --- |
+| 官方 AI 编辑器、任务语义、提示词、审阅和最终保存 | WordPress 官方 AI 已拥有；Addon/Cloud 的历史闭环已证明 Cloud 能接入，但不拥有这些功能 | 不重复建设，不把编辑器按钮当作 Npcink 功能 |
+| DeepSeek 或其他模型的单次调用 | 官方 Provider 和 Cloud 都可以完成；已有 Cloud→Addon→Runtime→Provider 联调证据 | 不以模型调用本身作为 Cloud 卖点 |
+| 站点授权、用户/站点关系、权益和额度 | Cloud 当前实现与运行契约负责；已有连接、entitlement 和运行边界 | 保留并维护，除非出现真实授权或额度阻断 |
+| 收费、积分、用量和费用证据 | Cloud 有商业、usage 和 provider-call 记录；已有历史调用费用对账，但不等于用户愿意付费 | 保留事实记录；不为制造样本新增付费调用 |
+| 运行状态、错误回执、幂等和支持诊断 | Cloud/Addon 有 `run_id`、结果读取、失败和回执边界；已有联调证据 | 保留核心路径，修复真实阻断 |
+| 多站点统一管理 | 属于 Cloud 的潜在托管价值，但当前文档不能单独证明用户因此受益 | 停止扩展，等具体多站点问题或真实需求 |
+| Site Knowledge | Cloud 有运行、容量和预算契约；已有技术证据，不等于用户价值已证明 | 只维护现有范围，出现任务阻断再重评 |
+| 新编辑器按钮、第二套 Provider 管理或生成测试页面 | 与官方 AI 或 Addon 已移除的重复入口重叠 | 明确不建设 |
+
+因此，Cloud Phase 1 的产品问题是“托管授权、收费、用量、回执和站点知识
+是否构成相对官方自配 Provider 的明确增量”，不是“Cloud 能否生成标题、摘要
+或改写”。没有具体用户阻塞时，不新增官方 Provider 并存测试、Ollama 联通
+测试或编辑器专项验收。
 
 ### 冻结新增开发的清单
 
