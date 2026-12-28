@@ -7,6 +7,7 @@ from app.core.db import get_session
 from app.core.models import ProviderConnection, RunRecord, ServiceAuditEvent, ServiceSetting, Site
 from app.domain.site_knowledge.article_embedding import NEW_ARTICLE_POLICY, _configured_reader
 from app.domain.site_knowledge.native_media import NEW_MEDIA_POLICY, media_index_id
+from app.domain.site_knowledge.service import SiteKnowledgeService
 from tests.api import test_portal_routes as portal
 from tests.conftest import build_internal_headers
 from tests.integration.test_connection_credit_lifecycle import register
@@ -123,6 +124,15 @@ def test_delivery_policy(tmp_path, existing):
         ).all()
         assert len(events) == 2 and all(e.payload_json["evidence_id"] == "8374621" for e in events)
     site = connect(1)
+
+    def status():
+        with get_session(db) as session:
+            return SiteKnowledgeService(session, settings=settings).status(
+                site_id=site, input_payload={"include_coverage": True}
+            )
+
+    expected = "unbound" if existing else "ready"
+    assert status()["delivery_state"] == dict(article=expected, media=expected)
     with get_session(db) as session:
         reader = _configured_reader(session, site)
         if existing:
@@ -143,6 +153,9 @@ def test_delivery_policy(tmp_path, existing):
     )
     paused = save(pause)
     assert not paused["article"]["enabled"] and paused["media"]["enabled"]
+    result = status()
+    assert result["delivery_state"] == dict(article="paused", media="ready")
+    assert result["article_delivery"]["enabled"] and result["media_delivery"]["enabled"]
     assert connect(2) == site
     with get_session(db) as session:
         assert _configured_reader(session, site).quote(session, site) is None
@@ -152,6 +165,10 @@ def test_delivery_policy(tmp_path, existing):
         )
     resumed = save(dict(body, revision=paused["article"]["revision"], text_price=1.2))
     assert resumed["article"]["text_price"] == 1.2
+    assert status()["delivery_state"] == dict(article="ready", media="ready")
+    settings.commercial_emergency_stop = True
+    assert status()["delivery_state"] == dict(article="paused", media="paused")
+    settings.commercial_emergency_stop = False
     save(pause, 409)
     paused = save(dict(pause, revision=resumed["article"]["revision"]))
     with get_session(db) as session:
@@ -166,6 +183,9 @@ def test_delivery_policy(tmp_path, existing):
         session.get(ProviderConnection, "siliconflow").secret_ciphertext = "rotated"
         session.commit()
     assert read()["media"]["blocked"] == "account_changed"
+    rotated = status()
+    assert not rotated["media_delivery"]["enabled"]
+    assert rotated["delivery_state"]["media"] == "paused"
     save(dict(body, revision=paused["article"]["revision"]), 409)
     save(dict(body, revision=read()["article"]["revision"]), 409)
     with get_session(db) as session:

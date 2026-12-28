@@ -27,10 +27,16 @@ from app.domain.runtime.provider_budget import (
 )
 from app.domain.site_knowledge.article_embedding import (
     NEW_ARTICLE_POLICY,
+    ArticleEmbeddingGrant,
     _article_policy,
     account_revision,
 )
-from app.domain.site_knowledge.native_media import NEW_MEDIA_POLICY, _media_policy, _ready_provider
+from app.domain.site_knowledge.native_media import (
+    NEW_MEDIA_POLICY,
+    _media_policy,
+    _ready_provider,
+    media_index_id,
+)
 from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
     VL_CONNECTION_ID,
@@ -142,6 +148,39 @@ def _view(db: Session, settings: Settings, *, lock: bool = False) -> tuple[dict[
             "image_price": cfg.get("image_price") if valid and kind == "media" else None,
         }
     return result, account
+
+
+def site_delivery_state(
+    db: Session,
+    settings: Settings,
+    site_id: str,
+    reader: ArticleEmbeddingGrant | None,
+    media: dict[str, Any] | None,
+) -> dict[str, str]:
+    """Static availability only. Never issue a grant or reserve spend on a status read."""
+    state = {"article": "unbound", "media": "unbound"}
+    if not reader and not media:
+        return state
+    account, blocked, _ = _source(db, settings, False)
+    if reader:
+        ready = (
+            not blocked
+            and reader.incremental
+            and reader.price_revision
+            and reader.account_revision == account
+        )
+        state["article"] = "ready" if ready else "paused"
+    if media:
+        row = db.get(ServiceSetting, media_index_id(site_id))
+        ready_media = (
+            not blocked
+            and media["enabled"]
+            and row
+            and row.config_json
+            and row.config_json.get("account_revision") == account
+        )
+        state["media"] = "ready" if ready_media else "paused"
+    return state
 
 
 def delivery_profile(settings: Settings) -> dict[str, Any]:

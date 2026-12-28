@@ -1,5 +1,12 @@
 # Runtime 简化决策与维护入口
 
+Status: current
+Owner: Cloud runtime
+
+### 2026-12-28 WordPress 站点投递状态（本地候选）
+
+复用 `site_knowledge_status.v1`，不增加路由、主动探测或另一份站点授权。生产 coverage 的 `delivery_state` 仅描述当前付费投递条件。文章 `article_delivery.enabled` 保持绑定资格语义，不能单独证明可付费：已绑定但策略暂停时继续保留免费撤回和在途回执。媒体单项读取在账户或预算失效时仍返回同代证据，不可据此发起新图片上传。实际准入及 worker 仍需复核权限与预算。见[开通状态及验证](site-knowledge-budget-plan.md)。
+
 ### 2026-12-24 Workspace P3 只读收尾
 
 119 三次耗尽轮数无正文，两次工具校验失败。旧 no_store 记录不能还原具体错误。保留脱敏，按固定错误码区分原因。轮数由 WordPress 决定；仅 Workspace 可选 `final_answer: true`，Cloud 仍完整校验历史声明和配对，向供应商保留已读结果但不再声明可用工具，拒绝新增调用。未指定时沿用原契约。先更新 API 与 edge 再使用插件标志，回退先停发标志。无额外重试、授权、费用通道或存储。
