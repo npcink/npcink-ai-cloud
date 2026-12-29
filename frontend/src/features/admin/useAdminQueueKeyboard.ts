@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 
 type AdminQueueKeyboardOptions = {
   itemIds: readonly string[];
@@ -85,7 +85,9 @@ export function useAdminQueueKeyboard({
     onFocus(id);
   };
 
-  useEffect(() => {
+  // The next key can arrive as soon as navigation commits the new URL.
+  // Replace the previous row's handler in that same commit, before paint.
+  useLayoutEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (!enabled) return;
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;

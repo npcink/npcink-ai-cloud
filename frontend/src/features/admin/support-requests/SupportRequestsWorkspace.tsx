@@ -352,7 +352,7 @@ export function SupportRequestsWorkspace() {
                 <th scope="col" className="w-28 px-3 py-2">{t('common.status')}</th>
                 <th scope="col" className="w-32 px-3 py-2">{t('admin.support_requests_table_scope', {}, 'Account / site')}</th>
                 <th scope="col" className="w-32 px-3 py-2">{t('common.updated_at', {}, 'Updated')}</th>
-                <th scope="col" className="w-64 px-3 py-2 text-right">{t('common.actions', {}, 'Actions')}</th>
+                <th scope="col" className="sticky right-0 z-10 w-64 border-l border-slate-200 bg-slate-50 px-3 py-2 text-right dark:border-slate-800 dark:bg-slate-900">{t('common.actions', {}, 'Actions')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800">
@@ -390,8 +390,11 @@ export function SupportRequestsWorkspace() {
                     <td className="px-3 py-2.5 text-xs text-slate-600 dark:text-slate-300">
                       {item.updated_at ? formatDate(item.updated_at) : t('common.unknown', {}, 'Unknown')}
                     </td>
-                    <td className="px-3 py-2.5">
-                      <div className="flex items-center justify-end gap-2">
+                    <td className={cn(
+                      'sticky right-0 z-10 border-l border-slate-200 px-3 py-2.5 dark:border-slate-800',
+                      isSelected ? 'bg-blue-50 dark:bg-blue-950' : 'bg-white dark:bg-slate-950'
+                    )}>
+                      <div className="flex flex-wrap items-center justify-end gap-2">
                         <button ref={isSelected ? inspectorTriggerRef : undefined} type="button" className="btn btn-secondary btn-sm" aria-pressed={isSelected} onClick={(event) => { inspectorTriggerRef.current = event.currentTarget; inspect(item.request_id); }}>{t('admin.support_requests_inspect_action', {}, 'Inspect')}</button>
                         <Link
                           className="btn btn-secondary btn-sm"

@@ -67,9 +67,19 @@ function identifier(value: string | undefined, fallback: string): string {
 
 export function AdminAuditWorkspace() {
   const { t } = useLocale();
+  // The API matches one exact outcome, even when two codes translate alike.
+  const outcomeOptions = new Map([
+    ['succeeded', `${t('common.succeeded', {}, 'Succeeded')} · succeeded`],
+    ['success', `${t('common.success', {}, 'Success')} · success`],
+    ['error', `${t('common.error', {}, 'Error')} · error`],
+    ['failed', `${t('status.failed')} · failed`],
+    ['partial', t('admin.audit_workspace.outcome_partial')],
+    ['blocked', t('common.blocked', {}, 'Blocked')],
+  ]);
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
+  const outcome = searchParams.get('outcome') || '';
   const [dismissedFocus, setDismissedFocus] = useState(0);
   const offset = positiveInteger(searchParams.get('offset'));
 
@@ -243,15 +253,10 @@ export function AdminAuditWorkspace() {
               </label>
             <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
                 {t('admin.audit_workspace.outcome', {}, 'Outcome')}
-                <select name="outcome" defaultValue={searchParams.get('outcome') || ''} className="input min-w-0 w-36">
+                <select name="outcome" defaultValue={outcome} className="input min-w-0 w-56">
                   <option value="">{t('common.all', {}, 'All')}</option>
-                  <option value="succeeded">{t('common.succeeded', {}, 'Succeeded')}</option>
-                  <option value="success">{t('common.success', {}, 'Success')}</option>
-                  <option value="error">{t('common.error', {}, 'Error')}</option>
-                  <option value="failed">{t('status.failed')}</option>
-                  <option value="partial">{t('admin.audit_workspace.outcome_partial')}</option>
-                  {searchParams.get('outcome') && !['succeeded', 'success', 'error', 'blocked', 'failed', 'partial'].includes(searchParams.get('outcome') || '') ? <option value={searchParams.get('outcome') || ''}>{searchParams.get('outcome')}</option> : null}
-                  <option value="blocked">{t('common.blocked', {}, 'Blocked')}</option>
+                  {Array.from(outcomeOptions, ([code, label]) => <option key={code} value={code}>{label}</option>)}
+                  {outcome && !outcomeOptions.has(outcome) ? <option value={outcome}>{outcome}</option> : null}
                 </select>
               </label>
             <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
@@ -328,7 +333,7 @@ export function AdminAuditWorkspace() {
           {activeFilters.length ? <dl data-ui="admin-audit-active-filters" aria-label={t('admin.audit_workspace.filters')} className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
             {activeFilters.map(({ key, value }) => <div key={key} className="min-w-0 max-w-full">
               <dt className="inline font-medium">{t(FILTER_LABELS[key])}: </dt>
-              <dd className="inline break-all">{key === 'outcome' ? auditOutcomeLabel(value, t) : key === 'event_kind' ? auditEventLabel(value, t) : value}</dd>
+              <dd className="inline break-all">{key === 'outcome' ? outcomeOptions.get(value) ?? auditOutcomeLabel(value, t) : key === 'event_kind' ? auditEventLabel(value, t) : value}</dd>
             </div>)}
           </dl> : null}
         </form>

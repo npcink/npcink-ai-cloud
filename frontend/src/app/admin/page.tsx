@@ -1,5 +1,6 @@
 'use client';
 
+import { issueCount, issueImpact, issueTitle, issueUnit } from '@/features/admin/observability/runtimeIssueCatalog';
 import { normalizeObservationWindow } from '@/features/admin/observability/window';
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -26,6 +27,7 @@ import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 const adminOverviewClient = createApiClient({ idempotencyPrefix: 'admin_overview' });
 
 interface AdminOverview {
+  expiryCutoff: string | null;
   generatedAt: string;
   runtimeTelemetry: {
     generatedAt: string;
@@ -34,6 +36,7 @@ interface AdminOverview {
     summary: string;
     alerts: Array<{
       code: string;
+      count: number | null;
       title: string;
       summary: string;
     }>;
@@ -59,6 +62,7 @@ function overviewNumber(value: unknown): number | null {
 }
 
 function normalizeOverview(raw: any): AdminOverview {
+  const cutoff = raw?.expiring_subscriptions?.within_7_days_expires_before;
   const runtimeTelemetry = raw?.runtime_telemetry ?? {};
   const rawOperatorProjection = raw?.operator_projection ?? {};
   const operatorProjection =
@@ -89,6 +93,7 @@ function normalizeOverview(raw: any): AdminOverview {
   const runtimeTelemetryAlertSummary = runtimeTelemetry?.alert_summary ?? {};
 
   return {
+    expiryCutoff: typeof cutoff === 'string' && /T.*(?:Z|[+-]\d{2}:\d{2})$/.test(cutoff) && Number.isFinite(Date.parse(cutoff)) ? cutoff : null,
     generatedAt: String(raw?.generated_at ?? ''),
     runtimeTelemetry: {
       generatedAt: typeof runtimeTelemetry.generated_at === 'string' ? runtimeTelemetry.generated_at : '',
@@ -98,6 +103,7 @@ function normalizeOverview(raw: any): AdminOverview {
       alerts: Array.isArray(runtimeTelemetryAlertSummary.alerts)
         ? runtimeTelemetryAlertSummary.alerts.map((item: any) => ({
             code: String(item?.code ?? ''),
+            count: overviewNumber(item?.count),
             title: String(item?.title ?? ''),
             summary: String(item?.summary ?? ''),
           }))
@@ -179,34 +185,6 @@ function overviewActionHref(scope: string, diagnosticHref?: string): string {
     return '/admin/coverage';
   }
   return diagnosticHref || '/admin/troubleshooting';
-}
-
-function overviewRuntimeAlertTitle(
-  alert: AdminOverview['runtimeTelemetry']['alerts'][number] | undefined,
-  t: (key: string, vars?: Record<string, string>, fallback?: string) => string
-): string {
-  if (!alert) return '';
-  const known: Record<string, [string, string]> = {
-    'hosted_model.provider_errors': ['admin.troubleshooting.issue_provider_errors', 'Provider call errors'],
-    'hosted_model.failed_runs': ['admin.troubleshooting.issue_runtime_failed', 'Runtime runs failed'],
-    'hosted_model.provider_call_gap': ['admin.troubleshooting.issue_provider_gap', 'Provider call coverage gap'],
-  };
-  const copy = known[alert.code];
-  return copy ? t(copy[0], {}, copy[1]) : alert.title || alert.code;
-}
-
-function overviewRuntimeAlertSummary(
-  alert: AdminOverview['runtimeTelemetry']['alerts'][number] | undefined,
-  t: (key: string, vars?: Record<string, string>, fallback?: string) => string
-): string {
-  if (!alert) return '';
-  const known: Record<string, [string, string]> = {
-    'hosted_model.provider_errors': ['admin.troubleshooting.issue_provider_errors_desc', 'Provider calls are returning errors in the current telemetry window.'],
-    'hosted_model.failed_runs': ['admin.troubleshooting.issue_runtime_failed_desc', 'Runtime runs are failing before or during provider execution.'],
-    'hosted_model.provider_call_gap': ['admin.troubleshooting.issue_provider_gap_desc', 'Some runtime runs do not have matching provider-call telemetry.'],
-  };
-  const copy = known[alert.code];
-  return copy ? t(copy[0], {}, copy[1]) : alert.summary;
 }
 
 function AdminOverviewContent() {
@@ -340,18 +318,15 @@ function AdminOverviewContent() {
           const alert = alertCode
             ? overview.runtimeTelemetry.alerts.find((candidate) => candidate.code === alertCode)
             : overview.runtimeTelemetry.alerts[0];
+          // The projected value counts alert types, not events for this alert.
           return {
-            title:
-              overviewRuntimeAlertTitle(alert, t) ||
-              t('admin.watch_runtime_telemetry_title', {}, 'Runtime telemetry needs review'),
-            reason:
-              overviewRuntimeAlertSummary(alert, t) ||
-              overview.runtimeTelemetry.summary ||
-              t(
-                'admin.watch_runtime_telemetry_reason',
-                {},
-                'Runtime telemetry coverage needs review before traffic expands.'
-              ),
+            title: alert ? issueTitle(alert, t) : t('admin.watch_runtime_telemetry_title'),
+            reason: alert && issueUnit(alert.code) !== 'unknown'
+              ? issueImpact(alert.code, t)
+              : alert?.summary || overview.runtimeTelemetry.summary || t('admin.watch_runtime_telemetry_reason'),
+            value: alert && alert.count !== null && Number.isSafeInteger(alert.count)
+              ? issueCount({ code: alert.code, count: alert.count }, t)
+              : t('common.unknown'),
           };
         }
         case 'provider_budget_pressure':
@@ -403,11 +378,13 @@ function AdminOverviewContent() {
           {},
           'Formal operational readiness evidence is unavailable. Do not treat recent traffic as proof that the platform is ready.'
         );
+      case 'provider_budget_exceeded':
+        return t('admin.watch_provider_budget_exceeded_reason');
       case 'runtime_error':
         return t(
           'admin.home_status_error',
           {},
-          'Platform callbacks are failing and need operator intervention now.'
+          'Runtime issues need review. See the affected items below.'
         );
       case 'warning':
         return t(
@@ -445,8 +422,15 @@ function AdminOverviewContent() {
     if (typeof code === 'string' && code.trim()) params.set('focus', code.trim());
     return `/admin/troubleshooting?${params}`;
   };
+  // Use the server snapshot boundary, including its timezone and sub-second precision.
+  const expiryHref = overview.expiryCutoff ? `/admin/subscriptions?${new URLSearchParams({
+    risk: 'all', status_group: 'active', sort: 'expiry', expires_before: overview.expiryCutoff,
+  })}` : null;
   const actionItems = operatorWatchItems.map((item, index) => {
     const source = overview.operatorProjection.watchItems[index];
+    if (source.code === 'commercial_subscription_expiring' && expiryHref) {
+      return { ...item, href: expiryHref };
+    }
     return { ...item, href: overviewActionHref(item.scope, source?.code === 'runtime_telemetry' ? runtimeDiagnosticHref(source.detailArgs.alert_code) : undefined) };
   });
   const severityLabel = (severity: 'watch' | 'warn' | 'action-needed') =>
@@ -456,7 +440,10 @@ function AdminOverviewContent() {
         ? t('admin.severity_warn', {}, 'Warn')
         : t('admin.severity_watch', {}, 'Watch');
   const primaryRuntimeItem = overview.operatorProjection.watchItems.find(item => item.code === 'runtime_telemetry');
-  const primaryActionHref = overview.operatorProjection.primaryAction.kind === 'runtime_telemetry' && primaryRuntimeItem
+  const primaryActionHref = overview.operatorProjection.primaryAction.kind === 'coverage' && expiryHref
+    && actionItems.some(item => item.href === expiryHref) && !actionItems.some(item => item.href === '/admin/coverage')
+    ? expiryHref
+    : overview.operatorProjection.primaryAction.kind === 'runtime_telemetry' && primaryRuntimeItem
     ? runtimeDiagnosticHref(primaryRuntimeItem.detailArgs.alert_code)
     : overview.operatorProjection.primaryAction.href;
   const primaryActionLabel =
@@ -525,7 +512,7 @@ function AdminOverviewContent() {
                   <td className="whitespace-nowrap px-4 py-2 text-right align-top tabular-nums">{item.value}</td>
                   <td className="px-4 py-2 align-top">
                     <Link href={item.href} className="font-medium text-blue-700 underline-offset-2 hover:underline dark:text-blue-300">
-                      {item.scope.startsWith('commercial.') ? t('admin.home_open_service_status') : index === primaryRow ? primaryActionLabel : t('admin.home_action_open')}
+                      {item.href === expiryHref ? t('admin.home_open_expiring') : item.scope.startsWith('commercial.') ? t('admin.home_open_service_status') : index === primaryRow ? primaryActionLabel : t('admin.home_action_open')}
                     </Link>
                   </td>
                 </tr>

@@ -11,21 +11,25 @@ import {
   writeAdminVisualReceipt,
 } from './helpers/admin-visual-receipt';
 
-test('audit preserves failed and unknown outcomes and reports missing focused evidence', async ({ page }, testInfo) => {
+test('audit preserves exact and unknown outcomes and reports missing focused evidence', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 900, height: 1050 });
   const requests = await installAuditBoundaryHarness(page, async (route, url) => {
     await route.fulfill({ json: buildAdminApiEnvelope({ ...(url.searchParams.get('event_id') === '999' ? auditPage(0, 0) : { ...auditPage(1, 0), items: auditPage(1, 0).items.map(row => ({ ...row, site_id: 'bounded-site', outcome: url.searchParams.get('outcome') || '' })) }), ...buildAuditMetadata(url.searchParams) }) });
   });
-  for (const outcome of ['failed', 'future-outcome']) {
+  for (const outcome of ['succeeded', 'success', 'error', 'failed', 'future-outcome']) {
     await page.goto(`/admin/audit?outcome=${outcome}&site_id=bounded-site&focus=999`);
     const absent = page.locator('[data-ui="admin-audit-focus-absent"]');
     await expect(absent).toContainText('999');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(900);
     await page.screenshot({ path: testInfo.outputPath(`audit-absent-${outcome}-900.png`), fullPage: true, animations: 'disabled' });
     await page.getByText(/More filters|更多筛选/, { exact: true }).click();
-    await expect(page.locator('select[name="outcome"]')).toHaveValue(outcome);
+    const select = page.locator('select[name="outcome"]');
+    await expect(select).toHaveValue(outcome);
+    const label = await select.locator('option:checked').innerText();
+    if (outcome !== 'future-outcome') expect(label).toMatch(new RegExp(`.+ · ${outcome}$`));
+    await expect(page.locator('[data-ui="admin-audit-active-filters"]')).toContainText(label);
     await page.getByRole('button', { name: /Apply filters|应用筛选/, exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(`outcome=${outcome}`));
+    await expect(page).toHaveURL(url => url.searchParams.get('outcome') === outcome && !url.searchParams.has('focus'));
     await page.goto(`/admin/audit?outcome=${outcome}&site_id=bounded-site&focus=999`);
     await page.getByRole('button', { name: /Find this exact event|精确查找此事件/ }).click();
     await expect.poll(() => requests.at(-1)?.searchParams.get('event_id')).toBe('999');

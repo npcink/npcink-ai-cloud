@@ -362,7 +362,7 @@ function AdminVectorObservabilityContent() {
           <span>{t('admin.vector_obs.no_hit')} {displayCount(totals.noHitTotal)}</span>
           <span>{t('admin.vector_obs.no_hit_rate')} {totals.searchQueriesTotal && totals.noHitRate !== null ? formatPercent(totals.noHitRate) : '—'}</span>
           <span>{t('admin.vector_obs.p95')} {totals.searchQueriesTotal && totals.p95SearchLatencyMs !== null ? `${formatNumber(totals.p95SearchLatencyMs)} ms` : '—'}</span>
-          <span>Top1 {totals.searchQueriesTotal && totals.avgTop1Score !== null ? formatScore(totals.avgTop1Score) : '—'}</span>
+          <span>{c('首条结果平均得分', 'Average top result score')} {totals.searchQueriesTotal && totals.avgTop1Score !== null ? formatScore(totals.avgTop1Score) : '—'}</span>
           <span>{c('最新索引快照', 'Latest index snapshot')}: {t('admin.vector_obs.coverage_value', { docs: displayCount(totals.currentDocumentCount), chunks: displayCount(totals.currentChunkCount) })}</span>
           <span>{c('最近检索：', 'Last search: ')}{data?.lastSearchAt ? formatDate(data.lastSearchAt) : c('时间未提供', 'Time not provided')}</span>
           {!isEmpty ? <span data-ui="vector-signal-scope" className="text-xs text-slate-500 dark:text-slate-400">{c('历史信号，当前恢复未核实，也不能说明当前仍不可用。刷新只重读记录。', 'Historical signal; current recovery is unverified. These records do not establish continued unavailability. Refresh only reloads records.')}</span> : null}

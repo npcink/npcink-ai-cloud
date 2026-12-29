@@ -7,7 +7,7 @@ import { readDelivery, type Delivery } from './profile';
 const client = createApiClient({ idempotencyPrefix: 'knowledge_delivery' });
 const reasons: Record<string, [string, string]> = {
   environment: ['仅正式环境的 PostgreSQL 索引可修改投递策略。', 'Read-only outside production PostgreSQL storage.'],
-  provider: ['请先在 AI 资源中配置唯一可用的 SiliconFlow 执行账户。', 'Configure one ready SiliconFlow execution account in AI resources.'],
+  provider: ['请先在模型供应商中配置唯一可用的 SiliconFlow 执行账户。', 'Configure one ready SiliconFlow execution account in Model suppliers.'],
   budget: ['请先配置账户的人民币日预算和月预算。', 'Configure daily and monthly CNY budgets first.'],
   emergency_stop: ['商业服务已紧急暂停。', 'Commercial services are stopped.'],
   account_changed: ['账户已变更，需核对原绑定。', 'Account changed. Review existing bindings.'],
