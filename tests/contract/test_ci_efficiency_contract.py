@@ -987,7 +987,7 @@ def test_totp_activation_contract_runs_after_build_with_private_artifacts() -> N
     assert browser < bff
     assert "pnpm --dir frontend run build" not in section
     config = (ROOT / "frontend/playwright.config.ts").read_text(encoding="utf-8")
-    assert "command: `pnpm run build &&" in config
+    assert "`pnpm run build &&" in config
     assert "reuseExistingServer: false" in config
 
 
@@ -1056,3 +1056,47 @@ def test_core_and_worker_changes_select_executable_tests(source: str, suite: str
     ).stdout.splitlines()
     assert selected and any(path.startswith(suite + "/") for path in selected)
     assert all((ROOT / path).is_file() for path in selected)
+
+
+def test_critical_build_reuse_is_step_local_and_checks_identity() -> None:
+    workflow = CI_WORKFLOW.read_text()
+    critical = workflow.split("- name: Critical frontend paths", 1)[1].split("- name:", 1)[0]
+    marker = "export NPCINK_CLOUD_CI_BUILD_ID="
+    assert workflow.count("NPCINK_CLOUD_CI_BUILD_ID") == 1
+    assert (
+        critical.index("admin-operator-path.spec.ts")
+        < critical.index("cat frontend/.next/BUILD_ID")
+        < critical.index('test -n "$build_id"')
+        < critical.index(marker)
+        < critical.index("run-admin-visual-checks.mjs")
+        < critical.index("portal-workspace-path.spec.ts")
+    )
+    config = (ROOT / "frontend/playwright.config.ts").read_text()
+    assert "process.env.CI && process.env.NPCINK_CLOUD_CI_BUILD_ID" in config
+    expected = (
+        'test "$(cat .next/standalone/frontend/.next/BUILD_ID)"'
+        ' = "$NPCINK_CLOUD_CI_BUILD_ID" &&'
+    )
+    assert expected in config
+
+
+def test_frontend_dependency_preflight_replays_checked_out_inputs(monkeypatch, capsys) -> None:
+    import textwrap
+
+    frontend = CI_WORKFLOW.read_text().split("\n  frontend:\n", 1)[1]
+    step = frontend.split("- name: Check reviewed 119 frontend inputs", 1)[1].split("- name:", 1)[0]
+    assert frontend.index(step) < frontend.index("- name: Setup pnpm")
+    assert "github.event_name == 'pull_request'" in step
+    assert "github.base_ref != 'production'" in step
+    code = textwrap.dedent(step.split("python3 - <<'PY'\n", 1)[1].split("\n          PY", 1)[0])
+    from scripts import cloud119
+
+    inputs = {f"HEAD:{path}": (ROOT / path).read_bytes() for path in cloud119.FRONTEND_INPUTS}
+    monkeypatch.setattr(cloud119, "git", lambda cmd, spec: inputs[spec])
+    exec(code, {})
+    assert not capsys.readouterr().out
+    inputs["HEAD:pnpm-lock.yaml"] += b"\n# changed\n"
+    with pytest.raises(SystemExit) as error:
+        exec(code, {})
+    assert error.value.code == 1
+    assert "::error::" in capsys.readouterr().out
