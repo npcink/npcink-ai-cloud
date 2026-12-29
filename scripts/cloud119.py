@@ -31,8 +31,8 @@ PATHS = {
 }
 FRONTEND_INPUTS = ("frontend/package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml")
 # Previous inputs are permitted only on the running side of the offline image transition.
-PREVIOUS_INPUTS = "0b61c877d065537f9c622c606120c53d2316587845495a4fc0b3ccec092bf688"
-IMAGE_INPUTS = "9a17a634c45f49a6207182d30d59cbaed8d49301d16b4c487aaa03291b43be67"
+PREVIOUS_INPUTS = "9a17a634c45f49a6207182d30d59cbaed8d49301d16b4c487aaa03291b43be67"
+IMAGE_INPUTS = "5438e7d6dedd5d3baab14ca6318f850e66286287a9996bc428bfe199f94fdf41"
 FIXED = [
     "Dockerfile",
     "pyproject.toml",

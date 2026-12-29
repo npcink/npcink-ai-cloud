@@ -2041,7 +2041,7 @@ def test_baseline_scripts_lock_migration_and_schema_checks() -> None:
     assert "deploy/remote-smoke.sh" in release_smoke_script
     assert "/internal/service/observability/summary" in remote_smoke_script
     assert "/health/operational-ready" in remote_smoke_script
-    assert 'NPCINK_CLOUD_PROFILE_ID:-text.ai' in remote_smoke_script
+    assert "NPCINK_CLOUD_PROFILE_ID:-text.ai" in remote_smoke_script
     assert '"policy":{"allow_fallback":false}}' in remote_smoke_script
     assert 'openssl dgst -sha256 -hmac "${SECRET}"' not in remote_smoke_script
     assert 'NPCINK_CLOUD_HMAC_SECRET="${SECRET}" python3 -c' in remote_smoke_script
@@ -2737,37 +2737,53 @@ def test_lightweight_release_policy_gate_is_documented(tmp_path: Path) -> None:
             {
                 "package-ecosystem": "github-actions",
                 "directory": "/",
-                "schedule": {
-                    "interval": "weekly",
-                    "day": "monday",
-                    "time": "09:00",
-                    "timezone": "Asia/Shanghai",
-                },
+                "schedule": {"interval": "monthly", "time": "09:00", "timezone": "Asia/Shanghai"},
                 "open-pull-requests-limit": 2,
+                "ignore": [
+                    {
+                        "dependency-name": "alibaba/open-code-review",
+                        "update-types": [
+                            "version-update:semver-major",
+                            "version-update:semver-minor",
+                            "version-update:semver-patch",
+                        ],
+                    }
+                ],
+                "groups": {
+                    "monthly-github-actions": {
+                        "applies-to": "version-updates",
+                        "patterns": ["*"],
+                        "update-types": ["minor", "patch"],
+                    }
+                },
                 "labels": ["dependencies"],
             },
             {
                 "package-ecosystem": "npm",
                 "directory": "/",
-                "schedule": {
-                    "interval": "weekly",
-                    "day": "monday",
-                    "time": "09:30",
-                    "timezone": "Asia/Shanghai",
-                },
+                "schedule": {"interval": "monthly", "time": "09:30", "timezone": "Asia/Shanghai"},
                 "open-pull-requests-limit": 2,
+                "groups": {
+                    "monthly-npm": {
+                        "applies-to": "version-updates",
+                        "patterns": ["*"],
+                        "update-types": ["minor", "patch"],
+                    }
+                },
                 "labels": ["dependencies"],
             },
             {
                 "package-ecosystem": "uv",
                 "directory": "/",
-                "schedule": {
-                    "interval": "weekly",
-                    "day": "monday",
-                    "time": "10:00",
-                    "timezone": "Asia/Shanghai",
-                },
+                "schedule": {"interval": "monthly", "time": "10:00", "timezone": "Asia/Shanghai"},
                 "open-pull-requests-limit": 2,
+                "groups": {
+                    "monthly-uv": {
+                        "applies-to": "version-updates",
+                        "patterns": ["*"],
+                        "update-types": ["minor", "patch"],
+                    }
+                },
                 "labels": ["dependencies"],
             },
         ],

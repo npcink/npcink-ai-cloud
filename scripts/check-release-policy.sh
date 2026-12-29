@@ -150,39 +150,55 @@ require_canonical_dependabot_config() {
 
 	IFS= read -r -d '' expected <<'YAML' || true
 version: 2
-# Pre-GA maintenance: keep each weekly ecosystem queue small and reviewable.
+# Pre-GA maintenance: keep each monthly ecosystem queue small and reviewable.
 # Docker and digest-lock updates stay in the independent image-lock scan lane.
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
       time: "09:00"
       timezone: Asia/Shanghai
     open-pull-requests-limit: 2
+    ignore:
+      # Skip routine bumps of the disabled reviewer, not security updates.
+      - dependency-name: alibaba/open-code-review
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+    groups:
+      monthly-github-actions:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
     labels:
       - dependencies
 
   - package-ecosystem: npm
     directory: /
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
       time: "09:30"
       timezone: Asia/Shanghai
     open-pull-requests-limit: 2
+    groups:
+      monthly-npm:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
     labels:
       - dependencies
 
   - package-ecosystem: uv
     directory: /
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
       time: "10:00"
       timezone: Asia/Shanghai
     open-pull-requests-limit: 2
+    groups:
+      monthly-uv:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
     labels:
       - dependencies
 YAML
