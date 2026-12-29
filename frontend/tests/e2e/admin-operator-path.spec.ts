@@ -127,15 +127,14 @@ test('admin operator path smoke: queue and inspector routes stay connected', asy
   await expect(page.getByRole('link', { name: /Open customer service status|打开客户服务状态|打開客戶服務狀態/i })).toHaveCount(0);
   await expect(page.getByRole('main').getByRole('table', { name: /Todo and exceptions|待办与异常/ })).toBeVisible();
   await expect(page.getByRole('main').locator('details')).toHaveCount(0);
+  const callGap = page.locator('[data-ui="admin-overview-action"]').filter({
+    hasText: /Call records missing|调用记录缺失/i,
+  });
+  await expect(callGap).toBeVisible();
   await expect(
-    page
-      .getByText(/Call records missing|调用记录缺失/i)
-      .first()
+    callGap.getByText(/Call history is incomplete\. Run failure is not confirmed|调用链不完整，不能据此判定运行失败/i)
   ).toBeVisible();
-  await expect(
-    page.getByText(/Missing records do not establish that the request failed|记录缺失不等于请求失败/i).first()
-  ).toBeVisible();
-  await expect(page.locator('a[href="/admin/troubleshooting"]').first()).toBeVisible();
+  await expect(callGap.locator('a[href^="/admin/troubleshooting"]')).toBeVisible();
 
   await page.goto('/admin/coverage');
   await expect(page.getByRole('heading', { level: 1, name: /^(Service status|服务状态|服務狀態) · 3$/i })).toBeVisible();
