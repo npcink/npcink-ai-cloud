@@ -24,6 +24,7 @@ from app.core.models import (
 )
 from app.domain.commercial.credits import SITE_KNOWLEDGE_INDEX_METERING_CLASS
 from app.domain.observability import run_metrics
+from app.domain.site_knowledge import article_projection
 from app.domain.site_knowledge.contracts import (
     NATIVE_ARTICLES_SURFACE,
     SITE_KNOWLEDGE_SEARCH_ABILITY,
@@ -790,8 +791,10 @@ def _record_search_metric(
         :64
     ]
     metric.result_count = len(results)
-    metric.no_hit = not results and not (
-        input_payload.get("search_surface") == NATIVE_ARTICLES_SURFACE and metric.status == "failed"
+    metric.no_hit = (
+        metric.status == "succeeded"
+        and result_json.get("status") == "ready"
+        and results_value == []
     )
     metric.top1_score = round(float(scores[0] if scores else 0.0), 4)
     metric.avg_score = round(sum(scores) / len(scores), 4) if scores else 0.0
@@ -807,7 +810,8 @@ def _record_search_metric(
     metric.embedding_provider = _embedding_provider(settings)
     metric.embedding_model = _embedding_model(settings)
     metric.embedding_dimensions = _embedding_dimensions(settings)
-    metric.vector_backend = _vector_backend(settings)
+    binding = article_projection.search_binding(run, native=native)
+    metric.vector_backend = "milvus" if binding is not None else _vector_backend(settings)
     metric.latency_ms = _duration_ms(execution_started_at, finished_at)
     metric.finished_at = finished_at
 

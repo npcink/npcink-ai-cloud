@@ -1186,13 +1186,12 @@ class SiteKnowledgeService:
                 )
             self._require_sql_authority()
             self._require_embedding_pricing()
-        projection = None
-        if native_articles and self.budget_run is not None:
-            binding = (self.budget_run.policy_json or {}).get(ARTICLE_SPACE, {})
-            if binding.get("retrieval") == "milvus":
-                projection = article_projection.ready(
-                    self.repository.session, self.settings, site_id, binding
-                )
+        binding = article_projection.search_binding(self.budget_run, native=native_articles)
+        projection = (
+            article_projection.ready(self.repository.session, self.settings, site_id, binding)
+            if binding is not None
+            else None
+        )
         embedding_started = time.perf_counter()
         query_embedding = self._embed_text(
             query,

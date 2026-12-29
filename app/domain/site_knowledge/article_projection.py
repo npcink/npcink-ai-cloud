@@ -23,8 +23,10 @@ from app.domain.site_knowledge.backends import (
     ZillizCloudSiteKnowledgeBackend,
     _escape_expr_string,
     _extract_hit_entity,
+    native_backend,
+    search_batches,
 )
-from app.domain.site_knowledge.vector_profile_contract import VL_DIMENSIONS, VL_METRIC, VL_SPACE_ID
+from app.domain.site_knowledge.vector_profile_contract import VL_DIMENSIONS, VL_SPACE_ID
 
 COLLECTION = "native_articles_qwen3_vl_4096_v1"
 PENDING = "article_projection_pending"
@@ -43,30 +45,6 @@ SECRET = Path("/run/secrets/native_article_milvus")
 
 def _backend(settings: Settings) -> ZillizCloudSiteKnowledgeBackend:
     return native_backend(settings, SECRET, "article_runtime", COLLECTION)
-
-
-def native_backend(
-    settings: Settings, secret: Path, user: str, collection: str
-) -> ZillizCloudSiteKnowledgeBackend:
-    if settings.environment not in ("development", "test"):
-        raise _invalid()
-    try:
-        password = secret.read_text(encoding="ascii").strip()
-    except (OSError, UnicodeError):
-        raise _invalid() from None
-    if len(password) != 32 or any(c not in "0123456789abcdef" for c in password):
-        raise _invalid()
-    scoped = settings.model_copy(
-        update={
-            "site_knowledge_zilliz_uri": "http://milvus:19530",
-            "site_knowledge_zilliz_database": "default",
-            "site_knowledge_zilliz_token": user + ":" + password,
-            "site_knowledge_zilliz_collection": collection,
-            "site_knowledge_embedding_dimensions": VL_DIMENSIONS,
-            "site_knowledge_vector_metric_type": VL_METRIC,
-        }
-    )
-    return ZillizCloudSiteKnowledgeBackend(scoped, required_index="FLAT")
 
 
 def _stamp(row: Chunk) -> str:
@@ -194,6 +172,16 @@ def on_change(session: Session, settings: Settings, run: RunRecord, post: int) -
             logging.getLogger(__name__).warning("Native article projection pending repair")
 
 
+def search_binding(run: RunRecord | None, *, native: bool) -> dict[str, str] | None:
+    """The admitted article search route, not evidence of a completed RPC."""
+    if not native or run is None:
+        return None
+    binding = (run.policy_json or {}).get(ARTICLE_SPACE)
+    if isinstance(binding, dict) and binding.get("retrieval") == "milvus":
+        return binding
+    return None
+
+
 def ready(
     session: Session, settings: Settings, source: str, binding: dict[str, str]
 ) -> ZillizCloudSiteKnowledgeBackend:
@@ -217,27 +205,15 @@ def candidates(
     if len(vector) != VL_DIMENSIONS or not 0 < math.hypot(*vector) < math.inf:
         raise _invalid()
     exclude = f" and post_id != {current_post_id}" if current_post_id > 0 else ""
-    try:
-        result = backend.client.search(
-            collection_name=backend.collection,
-            data=[vector],
-            limit=80,
-            consistency_level="Strong",
-            filter=f'site_id == "{_escape_expr_string(index)}" and source_type == "post" '
-            'and post_type == "post" and post_status == "publish"' + exclude,
-            output_fields=["site_id", "post_id", "source_id", "chunk_index", "content_hash"],
-        )
-    except Exception as exc:
-        raise SiteKnowledgeBackendError(
-            "site_knowledge.zilliz_search_failed", "Article retrieval failed"
-        ) from exc
-    if (
-        not isinstance(result, list)
-        or len(result) != 1
-        or not isinstance(result[0], list)
-        or len(result[0]) > 80
-    ):
-        raise _invalid()
+    result = search_batches(
+        backend,
+        data=[vector],
+        limit=80,
+        strong=True,
+        expression=f'site_id == "{_escape_expr_string(index)}" and source_type == "post" '
+        'and post_type == "post" and post_status == "publish"' + exclude,
+        output_fields=["site_id", "post_id", "source_id", "chunk_index", "content_hash"],
+    )
     scores = {}
     for hit in result[0]:
         entity = _extract_hit_entity(hit)

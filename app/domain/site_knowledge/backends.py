@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Protocol
 
 from app.core.config import Settings
+from app.domain.site_knowledge.vector_profile_contract import VL_DIMENSIONS, VL_METRIC
 
 
 class SiteKnowledgeBackendError(RuntimeError):
@@ -272,31 +274,23 @@ class ZillizCloudSiteKnowledgeBackend:
             filters.append(f"post_id != {current_post_id}")
 
         try:
-            result = self.client.search(
-                collection_name=self.collection,
-                data=[[float(value) for value in query_embedding]],
-                filter=" and ".join(filters),
-                limit=max(1, limit),
-                output_fields=[
-                    "post_id",
-                    "source_type",
-                    "source_id",
-                    "parent_post_id",
-                    "chunk_index",
-                    "post_type",
-                    "post_status",
-                    "title",
-                    "url",
-                    "chunk_text",
-                ],
-            )
-        except Exception as error:
+            vector = [float(value) for value in query_embedding]
+        except (ValueError, TypeError, OverflowError) as error:
             raise SiteKnowledgeBackendError(
-                "site_knowledge.zilliz_search_failed",
-                "Zilliz site knowledge search failed",
+                "site_knowledge.zilliz_search_failed", "Invalid query vector"
             ) from error
-
-        return _parse_zilliz_search_hits(result)
+        result = search_batches(
+            self,
+            data=[vector],
+            expression=" and ".join(filters),
+            limit=max(1, limit),
+            output_fields=[
+                "post_id", "source_type", "source_id", "parent_post_id", "chunk_index",
+                "post_type", "post_status", "title", "url", "chunk_text",
+            ],
+            strong=False,
+        )
+        return _parse_zilliz_search_hits(result[0])
 
     def _ensure_collection(self) -> None:
         try:
@@ -435,9 +429,69 @@ class ZillizCloudSiteKnowledgeBackend:
             ) from error
 
 
-def _parse_zilliz_search_hits(result: Any) -> list[VectorSearchHit]:
-    first_result = result[0] if isinstance(result, list) and result else []
-    hits = first_result if isinstance(first_result, list) else []
+def native_backend(
+    settings: Settings, secret: Path, user: str, collection: str
+) -> ZillizCloudSiteKnowledgeBackend:
+    """Use only the scoped development mount, never a draft or production credential."""
+    unavailable = SiteKnowledgeBackendError(
+        "site_knowledge.index_not_ready", "Native projection unavailable"
+    )
+    if settings.environment not in ("development", "test"):
+        raise unavailable
+    try:
+        password = secret.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        raise unavailable from None
+    if len(password) != 32 or any(c not in "0123456789abcdef" for c in password):
+        raise unavailable
+    scoped = settings.model_copy(
+        update={
+            "site_knowledge_zilliz_uri": "http://milvus:19530",
+            "site_knowledge_zilliz_database": "default",
+            "site_knowledge_zilliz_token": user + ":" + password,
+            "site_knowledge_zilliz_collection": collection,
+            "site_knowledge_embedding_dimensions": VL_DIMENSIONS,
+            "site_knowledge_vector_metric_type": VL_METRIC,
+        }
+    )
+    return ZillizCloudSiteKnowledgeBackend(scoped, required_index="FLAT")
+
+
+def search_batches(
+    backend: ZillizCloudSiteKnowledgeBackend,
+    *,
+    data: list[list[float]],
+    expression: str,
+    limit: int,
+    output_fields: list[str],
+    strong: bool,
+) -> list[list[Any]]:
+    """One Milvus RPC. Callers own visibility filters, hit validation and ranking."""
+    try:
+        result = backend.client.search(
+            collection_name=backend.collection,
+            data=data,
+            filter=expression,
+            limit=limit,
+            output_fields=output_fields,
+            **({"consistency_level": "Strong"} if strong else {}),
+        )
+    except Exception as error:
+        raise SiteKnowledgeBackendError(
+            "site_knowledge.zilliz_search_failed", "Vector search failed"
+        ) from error
+    if (
+        not isinstance(result, list)
+        or len(result) != len(data)
+        or any(not isinstance(batch, list) or len(batch) > limit for batch in result)
+    ):
+        raise SiteKnowledgeBackendError(
+            "site_knowledge.index_not_ready", "Invalid vector search response"
+        )
+    return result
+
+
+def _parse_zilliz_search_hits(hits: list[Any]) -> list[VectorSearchHit]:
     parsed: list[VectorSearchHit] = []
     for hit in hits:
         entity = _extract_hit_entity(hit)
@@ -456,7 +510,11 @@ def _parse_zilliz_search_hits(result: Any) -> list[VectorSearchHit]:
                 score=_extract_hit_score(hit),
             )
         )
-    return [hit for hit in parsed if hit.post_id > 0 and hit.chunk_text]
+    if any(hit.post_id <= 0 or not hit.chunk_text for hit in parsed):
+        raise SiteKnowledgeBackendError(
+            "site_knowledge.index_not_ready", "Incomplete vector search hit"
+        )
+    return parsed
 
 
 def _extract_hit_entity(hit: Any) -> dict[str, Any]:

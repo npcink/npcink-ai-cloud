@@ -55,3 +55,38 @@ def test_zilliz_connection_does_not_swallow_worker_shutdown(
 
     with pytest.raises(KeyboardInterrupt):
         ZillizCloudSiteKnowledgeBackend(settings)
+
+
+@pytest.mark.parametrize("response", [None, [], [None], [[], []], [[{}, {}]], [[{}]], [[]]])
+def test_zilliz_search_only_accepts_an_explicit_empty_batch(response):
+    calls = []
+
+    def search(**kwargs):
+        calls.append(kwargs)
+        return response
+
+    backend = object.__new__(ZillizCloudSiteKnowledgeBackend)
+    backend.collection = "fixture"
+    backend.client = SimpleNamespace(search=search)
+
+    def request():
+        return backend.search(
+            site_id="site_a",
+            query_embedding=[1.0],
+            post_types=["post"],
+            statuses=["publish"],
+            source_types=["post"],
+            current_post_id=7,
+            limit=1,
+        )
+
+    if response == [[]]:
+        assert request() == []
+    else:
+        with pytest.raises(SiteKnowledgeBackendError) as exc:
+            request()
+        assert exc.value.error_code == "site_knowledge.index_not_ready"
+    (call,) = calls
+    assert call["collection_name"] == "fixture" and call["data"] == [[1.0]]
+    assert 'site_id == "site_a"' in call["filter"] and "post_id != 7" in call["filter"]
+    assert "consistency_level" not in call

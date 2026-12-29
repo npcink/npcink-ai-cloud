@@ -206,7 +206,7 @@ _EVENT_VALUES = {
     "sync_mode": {"refresh", "delete"},
     "intent": ALLOWED_SEARCH_INTENTS,
     "embedding_provider": {"deterministic", "siliconflow"},
-    "vector_backend": {"postgres_json", "zilliz_cloud", "local"},
+    "vector_backend": {"postgres_json", "zilliz_cloud", "milvus", "local"},
     "source_media_type": ALLOWED_SOURCE_MEDIA_TYPES,
     "target_format": ALLOWED_TARGET_FORMATS,
     "output_format": ALLOWED_TARGET_FORMATS - {"original"},
