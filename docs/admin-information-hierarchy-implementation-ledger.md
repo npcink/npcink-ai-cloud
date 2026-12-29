@@ -1,10 +1,15 @@
 # Admin 信息层级逐页落实台账
 
+Status: current
+Owner: Cloud Admin
+
+## 站点向量服务 · 2026-12-28 · 投递策略（本地候选）
+
+常显文章和媒体的已保存状态、开启报价和阻塞原因；按需录入价格与验证编号并确认费用范围。技术证据沿用服务审计；无重复入口删除，不改变 Zilliz 草稿。`admin-vector-settings.spec.ts` 模拟 PC 1440 填写、1024 保存、冲突后锁定与重新读取；首次冷启动旧草稿用例等待超时，复跑通过。1024 共享页头搜索与导航存在遮挡，未影响本区操作，未改共享页头。非真实环境或人工验收。
+
 ## V24–25 · 2026-12-21 · 运行观测按需查询
 
 媒体与向量沿用同一导航下的两个入口。运行观测常显期间、站点、次数、失败及截断；定义与事件按需，详细诊断通过原跳转和只读 CLI。用量页改为 `view=usage`，不再计算供应商、计量覆盖及诊断明细。模拟 PC：`admin-usage-statistics.spec.ts` 与 `admin-observation-navigation.spec.ts` 通过，含 table-ready.png、table-1280.png、筛选、失败和范围传递。没有改布局，未做真实环境或人验。
-
-Status: active implementation ledger, updated 2026-12-20.
 
 ## 内部精简候选：供应商与运行配置
 

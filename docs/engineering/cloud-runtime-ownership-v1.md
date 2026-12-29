@@ -11,8 +11,12 @@ migration is partial. The example below describes the target, not a wire payload
 
 [选模、站点授权与 FAQ 替换边界](../wordpress-ai-request-path-map-v1.md#ai-接入取舍与验证2026-12-24)：下表描述托管路径，不要求所有 WordPress 推理经过 Cloud。
 
-WordPress AI / Ability defines the user task; when selected, Cloud executes a generic AI
-request through a hosted Provider and returns bounded runtime evidence.
+WordPress AI / Ability defines the user task. When the hosted path is selected,
+Cloud executes a generic AI request through a hosted Provider and returns bounded
+runtime evidence. Cloud is not a mandatory inference path: a future local/BYOK
+Connector may execute the same host-owned task without transferring the task
+semantics or WordPress write authority to Cloud. This document records the
+Cloud-owned boundary and does not define or claim a BYOK implementation.
 
 ## Ownership matrix
 

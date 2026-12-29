@@ -81,6 +81,7 @@ from app.domain.site_knowledge.contracts import (
     validate_site_knowledge_runtime_contract,
 )
 from app.domain.site_knowledge.delivery_evidence import PUBLIC_TEXT_V3, normalize_delivery_evidence
+from app.domain.site_knowledge.delivery_settings import site_delivery_state
 from app.domain.site_knowledge.embedding import (
     cosine_similarity,
     embed_text_deterministic,
@@ -1011,6 +1012,18 @@ class SiteKnowledgeService:
             "write_posture": "suggestion_only",
             "direct_wordpress_write": False,
         }
+        if self.settings.environment == "production" and (
+            include_coverage or (media_access and (media_page or media_attachment_ids))
+        ):
+            # Keep the binding for free withdrawals and outstanding receipts. A temporary
+            # paid pause must not be interpreted as rejection of the site's capture.
+            delivery = site_delivery_state(
+                self.repository.session, self.settings, site_id, reader, media_access
+            )
+            if include_coverage:
+                result["delivery_state"] = delivery
+            if media_access and delivery["media"] != "ready":
+                media_access.update(enabled=False, native_search=False)
         if media_access and (include_coverage or media_page or media_attachment_ids):
             result["media_delivery"] = media_access
         if include_coverage:

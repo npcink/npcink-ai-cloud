@@ -645,3 +645,21 @@ def test_customer_empty_and_orphan_media_never_charge(media):
     with get_session(url) as db:
         assert not db.query(SiteKnowledgeChunk).count()
     empty("all-removed")
+
+
+def test_customer_status_lost_budget_blocks_new_image_without_losing_generation(media):
+    _customer_media(media)
+    client, url, sent, _ = media
+    initial = _media_state(client, "budget-before")
+    assert initial["enabled"]
+    with get_session(url) as db:
+        db.get(ServiceSetting, "provider_account_spend_budget").enabled = False
+        db.commit()
+    blocked = _media_state(client, "budget-paused")
+    assert not blocked["enabled"] and not blocked["native_search"]
+    assert blocked["generation"] == initial["generation"] and blocked["items"] == initial["items"]
+    with get_session(url) as db:
+        db.get(ServiceSetting, "provider_account_spend_budget").enabled = True
+        db.commit()
+    assert _media_state(client, "budget-restored") == initial
+    assert not sent

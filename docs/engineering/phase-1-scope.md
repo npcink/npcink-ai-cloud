@@ -16,8 +16,13 @@ designs for future AI reference.
 The cleanup does not expand Phase 1. It narrows Cloud to generic hosted model
 execution, Provider/model access, usage/entitlement evidence and bounded
 operator/customer projections. WordPress AI / Ability remains responsible for
-editor task semantics, review and final WordPress writes. See the [Cloud Runtime
-Ownership](cloud-runtime-ownership-v1.md), [API Namespace](cloud-api-namespace-v1.md)
+editor task semantics, review and final WordPress writes. The Phase 1 title and
+summary focus therefore evaluates the usefulness of the existing WordPress
+editor loop and the hosted Connector/runtime seam; it does not make those
+editor tasks Npcink-owned features. The existing official WordPress AI Provider path, where the site owner supplies
+a Provider connection such as DeepSeek, is the comparison path. Compare it with
+Cloud hosting; do not build a second local Connector or duplicate the editor. See the [Cloud
+Runtime Ownership](cloud-runtime-ownership-v1.md), [API Namespace](cloud-api-namespace-v1.md)
 and [slimming inventory](cloud-runtime-slimming-inventory-2026-12-21.md).
 
 ## Value-first development decision (2026-10-27)
@@ -48,7 +53,7 @@ availability change.
 | --- | --- | --- |
 | 用户价值尚未充分证明 | 2026-10-27 收尾已有调用、显式保存、用量和反馈闭环证据；自动化接受与少量样例不能证明真实编辑者省时、留存或付费意愿，也不能据此断言项目没有真实用户。 | 优先复用自然编辑任务和既有观察渠道；不为凑样本制造模型调用。 |
 | 输出质量仍有风险 | 2026-10-27 的本地 Ollama 中文改写样例把“好像无法保存”加强为确定故障；此前标题样例也出现语义偏移。这是有限样本的代理审阅，不是全模型质量结论或人工采纳。 | 检查事实、原意、不确定性及修改负担；保留审阅后采用，不在 Cloud 接管 WordPress 提示词。 |
-| 产品选择过宽 | 编辑、素材成稿、内链、图片、知识库和外部客户端治理并存；存在实现不等于本阶段应继续扩展。 | 近期关注标题、摘要的使用价值，复用 WordPress 已有入口；选中文本改写不单独排期。保留其他已有通用能力及必要维护。 |
+| 产品选择过宽 | 编辑、素材成稿、内链、图片、知识库和外部客户端治理并存；存在实现不等于本阶段应继续扩展。标题、摘要和改写还是 WordPress 官方 AI 的编辑任务，不是 Npcink 自有编辑器功能。 | 近期只观察现有 WordPress 入口中的真实任务完成、托管 Connector/runtime 可靠性和采用负担；选中文本改写不单独排期。保留其他已有通用能力及必要维护。 |
 | 后台维护面偏大 | 多类配置、观测、质量和经营页面增加持续维护成本。 | 修复阻断操作、误导信息和实际排障缺口；没有明确阻断的跨页排版与美化不排期。 |
 | 交付批次容易膨胀 | 供应商、导航、预算、文案、截图和镜像维护进入同批收尾会扩大审查面；安全门禁与真实缺陷修复仍是必要工作。 | 按一个用户问题或一个风险拆分后续批次；选择检查范围，保留强制 CI 门禁。 |
 | 商业假设需要对齐 | 历史试用 H3 成本判据引用过每月 CNY 50–70 的价格假设；现行 Plus/Pro 默认价为 CNY 15/29。这个差异本身不证明盈利或亏损。 | 使用现行价格和真实成本解释利润空间；历史 H1/H2/H3 仍由操作者裁决，AI 不擅改判据或价格。 |
@@ -61,6 +66,30 @@ availability change.
    保持未知，保留预算、幂等、租户隔离、隐私和写入边界。
 4. 已有商业、检索、图片/ALT、历史读取、备份恢复、保留清理与必要支持的
    正常运行。安全、数据正确性和核心路径阻断不因扩张冻结而搁置。
+
+### Cloud 托管价值盘点（2026-12-27）
+
+WordPress 官方 AI 已提供站点管理员自配 Provider 的连接入口，例如由站点
+管理员自行配置 DeepSeek。Npcink Cloud 不因“也能调用 DeepSeek”而形成独有
+价值；标题、摘要、翻译和改写只是比较两条执行路径时的中性任务样本。
+
+当前只保留以下产品判断边界：
+
+| 能力 | 当前归属与证据判断 | Phase 1 处置 |
+| --- | --- | --- |
+| 官方 AI 编辑器、任务语义、提示词、审阅和最终保存 | WordPress 官方 AI 已拥有；Addon/Cloud 的历史闭环已证明 Cloud 能接入，但不拥有这些功能 | 不重复建设，不把编辑器按钮当作 Npcink 功能 |
+| DeepSeek 或其他模型的单次调用 | 官方 Provider 和 Cloud 都可以完成；已有 Cloud→Addon→Runtime→Provider 联调证据 | 不以模型调用本身作为 Cloud 卖点 |
+| 站点授权、用户/站点关系、权益和额度 | Cloud 当前实现与运行契约负责；已有连接、entitlement 和运行边界 | 保留并维护，除非出现真实授权或额度阻断 |
+| 收费、积分、用量和费用证据 | Cloud 有商业、usage 和 provider-call 记录；已有历史调用费用对账，但不等于用户愿意付费 | 保留事实记录；不为制造样本新增付费调用 |
+| 运行状态、错误回执、幂等和支持诊断 | Cloud/Addon 有 `run_id`、结果读取、失败和回执边界；已有联调证据 | 保留核心路径，修复真实阻断 |
+| 多站点统一管理 | 属于 Cloud 的潜在托管价值，但当前文档不能单独证明用户因此受益 | 停止扩展，等具体多站点问题或真实需求 |
+| Site Knowledge | Cloud 有运行、容量和预算契约；已有技术证据，不等于用户价值已证明 | 只维护现有范围，出现任务阻断再重评 |
+| 新编辑器按钮、第二套 Provider 管理或生成测试页面 | 与官方 AI 或 Addon 已移除的重复入口重叠 | 明确不建设 |
+
+因此，Cloud Phase 1 的产品问题是“托管授权、收费、用量、回执和站点知识
+是否构成相对官方自配 Provider 的明确增量”，不是“Cloud 能否生成标题、摘要
+或改写”。没有具体用户阻塞时，不新增官方 Provider 并存测试、Ollama 联通
+测试或编辑器专项验收。
 
 ### 冻结新增开发的清单
 

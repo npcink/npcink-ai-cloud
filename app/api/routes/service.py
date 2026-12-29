@@ -131,6 +131,15 @@ from app.domain.service_settings_values import (
     MAX_SITE_RELINK_COOLDOWN_DAYS,
     MIN_SITE_RELINK_COOLDOWN_DAYS,
 )
+from app.domain.site_knowledge.delivery_settings import (
+    POLICIES as DELIVERY_POLICIES,
+)
+from app.domain.site_knowledge.delivery_settings import (
+    DeliveryChange,
+    DeliveryConflict,
+    delivery_profile,
+    save_delivery,
+)
 from app.domain.site_knowledge.metrics import SiteKnowledgeObservabilityService
 from app.domain.site_knowledge.vector_profile import (
     SiteKnowledgeVectorProfileAdminError,
@@ -4774,6 +4783,7 @@ async def get_admin_site_knowledge_vector_profile(request: Request) -> Any:
             services.settings.database_url,
             services.settings,
         ).get_profile)
+        result["delivery"] = await run_in_threadpool(delivery_profile, services.settings)
     except SiteKnowledgeVectorProfileAdminError as error:
         return JSONResponse(
             status_code=error.status_code,
@@ -4787,6 +4797,37 @@ async def get_admin_site_knowledge_vector_profile(request: Request) -> Any:
         data=result,
         revision="m6",
     )
+
+
+@admin_router.put("/site-knowledge-vector-profile/delivery")
+async def update_wordpress_delivery(request: Request) -> Any:
+    auth = await authorize_internal_request(request, require_idempotency=True)
+    if auth is not None:
+        return auth
+    try:
+        payload = DeliveryChange.model_validate(await request.json())
+    except ValueError:
+        return JSONResponse(status_code=422, content=build_envelope(
+            status="error", error_code="delivery.invalid", message="Invalid delivery settings",
+            revision="m6",
+        ))
+    try:
+        data = await run_in_threadpool(
+            save_delivery, get_cloud_services(request).settings, payload,
+            _build_audit_context(request),
+        )
+    except DeliveryConflict:
+        return JSONResponse(status_code=409, content=build_envelope(
+            status="error", error_code="delivery.conflict", message="Reload delivery settings",
+            revision="m6",
+        ))
+    data["receipt"] = _build_operator_receipt(
+        event_kind="site_knowledge.delivery.save", scope_kind="service_setting",
+        scope_id=DELIVERY_POLICIES[payload.kind], outcome="succeeded", audit_state="persisted",
+        effective_summary="Delivery enabled" if payload.enabled else "Delivery paused",
+        idempotency_key=request.headers.get("Idempotency-Key"),
+    )
+    return build_envelope(status="ok", message="Delivery settings saved", data=data, revision="m6")
 
 
 @admin_router.put("/site-knowledge-vector-profile/vector-store")

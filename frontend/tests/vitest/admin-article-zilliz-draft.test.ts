@@ -7,9 +7,10 @@ import { PUT } from '@/app/api/admin/[...path]/route';
 
 afterEach(() => vi.unstubAllGlobals());
 
-it.each([false, true])('forwards article draft only with catalog management: %s', async allowed => {
-  const path = ['site-knowledge-vector-profile', 'vector-store'];
-  const body = JSON.stringify({mode: 'article_draft', endpoint: 'https://test.zillizcloud.com', token: 'mock-only'});
+it.each([['vector-store', false], ['vector-store', true], ['delivery', false], ['delivery', true]] as const)(
+  'forwards %s only with catalog management: %s', async (endpoint, allowed) => {
+  const path = ['site-knowledge-vector-profile', endpoint];
+  const body = JSON.stringify(endpoint === 'delivery' ? { kind: 'article', enabled: false } : {mode: 'article_draft', endpoint: 'https://test.zillizcloud.com', token: 'mock-only'});
   const backend = vi.fn(async (url: string, init: RequestInit) => {
     if (url.endsWith('/admin/session')) return Response.json({ status: 'ok', data: {
       principal_id: 'admin', identity_type: 'platform_admin', role: 'platform_admin',

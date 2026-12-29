@@ -1,18 +1,24 @@
 # Single-Session Worktree Lifecycle v1
 
-Status: active engineering standard.
+Status: current
+Owner: Cloud Engineering
 
 Purpose: keep the default one-AI workflow small while protecting dirty work,
-M4 operations, and scheduled cleanup from ambiguous worktree state.
+operations checkouts, and scheduled cleanup from ambiguous worktree state.
 
 ## Default Topology
 
 The repository defaults to one active AI development session. Prefer:
 
 1. one clean current development worktree;
-2. the existing stable M4 operations worktree;
-3. at most one auxiliary AI task worktree when the visible checkout is dirty,
+2. at most one auxiliary AI task worktree when the visible checkout is dirty,
    stale, or contains unrelated work.
+
+The [119 migration](119-development-migration-v1.md) and
+[M4 tooling retirement](paused-capabilities/engineering-closeout-v39.md)
+supersede the former standing M4 checkout requirement. Do not recreate it
+for routine development. This does not release any other operations lock
+or authorize automated removal of protected worktrees.
 
 Old registered worktrees do not enable parallel-development mode. Multiple AI
 builders, integrators, merge queues, conflict-domain owners, and frontend slots
@@ -24,8 +30,7 @@ are used only when the operator explicitly enables the
 The number of open AI conversations is not evidence for the number of Git
 worktrees that should exist. A conversation can end while its worktree, lock,
 branch, ignored build state, or uncommitted deliverable remains registered.
-Conversely, the stable M4 operations checkout remains required even when only
-one conversation is running.
+An active operations checkout remains protected regardless of session count.
 
 At session entry and before explaining a stale-looking preview, reconcile these
 facts independently:
@@ -33,7 +38,7 @@ facts independently:
 1. the browser route and environment being observed;
 2. the source checkout path, branch, exact revision, and dirty state;
 3. the current `origin/master` revision and relevant merged PR;
-4. the M4 candidate or accepted source revision when M4 is involved; and
+4. the candidate or accepted source revision for the observed environment; and
 5. every registered worktree's owner, deliverable state, and release condition.
 
 Do not infer the rendered source from a familiar URL, directory name, active
@@ -48,7 +53,7 @@ Reuse the current worktree when it is clean, current, and focused on the task.
 If isolation is required, create one `codex/*` worktree from current
 `origin/master`, immediately lock it as `codex:<task-id>`, and verify the lock
 before editing. The lock protects the task from scheduled cleanup as well as
-operator error; it does not grant M4 or production authority.
+operator error; it does not grant shared development or production authority.
 
 Keep the task worktree locked until the task ends, its PR is confirmed merged
 when applicable, and the worktree is clean with no unpreserved deliverable.
