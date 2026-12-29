@@ -212,7 +212,7 @@ assert.match(
 
 assert.match(
   pageSource,
-  /<th className="px-3 py-2">\{copy\('primary_model', 'Primary model'\)\}<\/th><th className="px-3 py-2">\{copy\('fallback_model', 'Fallback model'\)\}<\/th>[\s\S]*<td className="break-words px-3 py-3 align-top">\{profile\.candidate_instance_ids\[1\] \? configuredModel\(profile, 1\) : instanceLabel\(undefined\)\}<\/td>/,
+  /<th className="px-3 py-2">\{copy\('primary_model', 'Primary model'\)\}<\/th>\{showFallbackColumn \? <th className="px-3 py-2">\{copy\('fallback_model', 'Fallback model'\)\}<\/th>[\s\S]*\{showFallbackColumn \? <td className="break-words px-3 py-3 align-top">\{profile\.candidate_instance_ids\[1\] \? configuredModel\(profile, 1\) : instanceLabel\(undefined\)\}<\/td>/,
   'the runtime profile directory must expose the configured fallback model as its own column'
 );
 

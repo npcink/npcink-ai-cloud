@@ -24,12 +24,15 @@ test('article draft saves only an inactive Zilliz connection', async ({ page }, 
   });
   await page.goto('/admin/vector-settings');
   await expect(page.getByLabel('Zilliz Endpoint')).toBeVisible();
+  await expect(page.getByRole('heading', { name: /当前环境运行配置|Current runtime configuration/ })).toBeVisible();
+  await expect(page.getByText(/不会创建集合或切换当前搜索|does not create a collection/)).toBeVisible();
+  await expect(page.getByRole('link', { name: /模型供应商.*SiliconFlow|SiliconFlow in Model suppliers/ })).toBeVisible();
   await expect(page.getByText(/SiliconFlow API Key|BAAI\/bge-m3|site_knowledge_zh_v1/i)).toHaveCount(0);
   await expect(page.locator('a[href="/admin/ai-resources"]').first()).toBeAttached();
   await page.screenshot({ animations: 'disabled', path: testInfo.outputPath('article-draft-1440.png') });
   await page.getByLabel('Zilliz Endpoint').fill(endpoint);
   await page.getByLabel('Zilliz Token').fill('mock-article');
-  const save = page.getByRole('button', { name: /Save configuration|保存配置/i });
+  const save = page.getByRole('button', { name: /Save test connection|保存测试连接/i });
   await save.click();
   await expect(page.getByText(/尚未验证或启用|Not verified or enabled/)).toBeVisible();
   await expect(page.getByLabel('Zilliz Token')).toHaveCount(0);
@@ -56,7 +59,7 @@ test('ambiguous save locks writes until a GET, with no automatic retry', async (
   await page.goto('/admin/vector-settings');
   await page.getByLabel('Zilliz Endpoint').fill('https://example.zillizcloud.com');
   await page.getByLabel('Zilliz Token').fill('fixture');
-  const save = page.getByRole('button', { name: /Save configuration|保存配置/i });
+  const save = page.getByRole('button', { name: /Save test connection|保存测试连接/i });
   await save.click();
   await expect(save).toBeDisabled();
   await page.getByRole('button', {name: /^(Reload|重新读取)$/}).click();
@@ -81,6 +84,8 @@ test('delivery requires attestation and a fresh read after conflicting writes', 
   });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/admin/vector-settings');
+  await expect(page.getByRole('heading', { name: /正式运行配置|Production runtime configuration/ })).toBeVisible();
+  await expect(page.getByText(/Zilliz/)).toHaveCount(0);
   const button = (name: RegExp) => page.getByRole('button', { name });
   await button(/启用媒体投递|Enable Media delivery/).click();
   await page.getByLabel(/查询报价|Query rate/).fill('2');

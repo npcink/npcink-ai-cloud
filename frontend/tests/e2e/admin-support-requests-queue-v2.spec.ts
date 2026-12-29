@@ -484,11 +484,13 @@ test('ticket Quiet PC preview keeps real language and theme controls', async ({ 
   const views = page.getByRole('group', { name: 'Ticket view', exact: true });
   await expect(views.locator('button')).toHaveCount(7);
   await expect(views.locator('[aria-pressed="true"]')).toHaveCount(1);
-  for (const width of [1440, 1280]) {
+  for (const width of [1440, 1280, 900]) {
     await page.setViewportSize({ width, height: 1050 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await expect(page.getByRole('button', { name: 'Apply', exact: true })).toBeVisible();
     await expect(table.getByRole('button', { name: 'Inspect', exact: true }).first()).toBeVisible();
+    const actions = table.locator('[data-ui="support-request-row"]').first().locator('td:last-child');
+    await expect(actions).toBeInViewport({ ratio: 0.99 });
     const tableBox = await table.boundingBox();
     const actionBox = await table.getByRole('link', { name: 'Open conversation', exact: true }).first().boundingBox();
     expect(actionBox!.x + actionBox!.width).toBeLessThanOrEqual(tableBox!.x + tableBox!.width);

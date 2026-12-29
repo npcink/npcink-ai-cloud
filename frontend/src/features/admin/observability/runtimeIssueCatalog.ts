@@ -7,6 +7,7 @@ export function scopeLabel(capabilities: string[], t: TranslationFn): string {
   return capabilities.map((capability) => {
     const labels: Record<string, string> = {
       text: 'admin.troubleshooting.scope_text',
+      search: 'admin.economics.family_search',
       knowledge: 'admin.troubleshooting.scope_knowledge',
       image: 'admin.troubleshooting.scope_image',
       vision: 'admin.troubleshooting.scope_vision',

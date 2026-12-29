@@ -22,7 +22,7 @@ Evidence date: 2026-12-29
 
 | 页面 | Admin 数据源（代理路径族） | 状态 | CLI 入口与边界 |
 | --- | --- | --- | --- |
-| `.` | overview | 已接 | overview；含既有订阅关注、预算和商业决策摘要，不等于允许读取完整业务明细；快照不证明实时健康 |
+| `.` | overview | 已接 | overview；运行异常按 `alert_summary.alerts[].code/count` 对齐，投影告警类别数不是运行次数；含既有订阅关注、预算和商业决策摘要，不等于允许读取完整业务明细；快照不证明实时健康 |
 | `troubleshooting` | runtime-telemetry, runs | 部分 | diagnostics runtime / runs；events:provider-calls、health；runs 按固定窗口续查执行、取消、回调和清理阶段；overview.worker_heartbeats 复用既有新鲜度判断，心跳元数据用 audit events --event-kind worker.heartbeat；overview 的 runtime_diagnostics.queue 提供排队及运行数量、最老等待时间和压力状态，不是逐项队列 |
 | `usage-statistics` | runtime-telemetry, plugin-observability/history | 部分 | events:plugins 按接收时间查客户端发生、采集时间和同站匹配的能力（不含网址、原始内容）；diagnostics runtime；events:meters 可续查技术计量，不含账单；旧编辑质量分析和 diagnostics adoption 同时退役，运行成功不等于采用 |
 | `agent-feedback` | agent-feedback | 部分 | diagnostics feedback；保留独立反馈，不含逐条反馈与模型归因 |
@@ -37,7 +37,7 @@ Evidence date: 2026-12-29
 | `accounts` | accounts, portal-users, sites | 隔离 | 目录、身份、创建回执和用户审计需账户权限 |
 | `accounts/[accountId]` | accounts/:id, quota-summary, credit-ledger, subscription, payment-orders | 隔离 | 配额、账本、调整回执和订单需独立权限 |
 | `coverage` | coverage-work-queue | 隔离 | 账户、订阅排查队列不是运行队列 |
-| `subscriptions` | subscriptions | 隔离 | 订阅目录与试用状态 |
+| `subscriptions` | subscriptions | 隔离 | 订阅目录与试用状态；概览传入 `within_7_days_expires_before` 仅作订阅列表筛选，读取明细仍需商业权限 |
 | `subscriptions/[subscriptionId]` | subscriptions/:id | 隔离 | 订阅明细与账单快照 |
 | `plans` | plans, versions, parameter-operations | 隔离 | 当前商品、版本与回执需目录权限 |
 | `economics` | economics/usage-by-family, revenue | 隔离 | 营收、利润、结算均非技术用量 |

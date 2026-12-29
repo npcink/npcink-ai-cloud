@@ -60,7 +60,7 @@ type BuildRuntimeSignalCopy = {
 type BuildWatchItemInputs = {
   items: OperatorWatchItemProjection[];
   formatValue: (value: number) => string;
-  localize: (item: OperatorWatchItemProjection) => { title: string; reason: string };
+  localize: (item: OperatorWatchItemProjection) => { title: string; reason: string; value?: string };
 };
 
 /**
@@ -175,12 +175,13 @@ export function buildAdminOperatorWatchItems(
       scope: item.scope,
       severity: item.severity === 'action_needed' ? 'action-needed' : item.severity,
       reason: localized.reason,
-      value:
+      value: localized.value ?? (
         typeof item.value === 'number'
           ? inputs.formatValue(item.value)
           : item.value === null
             ? '?'
-            : String(item.value),
+            : String(item.value)
+      ),
     };
   });
 }

@@ -585,7 +585,7 @@ async function installDirectoryMocks(page: Page, subscriptions = directorySubscr
       (!params.get('account_id') || item.subscription.account_id === params.get('account_id')) &&
       (!customer || `${item.account.name} ${item.subscription.account_id}`.toLowerCase().includes(customer)) &&
       (!params.get('plan_id') || item.subscription.plan_id === params.get('plan_id')) &&
-      (!params.get('expires_before') || item.subscription.current_period_end_at.slice(0, 10) <= params.get('expires_before')!)
+      (!params.get('expires_before') || Date.parse(item.subscription.current_period_end_at) <= Date.parse(params.get('expires_before')!))
     );
     const summary = matches.reduce<Record<string, number>>((acc, item) => ({ ...acc, [item.operator_risk.level]: acc[item.operator_risk.level] + 1 }), { critical: 0, warning: 0, monitor: 0, stable: 0 });
     const risk = params.get('risk');
@@ -610,6 +610,51 @@ async function installDirectoryMocks(page: Page, subscriptions = directorySubscr
     },
   };
 }
+
+test('overview expiry cutoff stays inclusive and precise across subscription pages', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 900, height: 900 });
+  const cutoff = '2026-11-12T08:00:00+08:00';
+  const items = directorySubscriptions(13);
+  items[0].subscription.status = 'canceled';
+  items[1].subscription.status = 'suspended';
+  items[12].subscription.current_period_end_at = '2026-11-12T00:00:01.000Z';
+  const mocks = await installDirectoryMocks(page, items);
+  const query = new URLSearchParams({ risk: 'all', status_group: 'active', sort: 'expiry', expires_before: cutoff });
+  await page.route('**/api/admin/overview', route => route.fulfill({ json: buildAdminApiEnvelope({
+    expiring_subscriptions: { within_7_days: 11, within_7_days_expires_before: cutoff },
+    operator_projection: {
+      revision: 'admin-overview-operator-projection-v1', status: 'warning', conclusion_code: 'warning',
+      readiness: { status: 'ready', checks_failed: 0, failure_scopes: [] },
+      primary_action: { kind: 'coverage', href: '/admin/coverage' },
+      watch_items: [{ code: 'commercial_subscription_expiring', scope: 'commercial.subscription', severity: 'warn', value: 11 }],
+    },
+  }) }));
+  await page.goto('/admin');
+  const link = page.locator('[data-ui="admin-overview-action"] a');
+  await expect(link).toHaveAttribute('href', `/admin/subscriptions?${query}`);
+  await expect(page.locator('main a[href="/admin/coverage"]')).toHaveCount(1);
+  await link.click();
+  await expectRange(page, 1, 10, 11);
+  await expect(page.locator('[data-ui="subscription-expiry-scope"]')).toContainText(cutoff);
+  const rows = page.locator('[data-ui="subscription-queue-item"]');
+  await expect(rows.first()).toContainText('Directory customer 01'); // Suspended is in the overview active set.
+  for (const width of [900, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(rows.first().locator('td:last-child')).toBeInViewport({ ratio: 0.99 });
+    await expect(rows.first().locator('td:first-child')).toBeInViewport({ ratio: 0.99 });
+    await page.screenshot({ path: testInfo.outputPath(`expiry-${width}.png`), animations: 'disabled' });
+    for (const cell of ['td:first-child', 'td:last-child']) {
+      expect(await rows.first().locator(cell).evaluate(element => {
+        const rect = element.getBoundingClientRect();
+        return element.contains(document.elementFromPoint(rect.left + 10, rect.top + 10));
+      })).toBe(true);
+    }
+  }
+  await page.getByRole('button', { name: /^Next page$|^下一页$/i }).click();
+  await expectRange(page, 11, 11, 11);
+  await expect(rows).toContainText('Directory customer 11');
+  for (const [name, value] of query) expect(mocks.requests.at(-1)?.get(name)).toBe(value);
+});
 
 for (const count of [0, 1, 10, 11, 21]) {
   test(`subscription Quiet pagination has honest range for ${count} rows`, async ({ page }) => {

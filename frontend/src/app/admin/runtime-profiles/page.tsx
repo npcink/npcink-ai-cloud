@@ -680,7 +680,8 @@ function capabilityProbeEvidenceFromError(cause: unknown): CapabilityProbeEviden
 }
 
 export default function RuntimeProfilesPage() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const zh = locale.startsWith('zh');
   const toast = useToast();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -867,11 +868,13 @@ export default function RuntimeProfilesPage() {
   const compatibilityProfiles = drafts.filter((profile) => !DEFAULT_MODEL_PROFILE_IDS.includes(profile.profile_id));
   const hasDefaultModelGroups = defaultProfiles.length === DEFAULT_MODEL_PROFILE_IDS.length;
   const visibleProfiles = hasDefaultModelGroups && !showCompatibility ? defaultProfiles : drafts;
-  const activeProfiles = visibleProfiles.filter((profile) => profile.availability_state !== 'paused');
+  // Header totals include collapsed uses; only the directory changes on expand.
+  const activeProfiles = drafts.filter((profile) => profile.availability_state !== 'paused');
   const configuredCount = activeProfiles.filter((profile) => profile.candidate_instance_ids.length > 0 && profileTone(profile, instancesById) !== 'error').length;
   const unconfiguredCount = activeProfiles.filter((profile) => !profile.candidate_instance_ids.length).length;
-  const pausedCount = visibleProfiles.length - activeProfiles.length;
+  const pausedCount = drafts.length - activeProfiles.length;
   const attentionCount = activeProfiles.filter((profile) => profile.candidate_instance_ids.length > 0 && profileTone(profile, instancesById) === 'error').length;
+  const showFallbackColumn = visibleProfiles.some((profile) => profile.candidate_instance_ids.length > 1);
   const mediaRecognitionProfile = data?.profiles.find((profile) => profile.profile_id === 'vision.ai') || null;
   const mediaRecognitionPrimary = mediaRecognitionProfile
     ? instancesById.get(mediaRecognitionProfile.effective_candidate_instance_ids[0] || '')
@@ -1454,10 +1457,20 @@ export default function RuntimeProfilesPage() {
     const block = profile.blocked_candidates.find((item) => item.instance_id === id);
     const label = instance ? instanceLabel(instance)
       : [block?.provider_display_name, block?.model_id || id].filter(Boolean).join(' · ');
-    const needsVision = profile.profile_id === 'vision.ai' && instance && capabilityEvidence(instance, 'vision')?.state !== 'verified';
+    const probe = requiredProbe(profile);
+    const evidence = instance && probe ? capabilityEvidence(instance, probe) : null;
+    const needsVision = probe === 'vision' && instance && evidence?.state !== 'verified';
+    const verified = evidence?.state === 'verified' && block?.reason !== 'capability_unverified';
+    const capability = probe === 'vision' ? (zh ? '视觉' : 'Vision') : probe === 'text' ? (zh ? '文本' : 'Text') : (zh ? '生图' : 'Image generation');
     const healthHint = profile.execution_kind === 'text' ? modelHealthHint(instance) : '';
     return <>
       <span className="break-words">{label}</span>
+      {!inDialog && probe ? (
+        <span className="mt-1 block text-xs text-slate-600 dark:text-slate-300">
+          {capability} · {!instance ? copy('status_unknown', 'Unknown') : verified ? copy('probe_summary_verified', 'Verified') : evidence?.error_code || evidence?.state === 'failed'
+            ? copy('candidate_status_failed', 'Verification failed') : copy('candidate_status_pending', 'Needs verification')}
+        </span>
+      ) : null}
       {needsVision && (!block || block.reason === 'capability_unverified') ? (
         <span className="mt-1 block text-xs text-amber-800 dark:text-amber-300">{copy('vision_pending', 'Vision verification required in Text model')}</span>
       ) : block ? <span data-ui="runtime-profile-model-block" className="mt-1 block text-xs text-amber-800 dark:text-amber-300">
@@ -1597,11 +1610,13 @@ export default function RuntimeProfilesPage() {
           {linkedActiveUses.length ? <><span>{copy('linked_model_available_uses', 'Candidate for:')}</span>{linkedActiveUses.map((profile) => <button key={profile.profile_id} type="button" className="text-blue-700 underline dark:text-blue-300" disabled={saving || mediaRecognitionSaving || Boolean(probingInstanceId)} onClick={() => openProfile(profile)}>{profileName(profile)}</button>)}</> : linkedBlock ? <span>{diagnosticMessage(linkedBlock.reason)} {' '}{diagnosticAction(linkedBlock, false)}</span> : linkedUses.length ? <span>{copy('linked_model_paused_uses', 'Matching uses are paused: {{uses}}.', { uses: linkedUses.map(profileName).join(', ') })}</span> : <span>{copy('linked_model_no_active_use', 'Not available for an active use. Open a use to see the reason.')}</span>}
         </div> : null}
         <AdminDataTableFrame
-          title={copy('directory_title', 'Hosted profile directory')}
+          title={hasDefaultModelGroups && !showCompatibility
+            ? `${zh ? '默认模型' : 'Default models'} · ${defaultProfiles.length}`
+            : `${copy('directory_title', 'Hosted profile directory')} · ${visibleProfiles.length}`}
           dataUi="runtime-profile-table"
           headerActions={<div className="flex flex-wrap items-center justify-end gap-2">
-            {hasDefaultModelGroups && compatibilityProfiles.length ? <button type="button" className="btn btn-ghost btn-sm" aria-expanded={showCompatibility} aria-controls="runtime-profile-rows" onClick={() => setShowCompatibility(!showCompatibility)}>{copy('compatibility_profiles', 'Usage details')}</button> : null}
-            {probeSummaryError ? <span className="text-xs text-rose-700 dark:text-rose-300">{copy('probe_summary_unavailable', 'History unavailable')}</span> : probeSummary?.totals.failed ? <span className="text-xs text-rose-700 dark:text-rose-300">{copy('probe_summary_failed_count', '{{count}} failed verifications', { count: String(probeSummary.totals.failed) })}</span> : null}
+            {hasDefaultModelGroups && compatibilityProfiles.length ? <button type="button" className="btn btn-ghost btn-sm" aria-expanded={showCompatibility} aria-controls="runtime-profile-rows" onClick={() => setShowCompatibility(!showCompatibility)}>{showCompatibility ? copy('hide_compatibility_profiles', 'Hide compatibility uses') : copy('compatibility_profiles', 'Show compatibility uses')} · {compatibilityProfiles.length}</button> : null}
+            {probeSummaryError ? <span className="text-xs text-rose-700 dark:text-rose-300">{copy('probe_summary_unavailable', 'History unavailable')}</span> : probeSummary?.totals.failed ? <span className="text-xs text-rose-700 dark:text-rose-300">{copy('probe_summary_window', 'Last {{days}} days', { days: String(Math.max(1, Math.round(probeSummary.window_minutes / 1440))) })} · {copy('probe_summary_failed_count', '{{count}} failed verifications', { count: String(probeSummary.totals.failed) })}</span> : null}
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => setReferenceView('probes')}>{copy('action_verification_records', 'Verification records')}</button>
           </div>}
           density="compact"
@@ -1611,9 +1626,15 @@ export default function RuntimeProfilesPage() {
             description={copy('empty_description', 'The WordPress connector has not projected any Cloud-hosted task profiles.')}
           /> : (
           <table className="w-full table-fixed text-left text-sm">
-            <colgroup><col className="w-[24%]" /><col className="w-[28%]" /><col className="w-[24%]" /><col className="w-[14%]" /><col className="w-[10%]" /></colgroup>
+            <colgroup>
+              <col className={showFallbackColumn ? 'w-[24%]' : 'w-[31%]'} />
+              <col className={showFallbackColumn ? 'w-[28%]' : 'w-[35%]'} />
+              {showFallbackColumn ? <col className="w-[24%]" /> : null}
+              <col className={showFallbackColumn ? 'w-[14%]' : 'w-[20%]'} />
+              <col className={showFallbackColumn ? 'w-[10%]' : 'w-[14%]'} />
+            </colgroup>
             <thead className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800">
-              <tr><th className="px-3 py-2">{copy('column_profile', 'Usage')}</th><th className="px-3 py-2">{copy('primary_model', 'Primary model')}</th><th className="px-3 py-2">{copy('fallback_model', 'Fallback model')}</th><th className="px-3 py-2">{t('common.status')}</th><th className="px-3 py-2 text-right">{copy('column_action', 'Action')}</th></tr>
+              <tr><th className="px-3 py-2">{copy('column_profile', 'Usage')}</th><th className="px-3 py-2">{copy('primary_model', 'Primary model')}</th>{showFallbackColumn ? <th className="px-3 py-2">{copy('fallback_model', 'Fallback model')}</th> : null}<th className="px-3 py-2">{t('common.status')}</th><th className="px-3 py-2 text-right">{copy('column_action', 'Action')}</th></tr>
             </thead>
             <tbody id="runtime-profile-rows" className="divide-y divide-slate-200 dark:divide-slate-800">
               {visibleProfiles.map((profile) => {
@@ -1626,7 +1647,7 @@ export default function RuntimeProfilesPage() {
                     {isTextModelUseDetail(profile) ? <span className="mt-1 block text-xs font-medium">{copy('text_model_usage', 'Uses the Text model')}</span> : null}
                   </th>
                   <td className="break-words px-3 py-3 align-top">{configuredModel(profile, 0)}</td>
-                  <td className="break-words px-3 py-3 align-top">{profile.candidate_instance_ids[1] ? configuredModel(profile, 1) : instanceLabel(undefined)}</td>
+                  {showFallbackColumn ? <td className="break-words px-3 py-3 align-top">{profile.candidate_instance_ids[1] ? configuredModel(profile, 1) : instanceLabel(undefined)}</td> : null}
                   <td className="px-3 py-3 align-top"><span className="inline-flex items-center gap-1"><BackofficeStatusBadge status={paused ? 'disabled' : tone} label={paused ? copy('status_paused', 'Paused') : !profile.candidate_instance_ids.length ? copy('summary_unconfigured', 'Unconfigured') : tone === 'error' ? copy('summary_configuration_error', 'Configuration error') : copy('status_configured', 'Usage configured')} /></span>{usageRunEvidence(profile)}</td>
                   <td className="px-3 py-3 text-right align-top"><button type="button" className="btn btn-secondary btn-sm whitespace-nowrap" disabled={saving || mediaRecognitionSaving || Boolean(probingInstanceId)} onClick={() => openProfile(profile)}>{isTechnicalProfile(profile) ? copy('text_model_view_usage', 'View usage') : copy('action_configure', 'Configure')}</button></td>
                 </tr>;

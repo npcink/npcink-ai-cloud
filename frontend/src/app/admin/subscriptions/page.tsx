@@ -612,6 +612,13 @@ function SubscriptionsContent() {
               <div className="mt-2"><AdminQueueKeyboardHint /></div>
             </AdminHelpTip>
           </form>
+          {appliedExpiresBefore && (
+            <p data-ui="subscription-expiry-scope" className="text-xs text-slate-600 [overflow-wrap:anywhere] dark:text-slate-300">
+              {appliedStatusGroup && `${t('admin.subscriptions.active_status_group')} · `}
+              {appliedRisk === 'all' && `${t('admin.subscriptions.risk_filter_all')} · `}
+              {t('admin.current_period_end')} ≤ <time dateTime={appliedExpiresBefore}>{appliedExpiresBefore}</time>
+            </p>
+          )}
         </div>
 
         <AdminDataTableFrame
@@ -620,7 +627,7 @@ function SubscriptionsContent() {
           framed={false}
           headerVisibility="sr-only"
           title={t('admin.subscriptions.queue_list_title', {}, 'Subscriptions needing follow-up')}
-          bodyClassName="overflow-x-auto"
+          bodyClassName="overflow-x-auto scroll-pr-56"
           footer={queuedSubscriptions.length && (total > PAGE_SIZE || loadedOffset > 0) ? (
             <ListPagination
               offset={loadedOffset}
@@ -641,13 +648,13 @@ function SubscriptionsContent() {
           ) : null}
         >
           <table
-            className="w-full min-w-[72rem] table-fixed border-collapse text-left text-sm"
+            className="w-full min-w-[74rem] table-fixed border-collapse text-left text-sm"
             aria-label={t('admin.subscriptions.queue_region_label', {}, 'Subscription risk queue')}
           >
             <thead className="bg-slate-50/80 text-xs font-semibold text-slate-500 dark:bg-slate-950/40 dark:text-slate-400">
               <tr>
                 <th className="px-4 py-3">{t('common.accounts', {}, 'Customer')}</th>
-                <th className="w-40 px-3 py-3">
+                <th className="w-36 px-3 py-3">
                   <AdminColumnHeaderFilter
                     dataUi="subscription-status-filter"
                     label={t('admin.subscriptions.status_filter_label')}
@@ -666,7 +673,7 @@ function SubscriptionsContent() {
                     onChange={applyStatusFilter}
                   />
                 </th>
-                <th className="w-48 px-3 py-3" aria-sort={sort === 'priority' ? 'descending' : 'none'}>
+                <th className="w-44 px-3 py-3" aria-sort={sort === 'priority' ? 'descending' : 'none'}>
                   <div className="flex min-w-0 items-center gap-1">
                     <button
                       type="button"
@@ -697,7 +704,7 @@ function SubscriptionsContent() {
                     />
                   </div>
                 </th>
-                <th className="w-36 px-3 py-3">
+                <th className="w-28 px-3 py-3">
                   <AdminColumnHeaderFilter
                     dataUi="subscription-plan-filter"
                     label={t('common.package', {}, 'Package')}
@@ -710,7 +717,7 @@ function SubscriptionsContent() {
                     onChange={(planId) => updateQueueUrl({ plan_id: planId || null, offset: null, focus: null })}
                   />
                 </th>
-                <th className="w-44 px-3 py-3" aria-sort={sort === 'expiry' ? 'ascending' : 'none'}>
+                <th className="w-40 px-3 py-3" aria-sort={sort === 'expiry' ? 'ascending' : 'none'}>
                   <div className="flex min-w-0 items-center gap-1">
                     <button
                       type="button"
@@ -734,8 +741,8 @@ function SubscriptionsContent() {
                     />
                   </div>
                 </th>
-                <th className="w-48 px-3 py-3">{t('admin.subscriptions.sites_usage_column', {}, 'Sites and usage')}</th>
-                <th className="w-56 px-3 py-3 text-right">{t('common.actions', {}, 'Actions')}</th>
+                <th className="w-40 px-3 py-3">{t('admin.subscriptions.sites_usage_column', {}, 'Sites and usage')}</th>
+                <th className="sticky right-0 z-10 w-56 border-l border-slate-200 bg-slate-50 px-3 py-3 text-right dark:border-slate-800 dark:bg-slate-950">{t('common.actions', {}, 'Actions')}</th>
               </tr>
             </thead>
             <tbody>
@@ -803,7 +810,7 @@ function SubscriptionsContent() {
                         ) : null}
                       </div>
                     </td>
-                    <td className="px-3 py-3 font-medium text-slate-900 dark:text-slate-100">{packageLabel}</td>
+                    <td className="px-3 py-3 font-medium text-slate-900 [overflow-wrap:anywhere] dark:text-slate-100">{packageLabel}</td>
                     <td className="px-3 py-3">
                       <p className="font-medium tabular-nums text-slate-900 dark:text-slate-100">
                         {subscription.current_period_end ? formatDate(subscription.current_period_end) : t('common.unknown', {}, 'Unknown')}
@@ -837,7 +844,10 @@ function SubscriptionsContent() {
                         </span>
                       </p>
                     </td>
-                    <td className="whitespace-nowrap px-3 py-3 text-right">
+                    <td className={cn(
+                      'sticky right-0 z-10 whitespace-nowrap border-l border-slate-200 px-3 py-3 text-right dark:border-slate-800',
+                      isSelected ? 'bg-slate-50 dark:bg-slate-900' : 'bg-white dark:bg-slate-950'
+                    )}>
                       <div className="flex flex-nowrap items-center justify-end gap-2">
                         <button
                           type="button"

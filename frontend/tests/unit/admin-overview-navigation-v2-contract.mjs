@@ -31,8 +31,9 @@ assert.match(overview, /setTimeout\(\(\) => controller\.abort\(\), 12000\)/, 'ov
 assert.match(overview, /createApiClient\(\{ idempotencyPrefix: 'admin_overview' \}\)/, 'overview must use the shared strict ApiClient');
 assert.doesNotMatch(overview, /\bfetch\s*\(/, 'overview must not bypass the shared strict ApiClient');
 assert.doesNotMatch(overview, /platformCreditSummary|platform_credit_summary/, 'overview must not load deep platform credit detail');
-assert.match(overview, /overviewRuntimeAlertTitle\(alert, t\)/, 'overview watch items must localize known runtime alerts');
-assert.match(overview, /overviewRuntimeAlertSummary\(alert, t\)/, 'overview evidence must localize known runtime summaries');
+assert.match(overview, /issueTitle\(alert, t\)/, 'overview watch items must localize known runtime alerts');
+assert.match(overview, /issueImpact\(alert\.code, t\)/, 'overview evidence must localize known runtime summaries');
+assert.match(overview, /issueCount\(\{ code: alert\.code, count: alert\.count \}, t\)/, 'use the focused issue count, not the number of alert categories');
 assert.match(overview, /raw\?\.operator_projection/, 'overview must consume the backend-owned operator projection');
 assert.match(overview, /admin-overview-operator-projection-v1/, 'overview must fail closed on an unknown projection revision');
 assert.match(overview, /overview\.operatorProjection\.conclusionCode/, 'overview conclusion must be selected by the backend projection');

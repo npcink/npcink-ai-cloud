@@ -110,7 +110,7 @@ export default function VectorSettingsPage() {
     <BackofficePageStack data-page-model="configuration">
       <BackofficeConfigurationHeader
         title={copy('admin.vector_settings.title', '站点向量服务', 'Site vector service')}
-        description={zh ? '保存测试连接不会创建集合，也不会切换现有搜索。' : 'Saving a test connection does not create a collection or switch search.'}
+        description={zh ? '查看当前环境的向量模型和索引存储，分别管理文章与媒体投递。' : 'Review the vector model and index storage for this environment and manage article and media delivery separately.'}
         secondaryAction={
           <Link href="/admin/vector-observability" className="btn btn-secondary">
             {copy(
@@ -126,9 +126,11 @@ export default function VectorSettingsPage() {
       {unknown && <button className="btn btn-secondary" disabled={busy} onClick={() => void load()}>{zh ? '重新读取' : 'Reload'}</button>}
       {busy && !profile && <p role="status">{zh ? '正在读取配置…' : 'Loading configuration…'}</p>}
       {profile && <BackofficeSectionPanel>
-        <h2 className="font-semibold">{zh ? '当前通用向量配置' : 'Current general vector configuration'}</h2>
-        <p className="mt-2 break-all text-sm">{profile.runtime.environment} · {profile.runtime.backend} · {profile.runtime.provider_id} · {profile.runtime.model_id} · {profile.runtime.dimensions}</p>
-        <Link className="underline text-sm" href="/admin/ai-resources">{zh ? '在 AI 资源中管理 SiliconFlow 账户' : 'Manage SiliconFlow in AI resources'}</Link>
+        <h2 className="font-semibold">{profile.runtime.environment === 'production'
+          ? (zh ? '正式运行配置' : 'Production runtime configuration')
+          : (zh ? '当前环境运行配置' : 'Current runtime configuration')}</h2>
+        <p className="mt-2 break-all text-sm">{profile.runtime.environment} · {profile.runtime.backend} · {profile.runtime.provider_id} · {profile.runtime.model_id} · {profile.runtime.dimensions} {zh ? '维' : 'dimensions'}</p>
+        <Link className="underline text-sm" href="/admin/ai-resources">{zh ? '在模型供应商中管理 SiliconFlow 账户' : 'Manage SiliconFlow in Model suppliers'}</Link>
       </BackofficeSectionPanel>}
       {profile?.delivery && <DeliverySettings value={profile.delivery} zh={zh} disabled={busy || unknown}
         onEdit={setEditingDelivery} onSave={delivery => setProfile({ ...profile, delivery })}
@@ -138,6 +140,7 @@ export default function VectorSettingsPage() {
         }} />}
       {articleDraft && <BackofficeSectionPanel>
         <h2 className="font-semibold">{zh ? '文章搜索 · Zilliz 测试连接' : 'Article search · Zilliz test connection'}</h2>
+        <p className="mt-2 text-sm">{zh ? '仅保存测试连接，不会创建集合或切换当前搜索。' : 'Saving this test connection does not create a collection or switch the current search backend.'}</p>
         <p role="status" className="mt-2 text-sm">{editorDirty ? (zh ? '有未保存的修改。' : 'Unsaved changes.') : articleDraft.token_configured
           ? (zh ? '已保存，尚未验证或启用。' : 'Saved. Not verified or enabled.') : (zh ? '未配置' : 'Not configured')}</p>
         <fieldset disabled={busy || unknown} className="mt-3 min-w-0">
@@ -225,7 +228,7 @@ export default function VectorSettingsPage() {
           </AdminConfigurationTable>
           <div className="mt-4 flex justify-end">
             <button type="button" className="btn btn-primary" onClick={() => void saveConfiguration()}>
-              {busy ? copy('common.saving', '保存中…', 'Saving…') : copy('admin.vector_settings.save_configuration', '保存配置', 'Save configuration')}
+              {busy ? copy('common.saving', '保存中…', 'Saving…') : (zh ? '保存测试连接' : 'Save test connection')}
             </button>
           </div>
         </fieldset>

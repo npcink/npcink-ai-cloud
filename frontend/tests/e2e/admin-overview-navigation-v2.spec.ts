@@ -188,7 +188,7 @@ test('overview shows stale read failures and treats missing readiness as unknown
   await expect(page.getByText(/Refresh failed.*previous snapshot|刷新失败.*旧快照/)).toHaveCount(0);
 });
 
-test('commercial watch action names the general service-status destination', async ({ page }) => {
+test('expiry without a cutoff names the general service-status destination', async ({ page }) => {
   await installAdminMocks(page);
   await page.route('**/api/admin/overview', route => route.fulfill({ json: buildAdminApiEnvelope({
     counts: { sites_active: 1 },
@@ -243,6 +243,7 @@ test('overview keeps an unmatched projected issue distinct and does not invent s
   }) }));
   await page.goto('/admin');
   const action = page.locator('[data-ui="admin-overview-action"]');
+  await expect(action.getByRole('cell').nth(1)).toHaveText(/未知|Unknown/i);
   await expect(action).not.toContainText(/Call records missing|调用记录缺失/);
   await expect(action.locator('a')).toHaveAttribute('href', '/admin/troubleshooting?window=336&focus=hosted_model.failed_runs');
 });
@@ -262,4 +263,32 @@ test('ready overview without watch items has one quiet empty table and no synthe
   await expect(page.locator('[data-ui="admin-overview-action-count"]')).toHaveCount(0);
   await expect(page.locator('[data-ui="admin-overview-readiness"]')).toContainText(/Operationally ready|已达到运营就绪|运营就绪/);
   await expect(page.locator('#runtime-attention')).toBeVisible();
+});
+
+test('overview distinguishes readiness, alert types and per-issue units without inferring callback failures', async ({ page }, testInfo) => {
+  await installAdminMocks(page);
+  const code = 'hosted_model.unmetered_runs';
+  await page.route('**/api/admin/overview', route => route.fulfill({ json: buildAdminApiEnvelope({
+    runtime_telemetry: { alert_summary: { status: 'error', alert_count: 2, alerts: [
+      { code, title: 'Runtime meter coverage gap', count: 300 },
+      { code: 'hosted_model.provider_errors', count: 10 },
+    ] } },
+    operator_projection: {
+      revision: 'admin-overview-operator-projection-v1', status: 'error', conclusion_code: 'runtime_error',
+      readiness: { status: 'ready', checks_failed: 0, failure_scopes: [] },
+      primary_action: { kind: 'runtime_telemetry', href: '/admin/troubleshooting' },
+      watch_items: [{ code: 'runtime_telemetry', scope: 'runtime.telemetry_coverage', severity: 'action_needed', value: 2, detail_args: { alert_code: code } }],
+    },
+  }) }));
+  await page.goto('/admin');
+  const row = page.locator('[data-ui="admin-overview-action"]');
+  await expect(row).toContainText(/计量记录缺失|Usage records missing/);
+  await expect(row).toContainText(/300 次运行|300 runs/);
+  await expect(page.locator('[data-ui="admin-overview-conclusion"]')).toContainText(/存在运行异常|Runtime issues need review/);
+  await expect(page.locator('[data-ui="admin-overview-readiness"]')).toContainText(/检查通过|checks passed/);
+  for (const width of [1440, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(row.getByRole('link')).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: testInfo.outputPath(`meter-${width}.png`) });
+  }
 });

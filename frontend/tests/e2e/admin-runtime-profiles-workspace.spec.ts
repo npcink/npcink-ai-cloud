@@ -284,7 +284,11 @@ test('default model groups show only text and image generation on PC', async ({ 
   await expect(table.getByRole('row')).toHaveCount(3);
   await expect(profileRow(page, 'wp-ai.short-text')).toContainText(/Text model|文本模型/);
   await expect(profileRow(page, 'wp-ai.image-generation')).toContainText(/Unconfigured|未配置/);
-  const compatibility = table.getByRole('button', { name: /Usage details|用途详情/ });
+  const compatibility = table.getByRole('button', { name: /Show compatibility uses|展开兼容用途/ });
+  await expect(compatibility).toContainText('· 1');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('· 3');
+  await expect(table.getByRole('columnheader')).toHaveCount(4);
+  await expect(profileRow(page, 'wp-ai.short-text')).toContainText(/Needs verification|待验证/);
   await expect(compatibility).toHaveAttribute('aria-expanded', 'false');
   const screenshotPaths = [];
   for (const width of [1440, 1056]) {
@@ -329,6 +333,25 @@ function candidateRow(page: Page, instanceId: string) {
   return page.locator(`[data-instance-id="${instanceId}"]`);
 }
 
+test('verification belongs to each slot even when only the fallback is verified', async ({ page }) => {
+  const writes = await installRuntimeProfilesHarness(page, {
+    profiles: [
+      { ...initialProfiles[0], profile_id: 'wp-ai.short-text', candidate_instance_ids: ['text.primary', 'text.backup'] },
+      { ...initialProfiles[0], profile_id: 'wp-ai.image-generation', execution_kind: 'image_generation', candidate_instance_ids: ['missing.image'] },
+    ],
+    decorateProjection(result) {
+      result.available_instances.text[0].capability_evidence = { text: { state: 'failed', error_code: 'probe_failed' } };
+      result.available_instances.text[1].capability_evidence = { text: { state: 'verified', error_code: '' } };
+    },
+  });
+  await page.goto('/admin/runtime-profiles');
+  const slots = profileRow(page, 'wp-ai.short-text').getByRole('cell');
+  await expect(slots.nth(0)).toContainText(/Text · Verification failed|文本 · 验证失败/);
+  await expect(slots.nth(1)).toContainText(/Text · Verified|文本 · 已验证/);
+  await expect(profileRow(page, 'wp-ai.image-generation')).toContainText(/Image generation · Unknown|生图 · 未知/);
+  expect(writes).toHaveLength(0);
+});
+
 test('text model is the single source for text and vision uses', async ({ page }, testInfo) => {
   await page.addInitScript(() => localStorage.setItem('locale', 'en'));
   const profiles = [
@@ -350,7 +373,7 @@ test('text model is the single source for text and vision uses', async ({ page }
     },
   });
   await page.goto('/admin/runtime-profiles');
-  await page.getByRole('button', { name: /Usage details|用途详情/ }).click();
+  await page.getByRole('button', { name: /Show compatibility uses|展开兼容用途/ }).click();
 
   await expect(profileRow(page, 'wp-ai.short-text')).toContainText(/Text model|文本模型/);
   for (const profileId of ['wp-ai.editorial', 'wp-ai.classification', 'vision.ai']) {
@@ -391,7 +414,8 @@ test('text model is the single source for text and vision uses', async ({ page }
   await expect(profileRow(page, 'vision.ai')).toContainText(fallbackInstance.model_id);
   await expect(profileRow(page, 'wp-ai.image-generation')).not.toContainText(fallbackInstance.model_id);
   const editorialRow = profileRow(page, 'wp-ai.editorial');
-  await expect(editorialRow).toContainText(/Smart Ask|智能提问/);
+  await expect(editorialRow).toContainText(/Article review|文章检查/);
+  await expect(editorialRow).not.toContainText(/Smart Ask|智能提问/);
 
   await profileRow(page, 'wp-ai.short-text').getByRole('button', { name: /Configure|配置/ }).click();
   await dialog.getByRole('button', { name: /Clear candidate chain|清空候选链/i }).click();
@@ -1989,7 +2013,7 @@ test('blocked text slots stay visible and survive a settings-only save', async (
   const row = profileRow(page, 'route.short_text');
   await expect(row.getByRole('cell').nth(0)).toContainText('gpt-6.2-sol');
   await expect(row.getByRole('cell').nth(0)).toContainText(/Skipped at runtime|运行时暂时跳过/i);
-  await expect(row.getByRole('cell').nth(1)).toContainText(/Health unconfirmed · selectable|待验证 · 仍可选/i);
+  await expect(row.getByRole('cell').nth(1)).toContainText(/Health unconfirmed · selectable|健康状态未确认 · 仍可选/i);
   await page.screenshot({ path: testInfo.outputPath('runtime-blocked-1440.png') });
   await row.getByRole('button', { name: /^Configure$|^配置$/ }).click();
   const dialog = page.getByRole('dialog');
@@ -1998,7 +2022,7 @@ test('blocked text slots stay visible and survive a settings-only save', async (
   await expect(dialog.getByRole('link', { name: /Runtime diagnostics|运行排障/i })).toHaveAttribute('href', `/admin/ai-resources?${new URLSearchParams({ evidence_provider: blocked.provider_id, evidence_model: blocked.model_id })}#provider-model-health`);
   const search = dialog.getByRole('searchbox', { name: /Search models|搜索模型/i });
   const fallback = candidateRow(page, fallbackInstance.instance_id);
-  await expect(fallback.getByText('待验证 · 仍可选', { exact: true })).toBeVisible();
+  await expect(fallback.getByText('健康状态未确认 · 仍可选', { exact: true })).toBeVisible();
   await expect(fallback.getByRole('radio').first()).toBeEnabled();
   await expect(fallback.getByRole('radio').last()).toBeChecked();
   await expect(fallback.getByRole('link', { name: /查看近期调用/ })).toBeVisible();
@@ -2007,7 +2031,7 @@ test('blocked text slots stay visible and survive a settings-only save', async (
   await search.fill('xai/model');
   const unknown = candidateRow(page, 'text.unknown');
   const recentCalls = unknown.getByRole('link', { name: /查看近期调用/ });
-  await expect(unknown.getByText('待验证 · 仍可选', { exact: true })).toBeVisible();
+  await expect(unknown.getByText('健康状态未确认 · 仍可选', { exact: true })).toBeVisible();
   await expect(unknown.getByRole('radio').first()).toBeEnabled();
   const evidencePath = '/admin/ai-resources?evidence_provider=provider_backup&evidence_model=gateway%2Fxai%2Fmodel';
   await expect(recentCalls).toHaveAttribute('href', `${evidencePath}#provider-model-health`);
