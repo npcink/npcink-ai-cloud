@@ -251,6 +251,11 @@ def check_preview(cid, project, service, *, generic=False):
         allowed["/opt/wp-cli.phar"] = DIR.parent / "wp119/wp-cli.phar"
     for mount in mounts:
         dest = mount["Destination"]
+        if service == "wp" and dest == "/run/wp119-connect.sock":
+            # Only the narrow listener, never the WP or Cloud preview socket/directory.
+            sock = DIR.parent / "wp119/web/connect.sock"
+            check(sock.resolve() == sock and sock.is_socket(), "预览连接入口无效")
+            allowed[dest] = sock
         if service == "wp" and re.fullmatch(
             r"/var/www/html/wp-content/plugins/npcink-[a-z0-9-]+", dest
         ):

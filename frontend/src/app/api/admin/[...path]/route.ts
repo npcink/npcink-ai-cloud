@@ -343,6 +343,12 @@ const ADMIN_ROUTE_RULES: readonly AdminRouteRule[] = [
     requiredCapability: 'can_manage_catalog',
   },
   {
+    methods: ['PUT'],
+    pattern: /^site-knowledge-vector-profile\/delivery$/,
+    namespace: 'admin',
+    requiredCapability: 'can_manage_catalog',
+  },
+  {
     methods: ['PUT', 'PATCH'],
     pattern: /^runtime-profiles$/,
     namespace: 'admin',

@@ -677,6 +677,43 @@ def test_reviewed_frontend_manifest_requires_both_revisions(monkeypatch, drift):
             cli.check_source(HEAD, CURRENT, preparing=drift == "prepare")
 
 
+def test_optional_preview_connection_mount(monkeypatch, tmp_path):
+    import socket
+
+    monkeypatch.setattr(op, "DIR", tmp_path / "dev119")
+    project = "npcink-preview-" + "a" * 32
+    path = tmp_path / "wp119/web/connect.sock"
+    path.parent.mkdir(parents=True)
+    mount = dict(Type="bind", Source=str(path), Destination="/run/wp119-connect.sock", RW=False)
+
+    def verify(item, service="wp"):
+        prefix = f"/{project}-{service}-1 {op.PREVIEW_IMAGES[service]} false 128 "
+        meta = prefix + f"0 0 0 0 private private {project}_default " + json.dumps([item])
+        monkeypatch.setattr(op, "docker", lambda *a: "true" if a[0] == "network" else meta)
+        op.check_preview("id", project, service)
+
+    with pytest.raises(op.Stop):
+        verify(mount)
+    with socket.socket(socket.AF_UNIX) as listener:
+        monkeypatch.chdir(path.parent)
+        listener.bind(path.name)
+        verify(mount)
+        for bad in [
+            dict(mount, Source=str(path.parent)),
+            dict(mount, Source=str(path.with_name("preview.sock"))),
+            dict(mount, RW=True),
+            dict(mount, Destination="/run/other.sock"),
+        ]:
+            with pytest.raises(op.Stop):
+                verify(bad)
+        with pytest.raises(op.Stop):
+            verify(mount, "db")
+        path.rename("preview.sock")
+        path.symlink_to("preview.sock")
+        with pytest.raises(op.Stop):
+            verify(mount)
+
+
 @pytest.mark.parametrize("case", ["match", "stale", "missing", "dirty", "moved", "fork", "offline"])
 def test_shared_sync_mainline_gate(monkeypatch, case):
     def git(*args):

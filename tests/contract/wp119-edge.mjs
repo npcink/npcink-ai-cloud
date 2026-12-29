@@ -6,6 +6,22 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'edge-'));
 const source = fs.readFileSync(new URL('../../deploy/wp119/articles.js', import.meta.url), 'utf8');
+// Keep the optional preview listener narrower than the existing rehearsal gateway.
+const connect = fs.readFileSync(new URL('../../deploy/wp119/preview-connect.conf', import.meta.url), 'utf8');
+assert.deepEqual(connect.match(/listen [^;]+;/g), ['listen unix:/entry/connect.sock;']);
+assert.match(connect, /proxy_pass_request_headers off;/);
+assert.match(connect, /proxy_next_upstream off;/);
+assert.match(connect, /proxy_hide_header Set-Cookie;/);
+assert.match(connect, /location \/ \{ return 403; \}/);
+assert.equal(connect.match(/\blocation\s/g).length, 4);
+assert.equal(connect.match(/\bproxy_pass\s/g).length, 3);
+for (const [method, route] of [
+  ['GET', '/health/live'], ['POST', '/portal/v1/addon-connections/exchange'], ['GET', '/v1/entitlements/current'],
+]) {
+  const block = connect.split(`location = ${route} {`)[1]?.split('\n    }')[0];
+  assert.ok(block?.includes(`if ($request_method != ${method}) { return 403; }`));
+  assert.ok(block.includes(`proxy_pass http://unix:/cloud/preview.sock:${route};`));
+}
 const daily = path.join(dir, 'daily.key');
 const code = source
   .replace('/run/wp119-daily.key', daily)
@@ -235,6 +251,14 @@ try {
     check({ ...p, retry_max: 1 }, false, k);
     check({ ...p, extra: 'x' }, false, k);
   }
+  // The shared development gate is not the customer delivery endpoint. Do not
+  // grant production media traffic implicitly when the Addon contract evolves.
+  check({ ...status, input: { ...posture, contract_version: status.contract_version,
+    media_attachment_ids: [7] } }, false, coverageKey);
+  check({ ...media, ability_name: sync.ability_name, contract_version: sync.contract_version,
+    input: { ...posture, media_surface: media.input.media_surface, action: 'index',
+      attachment_id: 7, sha256: sha, source_artifact_id: 'art_' + sha.slice(0, 32),
+      generation: 'b'.repeat(32) } }, false, 'pixels_index_' + uuid);
   const probe = media_source_page => ({...page, input:{...page.input, media_source_page}});
   check(probe({after_source_id:123,limit:100}),true,coverageKey);
   for (const after_source_id of [-1,'0',false,1.5,Number.MAX_SAFE_INTEGER+1,null])
@@ -415,3 +439,12 @@ try {
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }
+
+const overlay = fs.readFileSync(new URL('../../deploy/wp119/preview-connect.yaml', import.meta.url), 'utf8');
+assert.ok(overlay.includes("define('WP_HTTP_BLOCK_EXTERNAL',true);"));
+assert.ok(overlay.includes("define('WP_ACCESSIBLE_HOSTS','127.0.0.1');"));
+assert.ok(overlay.includes("define('NPCINK_CLOUD_ADDON_DEFAULT_BASE_URL','http://127.0.0.1:18010');"));
+assert.ok(overlay.includes('Listen 127.0.0.1:18010'));
+assert.ok(overlay.includes('source: ../../wp119/web/connect.sock'));
+assert.ok(overlay.includes('read_only: true'));
+assert.doesNotMatch(overlay, /preview\.sock|^\s*(ports|network_mode|privileged):/m);

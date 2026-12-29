@@ -36,6 +36,7 @@ product work or override the current Phase 1 expansion freeze.
 | --- | --- |
 | 回查模型为什么不可选、如何处理，以及真实标题试跑验证了什么 | [模型供应商与运行配置收尾 — 2026-12-05](history/engineering/2026/runtime-profile-visibility-closeout-2026-12-05.md)：状态和证据分层、SQLite 回归、常用模型未验范围 |
 | 记录 WordPress AI 统一文本模型的资格验证、保存门槛和隔离实跑 | [WordPress AI shared-model qualification — 2026-12-10](history/engineering/2026/wordpress-ai-shared-model-qualification-2026-12-10.md)：文本主备统一、官方标题/别名/ALT 回执、图片编辑未完成门槛 |
+| 记录 119 WordPress AI 最小真实闭环的失败与清理 | [WordPress AI 最小真实闭环失败记录 — 2026-12-27](history/engineering/2026/wordpress-ai-minimal-live-loop-failure-2026-12-27.md)：开发网关拒绝、无 Cloud run/费用，临时对象已清理；不代表功能或生产通过 |
 | 回查 12 月 3 日 Admin、模型接入、审计与 Portal 四批交付 | [四批交付收尾索引（2026-12-03）](history/engineering/2026/four-pr-closeout-2026-12-03.md)：合并与验收回执、延后项、接续条件及保留的历史分支 |
 | 收尾 12 月 7–8 日 Admin Quiet、Portal 幂等与 mypy 交付 | [Admin Quiet、Portal 幂等与 mypy 收尾记录（2026-12-09）](history/engineering/2026/admin-quiet-portal-mypy-closeout-2026-12-09.md)：PR/M4 证据、清理边界、暂缓项与可复用收尾规则 |
 | 记录 Portal 账户审计只读范围解析简化 | [Portal 账户审计范围解析简化（2026-12-14）](history/engineering/2026/portal-account-audit-scope-simplification-2026-12-14.md)：只合并 summary/events 的重复范围解析；不改变权限、路由、响应或事务边界 |
