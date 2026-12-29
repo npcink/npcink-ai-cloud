@@ -29,18 +29,17 @@ PATHS = {
         "frontend/tsconfig.json",
     ],
 }
-FRONTEND_PACKAGE = "frontend/package.json"
-# 195e469b: only test:i18n-contract changed relative to the dependency image.
-FRONTEND_PACKAGE_SHA = "bf349d53b7bf4f5bf20edc16ae5de0679bc8fd847da5bfa9e4932b34283c5314"
+FRONTEND_INPUTS = ("frontend/package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml")
+# Previous inputs are permitted only on the running side of the offline image transition.
+PREVIOUS_INPUTS = "0b61c877d065537f9c622c606120c53d2316587845495a4fc0b3ccec092bf688"
+IMAGE_INPUTS = "9a17a634c45f49a6207182d30d59cbaed8d49301d16b4c487aaa03291b43be67"
 FIXED = [
     "Dockerfile",
     "pyproject.toml",
     "uv.lock",
     "migrations",
     "alembic.ini",
-    FRONTEND_PACKAGE,
-    "pnpm-lock.yaml",
-    "pnpm-workspace.yaml",
+    *FRONTEND_INPUTS,
     "frontend/scripts",
     "frontend/Dockerfile",
     "frontend/Dockerfile.dev",
@@ -99,6 +98,11 @@ def require_current_master(head):
         raise ValueError("同步目录或提交已变化，请重新核对")
 
 
+def frontend_inputs(rev):
+    hashes = (hashlib.sha256(git("show", rev + ":" + path)).digest() for path in FRONTEND_INPUTS)
+    return hashlib.sha256(b"".join(hashes)).hexdigest()
+
+
 def check_source(head, current, *, preparing=False):
     if git("status", "--porcelain", "-uall"):
         raise ValueError("当前工作树不干净；先在独立工作树提交本次改动")
@@ -107,12 +111,17 @@ def check_source(head, current, *, preparing=False):
             raise ValueError("版本格式不符")
         git("merge-base", "--is-ancestor", prev, head)
     fixed = git("diff", "--name-only", ops.BASE, head, "--", *FIXED)
-    if not preparing and fixed == f"{PROXY}\n{FRONTEND_PACKAGE}\n{ops.MIGRATION}\n".encode():
-        for rev in {head, current["frontend"]}:
-            manifest = git("show", rev + ":" + FRONTEND_PACKAGE)
-            if hashlib.sha256(manifest).hexdigest() != FRONTEND_PACKAGE_SHA:
-                raise ValueError("前端清单与已审核的部署版本不符")
-        fixed = f"{PROXY}\n{ops.MIGRATION}\n".encode()
+    rebuild_frontend = False
+    if not preparing:
+        deployed = frontend_inputs(current["frontend"])
+        if frontend_inputs(head) != IMAGE_INPUTS or deployed not in (PREVIOUS_INPUTS, IMAGE_INPUTS):
+            raise ValueError("前端依赖与已审核镜像不匹配，需单独处理")
+        rebuild_frontend = deployed != IMAGE_INPUTS
+        fixed = b"".join(
+            line
+            for line in fixed.splitlines(True)
+            if line.rstrip(b"\n") not in {p.encode() for p in FRONTEND_INPUTS}
+        )
     if not preparing and fixed == (PROXY + "\n" + ops.MIGRATION + "\n").encode():
         if hashlib.sha256(git("show", head + ":" + ops.MIGRATION)).hexdigest() != ops.MIGRATION_SHA:
             raise ValueError("0097 迁移文件与审核版本不符")
@@ -138,7 +147,8 @@ def check_source(head, current, *, preparing=False):
     return [
         k
         for k, paths in PATHS.items()
-        if git("diff", "--name-only", current[k], head, "--", *paths)
+        if (k == "frontend" and rebuild_frontend)
+        or git("diff", "--name-only", current[k], head, "--", *paths)
     ]
 
 
