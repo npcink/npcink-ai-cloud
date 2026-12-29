@@ -46,3 +46,12 @@
 ## 图片总量改造
 
 旧 100 条总量限制的替代、分段检索及未验证项见[预算实测与改造回执](free-index-evidence.md)。原现场试点数据不等于新版本部署。
+
+## 2026-12-29｜原生向量检索收敛（变更前归档）
+
+状态：计划，责任方 Cloud Site Knowledge；基线 `5e8d6fac`。仅内部开发，不以无正式用户推断无代码消费者。下列是现场读数与门禁，不是切换回执。
+
+- 119 当前 WordPress 对应活动来源，文章 SQL 1,965 篇、3,905 块，图片 23 项与 Milvus 核对一致。另一来源已 inactive，虽读配置仍启用，`ArticleEmbeddingGrant.owns_index` 与 `native_media._index` 均要求活动来源。旧 1,965 篇同 ID 同标题，但相同位置文本仅 1,671 块一致；25 张旧清单与当前重合 ID 的摘要也不同。两来源当次未结束 Cloud 运行均为零，不代表客户端回执已核销。不得据此合并、删除、重投或推断重复计费。
+- 旧路径：`service.search` 只为原生文章按运行绑定选择 `article_projection`；`metrics._record_search_metric` 却一律抄全局存储设置，`cli_events` 还会过滤 milvus。现场 67 次成功、10 次失败全部记成 postgres_json。替代：按服务端冻结的原生检索绑定记录后端，CLI 原字段透传受限枚举。失败不计未命中，绑定不代表已发出网络请求。通用搜索、引用、索引任务和快照不套用文章绑定，不按当前配置篡改历史。原生媒体走独立终态，50 次成功不在此统计中。
+- 正式受管 `bind_new_article_index`、`delivery_settings`、`native_media.execute_media → search_sql` 仍要求 SQL；开发 `native_backend` 仅有 119 固定地址和分权挂载。`article_projection.reconcile`、词法补分及 `media_projection._project` 仍读取 SQL 向量；119 现有恢复任务不含 Milvus 卷。保留 SQL 权威和恢复来源、同站授权、预算、撤回、回执及商业紧停。不得把全局设置改成 zilliz_cloud 代替迁移，或复用开发身份。
+- 退出条件：独立正式连接与分权集合可用，同一新站首建、补漏、增量、撤回、故障恢复、在途和健康检查验证通过，确认无重复调用或扣费、旧调用方已迁移后才退役 SQL 扫描。历史清理另需备份、核销 WordPress 回执和授权。验证统计须覆盖正常、空、失败、非原生、CLI 过滤及越权输入。回退仅撤销本次代码，保留数据库和账本；仅有新证据表明绑定与执行选择不一致才重新调整口径。
