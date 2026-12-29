@@ -49,25 +49,6 @@ class SiteKnowledgeVectorProfileAdminService:
             status_code=409,
         )
 
-    @staticmethod
-    def _article_endpoint(endpoint: str | None) -> str:
-        try:
-            uri = _normalized_zilliz_endpoint(endpoint)
-            parsed = urlsplit(uri)
-            if (
-                parsed.port == 0
-                or "@" in parsed.netloc
-                or not parsed.hostname
-                or any(
-                    not part or not part.replace("-", "").isalnum()
-                    for part in parsed.hostname.split(".")
-                )
-            ):
-                uri = ""
-        except ValueError:
-            uri = ""
-        return uri
-
     def _article_draft(self, row: ServiceSetting | None) -> dict[str, Any]:
         if row is None:
             return {"endpoint": "", "token_configured": False}
@@ -83,7 +64,7 @@ class SiteKnowledgeVectorProfileAdminService:
         ):
             raise self._draft_conflict()
         uri = row.config_json["endpoint"]
-        if not isinstance(uri, str) or not uri or self._article_endpoint(uri) != uri:
+        if not isinstance(uri, str) or not uri or validated_zilliz_endpoint(uri) != uri:
             raise self._draft_conflict()
         try:
             configured = bool(
@@ -97,7 +78,7 @@ class SiteKnowledgeVectorProfileAdminService:
 
     def save_article_draft(self, endpoint: str | None, token: str | None) -> dict[str, Any]:
         """Store an inactive connection only. Never probe, provision, or select a backend."""
-        uri = self._article_endpoint(endpoint)
+        uri = validated_zilliz_endpoint(endpoint)
         if not uri:
             raise SiteKnowledgeVectorProfileAdminError(
                 "site_knowledge_vector_profile.zilliz_endpoint_invalid", "Invalid Zilliz endpoint"
@@ -153,6 +134,25 @@ class SiteKnowledgeVectorProfileAdminService:
                     session.get(ServiceSetting, ARTICLE_DRAFT)
                 )
         return result
+
+
+def validated_zilliz_endpoint(endpoint: str | None) -> str:
+    try:
+        uri = _normalized_zilliz_endpoint(endpoint)
+        parsed = urlsplit(uri)
+        if (
+            parsed.port == 0
+            or "@" in parsed.netloc
+            or not parsed.hostname
+            or any(
+                not part or not part.replace("-", "").isalnum()
+                for part in parsed.hostname.split(".")
+            )
+        ):
+            uri = ""
+    except ValueError:
+        uri = ""
+    return uri
 
 
 def _normalized_zilliz_endpoint(value: object) -> str:

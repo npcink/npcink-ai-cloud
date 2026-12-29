@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -113,7 +114,12 @@ class ZillizCloudSiteKnowledgeBackend:
         self.dimension = int(settings.site_knowledge_embedding_dimensions)
         self.metric_type = str(settings.site_knowledge_vector_metric_type or "COSINE").upper()
         self.required_index = required_index
-        self._ensure_collection()
+        try:
+            self._require_collection()
+        except SiteKnowledgeBackendError:
+            with suppress(Exception):
+                self.client.close()
+            raise
 
     def delete_site_index(self, site_id: str) -> None:
         self._delete(expr=f'site_id == "{_escape_expr_string(site_id)}"')
@@ -292,49 +298,21 @@ class ZillizCloudSiteKnowledgeBackend:
         )
         return _parse_zilliz_search_hits(result[0])
 
-    def _ensure_collection(self) -> None:
+    def _require_collection(self) -> None:
         try:
-            if self.client.has_collection(self.collection):
-                self._validate_collection_schema()
-                return
-            if self.required_index:
+            exists = self.client.has_collection(self.collection)
+            if exists is False:
                 raise SiteKnowledgeBackendError(
                     "site_knowledge.index_not_ready", "Expected a provisioned collection"
                 )
-            schema = self.client.create_schema(
-                auto_id=False,
-                enable_dynamic_field=False,
-            )
-            schema.add_field("id", self.data_type.VARCHAR, is_primary=True, max_length=512)
-            schema.add_field("vector", self.data_type.FLOAT_VECTOR, dim=self.dimension)
-            schema.add_field("site_id", self.data_type.VARCHAR, max_length=191)
-            schema.add_field("post_id", self.data_type.INT64)
-            schema.add_field("source_type", self.data_type.VARCHAR, max_length=32)
-            schema.add_field("source_id", self.data_type.INT64)
-            schema.add_field("parent_post_id", self.data_type.INT64)
-            schema.add_field("chunk_index", self.data_type.INT64)
-            schema.add_field("post_type", self.data_type.VARCHAR, max_length=64)
-            schema.add_field("post_status", self.data_type.VARCHAR, max_length=64)
-            schema.add_field("title", self.data_type.VARCHAR, max_length=1024)
-            schema.add_field("url", self.data_type.VARCHAR, max_length=2048)
-            schema.add_field("chunk_text", self.data_type.VARCHAR, max_length=4096)
-            schema.add_field("content_hash", self.data_type.VARCHAR, max_length=191)
-            schema.add_field("indexed_at", self.data_type.VARCHAR, max_length=64)
-
-            index_params = self.client.prepare_index_params()
-            index_params.add_index(
-                field_name="vector",
-                index_type="AUTOINDEX",
-                metric_type=self.metric_type,
-            )
-            self.client.create_collection(
-                collection_name=self.collection,
-                schema=schema,
-                index_params=index_params,
-            )
+            if exists is not True:
+                raise SiteKnowledgeBackendError(
+                    "site_knowledge.zilliz_collection_failed", "Invalid collection response"
+                )
+            self._validate_collection_schema()
+        except SiteKnowledgeBackendError:
+            raise
         except Exception as error:
-            if isinstance(error, SiteKnowledgeBackendError):
-                raise
             raise SiteKnowledgeBackendError(
                 "site_knowledge.zilliz_collection_failed",
                 "Zilliz site knowledge collection is not ready",
