@@ -50,7 +50,9 @@ export default defineConfig({
   webServer: useExternalServer
     ? undefined
     : {
-        command: `pnpm run build && rm -rf .next/standalone/frontend/.next/static .next/standalone/frontend/public && mkdir -p .next/standalone/frontend/.next && cp -R .next/static .next/standalone/frontend/.next/static && if [ -d public ]; then cp -R public .next/standalone/frontend/public; fi && HOSTNAME=127.0.0.1 PORT=${Number.isFinite(port) ? port : 3301} node .next/standalone/frontend/server.js`,
+        command: process.env.CI && process.env.NPCINK_CLOUD_CI_BUILD_ID
+          ? `test "$(cat .next/standalone/frontend/.next/BUILD_ID)" = "$NPCINK_CLOUD_CI_BUILD_ID" && HOSTNAME=127.0.0.1 PORT=${Number.isFinite(port) ? port : 3301} node .next/standalone/frontend/server.js`
+          : `pnpm run build && rm -rf .next/standalone/frontend/.next/static .next/standalone/frontend/public && mkdir -p .next/standalone/frontend/.next && cp -R .next/static .next/standalone/frontend/.next/static && if [ -d public ]; then cp -R public .next/standalone/frontend/public; fi && HOSTNAME=127.0.0.1 PORT=${Number.isFinite(port) ? port : 3301} node .next/standalone/frontend/server.js`,
         env: {
           ...webServerEnv,
           HOSTNAME: '127.0.0.1',
