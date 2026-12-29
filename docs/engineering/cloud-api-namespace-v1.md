@@ -1,5 +1,9 @@
 # Cloud API 路径和调用边界
 
+Status: current
+Owner: Cloud API
+Authority: self
+
 状态：119 开发环境已切换，非生产发布。路径按调用者区分，`v1` 表示接口版本，不表示公开访问。
 
 | 调用者 | 入口 | 边界 |
@@ -7,7 +11,7 @@
 | 站点 / Addon | `/v1/runtime/execute`、`/v1/runs/*`、`/v1/catalog/models` | 站点签名与 scope；列表、详情和修订不接受内部令牌代替签名 |
 | 浏览器 | `/admin/*`、`/portal/*` | 页面、会话与登录路径不改；不是站点 API |
 | 后台 Web | `/api/admin/*` → `/internal/admin/v1/*` | 前端代理按规则校验会话、方法和权限，再调用管理接口；非管理服务仍走独立规则 |
-| 只读 CLI 0.1.6 | `/internal/admin/v1/overview`、`/internal/admin/v1/runtime-telemetry` 等 | 只允许指定 GET；审计元数据仍用 `/internal/service/audit-events` 和 `/summary`，禁止正文 |
+| 只读 CLI（[当前契约](admin-cli-read-coverage-v1.md)） | `/internal/admin/v1/overview`、`/internal/admin/v1/runtime-telemetry` 等 | 只允许指定 GET；审计元数据仍用 `/internal/service/audit-events` 和 `/summary`，禁止正文 |
 | 内部服务 | `/internal/service/*` | 非管理服务，如站点开通、计量、运行诊断和运维操作；没有改成公开接口 |
 
 ## 硬切清单

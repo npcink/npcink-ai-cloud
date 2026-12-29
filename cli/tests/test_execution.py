@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qsl, urlsplit
 
 import pytest
@@ -24,11 +25,42 @@ class RecordingTransport:
         timeout: float,
     ) -> ApiResponse:
         self.calls.append((url, headers["Authorization"], timeout))
+        data = _telemetry_page(url) if "/runtime-telemetry" in url else {"ok": True}
         return ApiResponse(
             200,
             {"Content-Type": "application/json"},
-            b'{"status":"ok","data":{"ok":true}}',
+            json.dumps({"status": "ok", "data": data}).encode(),
         )
+
+
+def _telemetry_page(url: str) -> dict[str, object]:
+    parsed = urlsplit(url)
+    q = dict(parse_qsl(parsed.query))
+    minutes = None if "until" in q else int(q.get("recent_minutes", "60"))
+    end = (
+        datetime.fromisoformat(q["until"]) if not minutes else datetime(2026, 12, 13, 1, tzinfo=UTC)
+    )
+    start = end - timedelta(minutes=minutes or 0)
+    if "since" in q:
+        requested = datetime.fromisoformat(q["since"])
+        start = max(start, requested) if minutes else requested
+    filters = {k: q.get(k, "") for k in ("site_id", "capability", "issue_code", "run_id")}
+    return {
+        "filters": {
+            **filters,
+            "evidence_scope": q.get("evidence_scope", "affected"),
+            "recent_minutes": minutes,
+            "since": start.isoformat(),
+            "limit": int(q.get("limit", "25" if parsed.path.endswith("/runs") else "20")),
+        },
+        "items": [],
+        "truncated": False,
+        "before": q.get("before"),
+        "next_before": None,
+        "snapshot": False,
+        "order": "started_at_desc_run_id_desc",
+        "window": {"since": start.isoformat(), "until": end.isoformat()},
+    }
 
 
 @pytest.mark.parametrize(
@@ -179,7 +211,7 @@ def test_contract_format_emits_command_and_query_scope(capsys: pytest.CaptureFix
 
 def test_version_is_available_without_credentials(capsys: pytest.CaptureFixture[str]) -> None:
     assert run(["--version"], environ={}) == 0
-    assert capsys.readouterr().out.strip() == "npcink 0.1.7"
+    assert capsys.readouterr().out.strip() == "npcink 0.1.8"
 
 
 START = "2024-01-01T08:00:00+08:00"
@@ -194,7 +226,10 @@ class WindowTransport(RecordingTransport):
 
     def get(self, url: str, headers: Mapping[str, str], timeout: float) -> ApiResponse:
         super().get(url, headers, timeout)
-        body = {"status": "ok", "data": {"window": self.window, "items": ["not-for-errors"]}}
+        body = {
+            "status": "ok",
+            "data": {**_telemetry_page(url), "window": self.window, "marker": "not-for-errors"},
+        }
         return ApiResponse(200, {}, json.dumps(body).encode())
 
 
@@ -247,6 +282,7 @@ def test_unverified_window_withholds_results(
 @pytest.mark.parametrize(
     "options",
     [
+        ["--since", "2026-12-29T00:00:00"],
         ["--from", START],
         ["--to", END],
         [*PAIR, "--since", START],
@@ -264,7 +300,8 @@ def test_bad_window_before_auth(options: list[str], capsys: pytest.CaptureFixtur
     transport = RecordingTransport()
     assert run(["diagnostics", "runs", *options], environ={}, transport=transport) == 2
     assert not transport.calls
-    assert json.loads(capsys.readouterr().err)["parameter"] in ("from", "to")
+    expected = ("since",) if options[0] == "--since" else ("from", "to")
+    assert json.loads(capsys.readouterr().err)["parameter"] in expected
 
 
 @pytest.mark.parametrize("command", ["runtime", "runs"])
@@ -325,6 +362,8 @@ def test_capabilities_local(capsys: pytest.CaptureFixture[str]) -> None:
     }
     assert len(events["--dataset"]["choices"]) == 7
     assert commands["diagnostics runs"]["--limit"]["maximum"] == 100
+    assert commands["diagnostics runs"]["--before"]["requires"] == "from"
+    assert "default 60" in commands["diagnostics runs"]["--since"]["help"]
     assert commands["diagnostics runtime"]["--to"]["query"] == "until"
     assert commands["audit events"]["--run-id"]["fixed_query"] == {"scope_kind": "runtime_run"}
 
@@ -442,3 +481,61 @@ def test_event_pages_require_verified_scope_and_cursor(capsys: pytest.CaptureFix
         output = capsys.readouterr()
         assert "tokens_in" not in output.out + output.err
         page.update(original)
+
+
+@pytest.mark.parametrize(
+    "change", ["filters", "site", "run", "time", "legacy", "duplicate", "cursor"]
+)
+def test_wrong_run_scope_never_reaches_stdout(
+    change: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Wrong(RecordingTransport):
+        def get(self, url: str, headers: Mapping[str, str], timeout: float) -> ApiResponse:
+            data = _telemetry_page(url)
+            row = {"site_id": "A", "run_id": "1", "started_at": START, "marker": "private"}
+            data["items"] = [row]
+            if change == "filters":
+                assert isinstance(data["filters"], dict)
+                data["filters"]["site_id"] = "B"
+            elif change == "site":
+                row["site_id"] = "B"
+            elif change == "run":
+                row["run_id"] = "2"
+            elif change == "time":
+                row["started_at"] = "2023-12-31T23:59:59Z"
+            elif change == "duplicate":
+                data["items"] = [row, row]
+            elif change == "cursor":
+                data["next_before"] = "private"
+            else:
+                del data["before"]
+            return ApiResponse(200, {}, json.dumps({"status": "ok", "data": data}).encode())
+
+    args = ["diagnostics", "runs", *PAIR, "--site-id", "A", "--run-id", "1", "--format", "raw"]
+    assert run(args, environ={"NPCINK_CLOUD_TOKEN": TOKEN}, transport=Wrong()) == 5
+    result = capsys.readouterr()
+    assert not result.out and "private" not in result.err
+    assert json.loads(result.err)["error_code"] == "cli.scope_mismatch"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["diagnostics", "runs", "--site-id", "A", "--run-id", "1"],
+        ["diagnostics", "runtime", "--site-id", "A"],
+        ["overview", "--runtime-recent-minutes", "17"],
+    ],
+)
+def test_ignored_rolling_scope_is_not_success(
+    argv: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    class OtherScope(RecordingTransport):
+        def get(self, url: str, headers: Mapping[str, str], timeout: float) -> ApiResponse:
+            data = _telemetry_page(url.split("?")[0] + "?site_id=B&run_id=2")
+            data["items"] = [{"site_id": "B", "run_id": "2", "started_at": "2026-12-13T01:00:00Z"}]
+            data["runtime_diagnostics"] = {"filters": {"recent_minutes": 60}}
+            return ApiResponse(200, {}, json.dumps({"status": "ok", "data": data}).encode())
+
+    assert run(argv, environ={"NPCINK_CLOUD_TOKEN": TOKEN}, transport=OtherScope()) == 5
+    out = capsys.readouterr()
+    assert not out.out and json.loads(out.err)["error_code"] == "cli.scope_mismatch"

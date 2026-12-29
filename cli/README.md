@@ -1,18 +1,22 @@
 # npcink CLI
 
+Status: current
+Owner: Cloud Admin CLI
+Authority: [Admin 数据只读 CLI 覆盖规范](../docs/engineering/admin-cli-read-coverage-v1.md)
+
 A read-only diagnostics client for Npcink AI Cloud. It gives a local operator
 or AI a narrowly scoped way to read runtime and audit metadata without an
 internal admin token. It is not part of the WordPress AI connector.
 
 ## Mac 接入：只做一次
 
-1. 打开 [M4 CLI 令牌页](http://127.0.0.1:18010/admin/cli-tokens)，点「复制给本地 AI」，把指令发给有本机终端权限的 AI。不要把令牌发过去。
+1. 打开 [119 CLI 令牌页](http://127.0.0.1:18010/admin/cli-tokens)，点「复制给本地 AI」，把指令发给有本机终端权限的 AI。不要把令牌发过去。
 2. AI 会复用已安装的 CLI；在新 Mac 上会先下载并校验安装器，再装到当前用户目录，不需要仓库、预装 `uv`、手动改 PATH 或 `sudo`。
 3. 如果还没登录，在令牌页签发一个只读令牌，按 AI 提示在自己的 Mac 终端运行登录命令，看到隐藏输入提示再粘贴。显示「已连接」后，就可以问 AI「帮我看看 Cloud AI 最近 24 小时有什么异常」。已经连好的不用重装或重新登录。
 
-手动接入：展开令牌页的「手动安装」，使用当前环境的校验、安装和登录命令。M4 仍需要 Mac 能打开现有预览地址，安装器不会创建或修改隧道。安装器需要访问固定版本的 uv 发布包和 Python 下载源，失败时不会要求输入令牌。按原样使用命令的用户不依赖 PATH；安装不会覆盖已有 `~/.local/bin/npcink`。
+手动接入：展开令牌页的「手动安装」，使用当前环境的校验、安装和登录命令。119 仍需要 Mac 能打开现有预览地址，安装器不会创建或修改隧道。安装器需要访问固定版本的 uv 发布包和 Python 下载源，失败时不会要求输入令牌。按原样使用命令的用户不依赖 PATH；安装不会覆盖已有 `~/.local/bin/npcink`。
 
-登录和查询默认用现有 M4 地址 `http://127.0.0.1:18010`。CLI 先用只读查询验证令牌，成功后才保存到 Mac 钥匙串。用其他环境时，登录和后续查询都使用相同的 `--base-url` 或 `NPCINK_CLOUD_API_BASE_URL`（非本机登录要求 HTTPS）。自动化场景仍可由密钥管理器注入 `NPCINK_CLOUD_TOKEN`；它优先于钥匙串。客户端不跟随重定向。
+登录和查询默认用现有 119 地址 `http://127.0.0.1:18010`。CLI 先用只读查询验证令牌，成功后才保存到 Mac 钥匙串。用其他环境时，登录和后续查询都使用相同的 `--base-url` 或 `NPCINK_CLOUD_API_BASE_URL`（非本机登录要求 HTTPS）。自动化场景仍可由密钥管理器注入 `NPCINK_CLOUD_TOKEN`；它优先于钥匙串。客户端不跟随重定向。
 
 ### 开发者：安装器产物
 
@@ -26,7 +30,7 @@ internal admin token. It is not part of the WordPress AI connector.
 
 当前路线以本节为准：Web 的运行观测与诊断保留精简的问题入口，不按早期盘点批量下线页面，不扩展客户、商业和配置界面。CLI 使用下列只读路径，不增加写入、确认或删除权限。没有高频且明确可撤销的操作需求，不启动写提案；若将来有需求，先验证「AI 给草案、人工在现有 Web 审阅并执行」，任何额外权限须另行审批。
 
-M4 是开发预览；只读试用、合入开发主线、M4 受理与生产发布分别记录。此说明不授权生产接入或发布。
+119 是开发预览；只读试用、合入开发主线、119 受理与生产发布分别记录。此说明不授权生产接入或发布。
 
 ## Commands
 
@@ -56,6 +60,22 @@ npcink diagnostics feedback --window-hours 168 --site-id site_example
 npcink audit events --event-kind runtime.called --limit 10
 npcink audit summary --window-minutes 60
 ```
+
+### 0.1.8：复核运行范围、续查和执行阶段（本地候选）
+
+先更新配套 Cloud，再升级客户端。`runtime`、`runs` 核对实际筛选和窗口，`runs` 另核对逐条站点、运行、能力、时间、排序和分页信息；范围不符或旧服务未提供所需分页证据时退出 5（`cli.scope_mismatch`），不输出结果。空列表不是失败。`--since` 要带时区，只能收窄滚动窗口（默认最近 60 分钟），不能扩展到更早；复核历史请固定起止时间。
+
+```bash
+npcink --format contract diagnostics runs --site-id "$SITE" --from "$FROM" --to "$TO" --limit 100
+# 仅在 data.truncated 为 true 时，将 data.next_before 原样作为 NEXT，保持其余条件不变。
+npcink --format contract diagnostics runs --site-id "$SITE" --from "$FROM" --to "$TO" --limit 100 --before "$NEXT"
+```
+
+按 `(started_at, run_id)` 降序，每页最多 100 条。滚动查询续查改用首响应 `data.window.since/until` 作为固定 `--from/--to`；`--before` 不与 `--run-id` 同用。游标是位置，不是授权或冻结快照；保留期、迟到提交、运行状态变化会影响结果。`truncated=false` 只表示当次没有下一页。
+
+- `runs` 返回执行类型、层级、模式、实例、具备执行条件及处理时间、取消、回调尝试/下一次/送达、过期和清理事实。未记录的时间或未识别的回调错误码为 null。Cloud 回调送达不是用户采用，也不证明客户端已保存。
+- `overview.worker_heartbeats` 复用服务端心跳判定（年龄为秒，missing 的时间和年龄为 null），不是进程实时探测。`operational_readiness.failed_checks` 可见失败项，`runtime_diagnostics.queue` 看积压。`--runtime-recent-minutes` 与 `--hosted-model-recent-minutes` 是独立窗口；前者不是心跳阈值。`provider_budget` 含 UTC 周期、单位、限额、预占和余额等已配置预算事实，不等于模型资格或客户账单。
+- 插件按接收时间筛选；发生和采集时间为客户端上报。`ability_id` 仅在同站运行的能力匹配时返回。知识库按历史指标读取同步模式、检索意图、查询字符数、请求上限、分数和向量配置；失败的结果数和未命中标记为 null，成功未命中为 0 和 true，两者均无有效分数。不同模型的分数不一定可比。媒体尺寸用像素，大小用字节，节省比例 0.75 表示 75%，到期时间不证明文件可用。
 
 ### 0.1.7：移除无在用上报端的 `diagnostics adoption`；`diagnostics feedback` 只查独立 Agent 反馈，不是旧编辑采纳统计。
 
@@ -144,7 +164,7 @@ npcink --format contract diagnostics runs --issue-code hosted_model.failed_runs 
 
 趋势取 `diagnostics runtime` 的 `alert_summary.alerts[].daily_counts`，供应商错误汇总取 `provider_failures`，逐条运行取 `diagnostics runs`。复核同一异常可将网页的 `observed_from`、`snapshot_at` 分别作为 `--from`、`--to` 的值，保留原筛选；`--since` 单用不能复现历史上界；旧问题不再出现但缺少新的可比样本时，不得确认恢复。`observed_from`、`snapshot_at` 是 Web 快照说明，不是 CLI 参数。查询结果受时间窗口和条数上限约束，并非全量归档。
 
-On M4 development preview, the existing `http://127.0.0.1:18010` tunnel
+On 119 development preview, the existing `http://127.0.0.1:18010` tunnel
 forwards only the GET routes listed above with a CLI bearer token; other internal
 routes stay blocked. This does not change the production ingress.
 

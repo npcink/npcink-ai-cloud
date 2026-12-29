@@ -79,18 +79,20 @@ def query_params(spec: CommandSpec, args: argparse.Namespace) -> dict[str, str]:
         params.update(arg.fixed_query)
     if params.get("dataset") == "health" and "site_id" in params:
         raise CliError(EXIT_USAGE, "cli.invalid_argument", "health is global; omit --site-id")
+    for key, flag in (("since", "from" if "until" in params else "since"), ("until", "to")):
+        if key not in params:
+            continue
+        try:
+            _timestamp(params[key])
+        except (ValueError, OverflowError):
+            raise CliError(
+                EXIT_USAGE,
+                "cli.invalid_argument",
+                f"--{flag} requires RFC3339 with timezone "
+                "(e.g. 2025-01-01T00:00:00Z; microsecond precision)",
+                parameter=flag,
+            ) from None
     if "until" in params:
-        for key, flag in (("since", "from"), ("until", "to")):
-            try:
-                _timestamp(params[key])
-            except (ValueError, OverflowError):
-                raise CliError(
-                    EXIT_USAGE,
-                    "cli.invalid_argument",
-                    f"--{flag} requires RFC3339 with timezone "
-                    "(e.g. 2025-01-01T00:00:00Z; microsecond precision)",
-                    parameter=flag,
-                ) from None
         start, end = _timestamp(params["since"]), _timestamp(params["until"])
         if not timedelta(0) < end - start <= timedelta(days=MAX_WINDOW_DAYS) or end > datetime.now(
             UTC
@@ -102,6 +104,15 @@ def query_params(spec: CommandSpec, args: argparse.Namespace) -> dict[str, str]:
                 parameter="to",
                 maximum_days=MAX_WINDOW_DAYS,
             )
+        if "before" in params:
+            try:
+                point, _ = _run_cursor(params["before"])
+                if not start <= point <= end:
+                    raise ValueError
+            except (ValueError, OverflowError):
+                raise CliError(
+                    EXIT_USAGE, "cli.invalid_argument", "Invalid --before for window"
+                ) from None
     return params
 
 
@@ -180,3 +191,112 @@ def _matches_event_page(data: Mapping[str, object], params: Mapping[str, str]) -
     if data["has_more"]:
         return len(rows) == limit and data["next_after_id"] == previous
     return data["next_after_id"] is None
+
+
+def _run_cursor(value: str) -> tuple[datetime, str]:
+    stamp, _, key = value.partition("|")
+    if not key.strip() or len(key) > 191 or "\x00" in key:
+        raise ValueError
+    return _timestamp(stamp), key
+
+
+def verify_telemetry(
+    command: str, envelope: Mapping[str, object], params: Mapping[str, str]
+) -> None:
+    """Verify actual response scope, not just the locally echoed request."""
+    data = envelope.get("data")
+    try:
+        if isinstance(data, Mapping) and _matches_telemetry(command, data, params):
+            return
+    except (ValueError, OverflowError):
+        pass
+    raise CliError(EXIT_UPSTREAM, "cli.scope_mismatch", "Unverified telemetry scope; withheld")
+
+
+def _matches_telemetry(command: str, data: Mapping[str, object], params: Mapping[str, str]) -> bool:
+    filters, window = data.get("filters"), data.get("window")
+    if not isinstance(filters, Mapping) or not isinstance(window, Mapping):
+        return False
+    start, end = _timestamp(window.get("since")), _timestamp(window.get("until"))
+    limit = int(params.get("limit", "25" if command == "runs" else "20"))
+    minutes = None if "until" in params else int(params.get("recent_minutes", "60"))
+    if (
+        filters.get("site_id") != params.get("site_id", "")
+        or filters.get("capability") != params.get("capability", "")
+        or filters.get("limit") != limit
+        or filters.get("recent_minutes") != minutes
+        or _timestamp(filters.get("since")) != start
+        or start > end
+    ):
+        return False
+    if minutes is not None:
+        lower = end - timedelta(minutes=minutes)
+        if "since" in params:
+            lower = min(end, max(lower, _timestamp(params["since"])))
+        if start != lower:
+            return False
+    if command == "runtime":
+        return True
+    rows, more = data.get("items"), data.get("truncated")
+    if (
+        filters.get("run_id") != params.get("run_id", "")
+        or filters.get("issue_code") != params.get("issue_code", "")
+        or filters.get("evidence_scope") != params.get("evidence_scope", "affected")
+        or data.get("snapshot") is not False
+        or data.get("order") != "started_at_desc_run_id_desc"
+        or "before" not in data
+        or data["before"] != params.get("before")
+        or "next_before" not in data
+        or not isinstance(more, bool)
+        or not isinstance(rows, list)
+        or len(rows) > limit
+        or ("run_id" in params and (more or len(rows) > 1))
+    ):
+        return False
+    previous = _run_cursor(params["before"]) if "before" in params else None
+    seen: set[str] = set()
+    for row in rows:
+        if not isinstance(row, Mapping):
+            return False
+        key, site = row.get("run_id"), row.get("site_id")
+        if (
+            not isinstance(key, str)
+            or not key.strip()
+            or key in seen
+            or not isinstance(site, str)
+            or not site.strip()
+            or site != params.get("site_id", site)
+            or key != params.get("run_id", key)
+            or (
+                "capability" in params
+                and params["capability"]
+                not in (row.get("ability_name"), row.get("ability_family"), row.get("profile_id"))
+            )
+        ):
+            return False
+        seen.add(key)
+        position = (_timestamp(row.get("started_at")), key)
+        if not start <= position[0] <= end or (previous and position >= previous):
+            return False
+        previous = position
+    if more:
+        return len(rows) == limit and data["next_before"] == (
+            f"{rows[-1]['started_at']}|{rows[-1]['run_id']}"
+        )
+    return data["next_before"] is None
+
+
+def verify_overview(envelope: Mapping[str, object], params: Mapping[str, str]) -> None:
+    for arg, field in (
+        ("runtime_recent_minutes", "runtime_diagnostics"),
+        ("hosted_model_recent_minutes", "runtime_telemetry"),
+    ):
+        if arg not in params:
+            continue
+        data = envelope.get("data")
+        summary = data.get(field) if isinstance(data, Mapping) else None
+        filters = summary.get("filters") if isinstance(summary, Mapping) else None
+        if not isinstance(filters, Mapping) or filters.get("recent_minutes") != int(params[arg]):
+            raise CliError(
+                EXIT_UPSTREAM, "cli.scope_mismatch", "Unverified overview window; withheld"
+            )

@@ -1,5 +1,6 @@
 """Payload-free evidence states shared by diagnostic counts and run records."""
 
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import and_, exists, func, or_, select
@@ -257,3 +258,32 @@ def search_result_counts(session: Session, runs: list[RunRecord]) -> dict[str, i
             if type(value) is int and value >= 0:
                 counts[key] = value
     return counts
+
+
+def cli_run_facts(
+    run: RunRecord, timestamp: Callable[[datetime | None], str | None],
+) -> dict[str, object]:
+    """Stored lifecycle facts only; never project callback targets, policy or free text."""
+    code = run.callback_last_error_code
+    return {
+        "execution_kind": run.execution_kind,
+        "execution_pattern": run.execution_pattern,
+        "execution_tier": run.execution_tier,
+        "selected_instance_id": run.selected_instance_id or None,
+        "worker_eligible_at": timestamp(run.worker_eligible_at),
+        "processing_started_at": timestamp(run.processing_started_at),
+        "cancel_requested_at": timestamp(run.cancel_requested_at),
+        "canceled_at": timestamp(run.canceled_at),
+        "callback_status": run.callback_status,
+        "callback_attempt_count": run.callback_attempt_count,
+        "callback_last_attempt_at": timestamp(run.callback_last_attempt_at),
+        "callback_delivered_at": timestamp(run.callback_delivered_at),
+        "callback_next_attempt_at": timestamp(run.callback_next_attempt_at),
+        "callback_last_error_code": code if code in {
+            "runtime.callback_delivery_failed", "runtime.callback_target_invalid",
+            "runtime.callback_timeout", "runtime.callback_transport_error",
+            "runtime.callback_config_invalid", "runtime.callback_dispatch_lease_recovered",
+        } else None,
+        "retention_expires_at": timestamp(run.retention_expires_at),
+        "result_purged_at": timestamp(run.result_purged_at),
+    }

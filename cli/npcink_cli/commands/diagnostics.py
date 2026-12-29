@@ -50,6 +50,12 @@ SPECS: tuple[CommandSpec, ...] = (
         "Runtime telemetry runs",
         (
             *_TELEMETRY_ARGS,
+            ArgSpec(
+                "before",
+                requires="from",
+                conflicts=("run_id",),
+                help="next_before from prior page; repeat same --from/--to and filters",
+            ),
             ArgSpec("run_id", help="exact run ID (requires --site-id)", requires="site_id"),
             ArgSpec(
                 "issue_code",

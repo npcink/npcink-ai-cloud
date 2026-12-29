@@ -199,6 +199,7 @@ from app.domain.runtime.telemetry_evidence import (
     admission_evidence,
     ai_evidence_condition,
     capability_condition,
+    cli_run_facts,
     connector_quality_reason,
     metered_runs,
     observation_since,
@@ -1384,6 +1385,8 @@ class RuntimeService:
         since: datetime | None = None,
         until: datetime | None = None,
         limit: int = 25,
+        cli_evidence: bool = False,
+        before: tuple[datetime, str] | None = None,
     ) -> dict[str, object]:
         """Return bounded, payload-free run evidence for operator diagnostics."""
         if run_id and not site_id:
@@ -1402,6 +1405,12 @@ class RuntimeService:
                     since=recent_since, until=current_time, site_id=site_id, capability=capability,
                 )
             )
+            if before is not None:
+                point, key = before
+                statement = statement.where(or_(
+                    RunRecord.started_at < point,
+                    and_(RunRecord.started_at == point, RunRecord.run_id < key),
+                ))
             if run_id:
                 statement = statement.where(RunRecord.run_id == run_id)
             if issue_code == "hosted_model.failed_runs":
@@ -1507,6 +1516,7 @@ class RuntimeService:
                     "started_at": timestamp(run.started_at),
                     "finished_at": timestamp(run.finished_at),
                     "duration_ms": duration_ms,
+                    **(cli_run_facts(run, timestamp) if cli_evidence else {}),
                     "provider_call_count": calls_by_run.get(run.run_id, 0),
                     **({
                         "provider_calls": call_details,
@@ -1524,7 +1534,19 @@ class RuntimeService:
                     "selected_model_id": run.selected_model_id or None,
                 }
             )
+        page: dict[str, object] = {}
+        if cli_evidence:
+            last = items[-1] if items else None
+            page = {
+                "snapshot": False,
+                "order": "started_at_desc_run_id_desc",
+                "before": f"{before[0].isoformat()}|{before[1]}" if before else None,
+                "next_before": (
+                    f"{last['started_at']}|{last['run_id']}" if last and has_more else None
+                ),
+            }
         return {
+            **page,
             "filters": {
                 "site_id": site_id or "",
                 "run_id": run_id or "",
@@ -1537,7 +1559,7 @@ class RuntimeService:
             },
             "generated_at": generated_at.isoformat(),
             "window": {"since": recent_since.isoformat(), "until": current_time.isoformat()},
-            "freshness": "snapshot",
+            "freshness": "retained_only" if cli_evidence else "snapshot",
             "sampled": has_more,
             "truncated": has_more,
             "items": items,
