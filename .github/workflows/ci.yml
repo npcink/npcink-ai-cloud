@@ -1246,6 +1246,10 @@ jobs:
           NPCINK_CLOUD_CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           node scripts/run-cloud-frontend-playwright.js test -c playwright.config.ts tests/e2e/admin-operator-path.spec.ts tests/e2e/admin-navigation.spec.ts tests/e2e/admin-acceptance-matrix.spec.ts tests/e2e/portal-quota-recovery.spec.ts
+          # Same checkout and build environment; restart the server for each suite.
+          build_id="$(cat frontend/.next/BUILD_ID)"
+          test -n "$build_id"
+          export NPCINK_CLOUD_CI_BUILD_ID="$build_id"
           node scripts/run-admin-visual-checks.mjs --ci-changed
           node scripts/run-cloud-frontend-playwright.js test -c playwright.config.ts tests/e2e/portal-workspace-path.spec.ts --grep 'portal workspace interaction path|Alipay return polls|account projections remain available|account-level support stays available'
 

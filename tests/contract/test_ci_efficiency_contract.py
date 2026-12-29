@@ -987,7 +987,7 @@ def test_totp_activation_contract_runs_after_build_with_private_artifacts() -> N
     assert browser < bff
     assert "pnpm --dir frontend run build" not in section
     config = (ROOT / "frontend/playwright.config.ts").read_text(encoding="utf-8")
-    assert "command: `pnpm run build &&" in config
+    assert "`pnpm run build &&" in config
     assert "reuseExistingServer: false" in config
 
 
@@ -1056,3 +1056,21 @@ def test_core_and_worker_changes_select_executable_tests(source: str, suite: str
     ).stdout.splitlines()
     assert selected and any(path.startswith(suite + "/") for path in selected)
     assert all((ROOT / path).is_file() for path in selected)
+
+
+def test_critical_build_reuse_is_step_local_and_checks_identity() -> None:
+    workflow = CI_WORKFLOW.read_text()
+    critical = workflow.split("- name: Critical frontend paths", 1)[1].split("- name:", 1)[0]
+    marker = "export NPCINK_CLOUD_CI_BUILD_ID="
+    assert workflow.count("NPCINK_CLOUD_CI_BUILD_ID") == 1
+    assert (
+        critical.index("admin-operator-path.spec.ts")
+        < critical.index("cat frontend/.next/BUILD_ID")
+        < critical.index('test -n "$build_id"')
+        < critical.index(marker)
+        < critical.index("run-admin-visual-checks.mjs")
+        < critical.index("portal-workspace-path.spec.ts")
+    )
+    config = (ROOT / "frontend/playwright.config.ts").read_text()
+    assert "process.env.CI && process.env.NPCINK_CLOUD_CI_BUILD_ID" in config
+    assert 'test "$(cat .next/standalone/frontend/.next/BUILD_ID)" = "$NPCINK_CLOUD_CI_BUILD_ID" &&' in config
