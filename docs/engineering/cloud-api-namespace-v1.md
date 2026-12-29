@@ -14,6 +14,12 @@ Authority: self
 | 只读 CLI（[当前契约](admin-cli-read-coverage-v1.md)） | `/internal/admin/v1/overview`、`/internal/admin/v1/runtime-telemetry` 等 | 只允许指定 GET；审计元数据仍用 `/internal/service/audit-events` 和 `/summary`，禁止正文 |
 | 内部服务 | `/internal/service/*` | 非管理服务，如站点开通、计量、运行诊断和运维操作；没有改成公开接口 |
 
+## 0.2.0 资源只读增量（本地，尚未切换）
+
+新令牌可选 `resource_read`，仅额外允许 `GET /internal/admin/v1/cli-resources?dataset=providers`（也可为 `models`、`profiles`）。不透传目录管理路由，不增加浏览器代理读取面。查询只允许一个 dataset；入口仅接受已授权的 CLI 令牌。详见[权限与验证](admin-cli-read-coverage-v1.md)。
+
+119 已批准配对升级，不授权生产。只允许 API `0f173e8e`、前端 `2f9683cf` 的现场组合过渡。`prepare-proxy --build-only` 校验原配置、仅增加 `|cli-resources`，隔离测试 Nginx、保存恢复副本及双端构建回执，不切换。核对锁、留言、配额和在途；先私有备份并试恢复，再用正式迁移升至 0098、核对旧令牌全部未授权，原挂载原位写入校验过的配置并测试重载。仅从干净最新 GitHub master 经 `pnpm run dev119:sync --apply` 切换；同步不代做迁移或改代理，挂载、镜像或数据库不符即停。复核旧令牌 403、新授权 200、管理路径拒绝、吊销和审计。跨版本普通回退被拒，须专项恢复。回退时先关闭新增路由，回退配套应用，保留默认拒绝的新增列；降级删除列会丢失授权，须另行评估与批准。
+
 ## 硬切清单
 
 - 旧 `/internal/service/admin/*` 不再注册。供应商账号为 `/internal/admin/v1/provider-connections`，模型选择为 `/internal/admin/v1/runtime-profiles`。二者分别管理连接和运行目标，不能用编辑任务名代替运行配置。

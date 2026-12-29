@@ -18,7 +18,7 @@ else:
     from dev119 import git, transport
 
 PATHS = {
-    "api": ["app", ops.MIGRATION],
+    "api": ["app", *ops.MIGRATIONS],
     "frontend": [
         "frontend/src",
         "frontend/public",
@@ -51,8 +51,10 @@ FIXED = [
 
 
 PROXY = "deploy/nginx.m4-preview.conf"
-PROXY_TEMPLATE_SHA = "7c6aab61f36698d3ca53c887748bec218165504307582beb337ccfcea53851bf"
-PRIOR_TEMPLATE_SHA = "8c8a536e3eabd1f2214c2da6728a09fbd8f8d6f6955bc8b1b3e5d1a2d03a086b"
+PROXY_TEMPLATE_SHA = "9cae3d68f35ea38327e19ddd02e6ad5a1021c1466bfc312bc51243c6193e3c47"
+PRIOR_TEMPLATE_SHA = "7c6aab61f36698d3ca53c887748bec218165504307582beb337ccfcea53851bf"
+API_RECIPE = "deploy/Dockerfile.119-sync-api"
+RUNTIME_DOCKERFILE_SHA = "b3fbfd0bafc6fecc84885727d1281e995ff6bd40c180b46b2109669311394168"
 
 
 def require_paired_templates(*revisions):
@@ -73,11 +75,12 @@ def proxy_delta(head, current):
         PROXY_TEMPLATE_SHA,
     ]:
         raise ValueError("代理模板不是已审查的版本")
-    token = b"|editor-adoption"
-    if old.count(token) != 1 or old.replace(token, b"") != new:
-        raise ValueError("专项仅允许移除 editor-adoption")
+    token = b"|diagnostic-events)"
+    replacement = b"|diagnostic-events|cli-resources)"
+    if old.count(token) != 1 or old.replace(token, replacement) != new:
+        raise ValueError("专项仅允许新增 cli-resources")
     before = next(line for line in old.splitlines(True) if token in line)
-    return before, before.replace(token, b"")
+    return before, before.replace(token, replacement)
 
 
 def require_current_master(head):
@@ -111,31 +114,29 @@ def check_source(head, current, *, preparing=False):
             raise ValueError("版本格式不符")
         git("merge-base", "--is-ancestor", prev, head)
     fixed = git("diff", "--name-only", ops.BASE, head, "--", *FIXED)
-    rebuild_frontend = False
-    if not preparing:
-        deployed = frontend_inputs(current["frontend"])
-        if frontend_inputs(head) != IMAGE_INPUTS or deployed not in (PREVIOUS_INPUTS, IMAGE_INPUTS):
-            raise ValueError("前端依赖与已审核镜像不匹配，需单独处理")
-        rebuild_frontend = deployed != IMAGE_INPUTS
-        fixed = b"".join(
-            line
-            for line in fixed.splitlines(True)
-            if line.rstrip(b"\n") not in {p.encode() for p in FRONTEND_INPUTS}
-        )
-    if not preparing and fixed == (PROXY + "\n" + ops.MIGRATION + "\n").encode():
-        if hashlib.sha256(git("show", head + ":" + ops.MIGRATION)).hexdigest() != ops.MIGRATION_SHA:
-            raise ValueError("0097 迁移文件与审核版本不符")
-        fixed = (PROXY + "\n").encode()
-    if preparing:
-        if fixed != (PROXY + "\n").encode():
-            raise ValueError("专项准备只允许代理模板这一项固定配置变化")
-        if git("diff", "--name-only", current["api"], head, "--", "deploy/Dockerfile.119-sync-*"):
-            raise ValueError("专项准备不允许更改构建配方")
-        proxy_delta(head, current)
-    elif fixed == (PROXY + "\n").encode():
-        require_paired_templates(head, *current.values())
-    else:
+    deployed = frontend_inputs(current["frontend"])
+    if frontend_inputs(head) != IMAGE_INPUTS or deployed not in (PREVIOUS_INPUTS, IMAGE_INPUTS):
+        raise ValueError("前端依赖与已审核镜像不匹配，需单独处理")
+    rebuild_frontend = deployed != IMAGE_INPUTS
+    paths = set(fixed.decode().splitlines()) - set(FRONTEND_INPUTS)
+    if paths != {PROXY, *ops.MIGRATIONS}:
         raise ValueError("依赖、迁移或运行配置变化，需单独处理，不执行局部同步")
+    for path, digest in ops.MIGRATIONS.items():
+        if hashlib.sha256(git("show", head + ":" + path)).hexdigest() != digest:
+            raise ValueError("迁移文件与审核版本不符")
+    if preparing or current == ops.PRE_CUTOVER:
+        proxy_delta(head, current)
+        recipes = git(
+            "diff", "--name-only", current["api"], head, "--", "deploy/Dockerfile.119-sync-*"
+        )
+        if (
+            recipes != (API_RECIPE + "\n").encode()
+            or hashlib.sha256(git("show", head + ":" + API_RECIPE)).hexdigest()
+            != RUNTIME_DOCKERFILE_SHA
+        ):
+            raise ValueError("专项准备仅允许已审核的 API 构建配方")
+    else:
+        require_paired_templates(head, *current.values())
 
     def package(rev):
         pkg = json.loads(git("show", rev + ":package.json"))

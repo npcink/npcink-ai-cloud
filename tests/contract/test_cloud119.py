@@ -9,6 +9,12 @@ from scripts import cloud119_remote as op
 
 HEAD = "a" * 40
 CURRENT = dict.fromkeys(op.GROUPS, op.BASE)
+ROOT = cli.Path(cli.__file__).parents[1]
+FIXED_FILES = ("\n".join([cli.PROXY, *op.MIGRATIONS]) + "\n").encode()
+
+
+def reviewed(path):
+    return (ROOT / path).read_bytes()
 
 
 def config():
@@ -41,8 +47,10 @@ def test_plan_targets_only_changed_group(monkeypatch, kind):
 
     def git(*args):
         if args[0] == "diff" and cli.PROXY in args:
-            return (cli.PROXY + "\n").encode()
+            return FIXED_FILES
         if args[0] == "show":
+            if args[1].split(":")[-1] in op.MIGRATIONS:
+                return reviewed(args[1].split(":")[-1])
             return b"{}"
         if args[0] == "rev-parse":
             return HEAD.encode()
@@ -143,6 +151,8 @@ def test_proxy_route_change_requires_separate_cutover(monkeypatch):
         if args[0] == "rev-parse":
             return HEAD.encode()
         if args[0] == "show":
+            if args[1].split(":")[-1] in op.MIGRATIONS:
+                return reviewed(args[1].split(":")[-1])
             return b"{}"
         if args[:5] == ("diff", "--name-only", op.BASE, HEAD, "--"):
             if "deploy/nginx.m4-preview.conf" in args[5:]:
@@ -172,7 +182,8 @@ def test_prepare_has_no_apply_and_rejects_other_fixed_changes(monkeypatch):
         cli.main(["prepare-proxy", "--apply"])
     assert exc.value.code == 2
     monkeypatch.setattr(cli, "git", lambda cmd, *_: b"Dockerfile\n" if cmd == "diff" else b"")
-    with pytest.raises(ValueError, match="只允许"):
+    monkeypatch.setattr(cli, "frontend_inputs", lambda _: cli.IMAGE_INPUTS)
+    with pytest.raises(ValueError, match="需单独处理"):
         cli.check_source(HEAD, op.PRE_CUTOVER, preparing=True)
     with pytest.raises(ValueError, match="运行版本变化"):
         cli.proxy_delta(HEAD, CURRENT)
@@ -244,11 +255,13 @@ def test_after_cutover_all_revisions_and_mount_must_match(monkeypatch):
 
     def git(*args):
         if args[0] == "show":
+            if args[1].split(":")[-1] in op.MIGRATIONS:
+                return reviewed(args[1].split(":")[-1])
             if args[1].endswith(":package.json"):
                 return b"{}"
             return template if args[1].startswith(HEAD + ":") else b"other"
         if args[0] == "diff" and cli.PROXY in args:
-            return (cli.PROXY + "\n").encode()
+            return FIXED_FILES
         return b""
 
     monkeypatch.setattr(cli, "frontend_inputs", lambda _: cli.IMAGE_INPUTS)
@@ -544,12 +557,10 @@ def test_build_only_skips_unchanged_sources(monkeypatch, changed):
     assert sent == ([changed] if changed else [])
 
 
-def test_proxy_preparation_only_removes_adoption(monkeypatch):
-    new = (cli.Path(cli.__file__).parents[1] / cli.PROXY).read_bytes()
-    assert b"editor-adoption" not in new
-    old = new.replace(
-        b"agent-feedback|diagnostic-events", b"agent-feedback|editor-adoption|diagnostic-events"
-    )
+def test_proxy_preparation_only_adds_resources(monkeypatch):
+    new = reviewed(cli.PROXY)
+    assert new.count(b"|cli-resources") == 1 and b"editor-adoption" not in new
+    old = new.replace(b"|cli-resources", b"")
     files = {op.DEPLOYED_REVISION: old, HEAD: new}
     monkeypatch.setattr(cli, "git", lambda cmd, path: files[path.split(":")[0]])
     before, after = cli.proxy_delta(HEAD, op.PRE_CUTOVER)
@@ -597,38 +608,40 @@ def test_health_alone_is_not_readiness(monkeypatch):
         op.switch(config(), [], {})
 
 
-def test_only_reviewed_migration_allowed():
-    for data in [(cli.Path(cli.__file__).parents[1] / op.MIGRATION).read_bytes(), b"changed"]:
-        out = io.BytesIO()
-        with tarfile.open(fileobj=out, mode="w:gz") as archive:
-            for parent in ("migrations/", "migrations/versions/"):
-                directory = tarfile.TarInfo(parent)
-                directory.type = tarfile.DIRTYPE
-                archive.addfile(directory)
-            f = tarfile.TarInfo(op.MIGRATION)
+@pytest.mark.parametrize("bad", [None, *op.MIGRATIONS, "missing", "duplicate"])
+def test_only_reviewed_migration_allowed(bad):
+    out = io.BytesIO()
+    paths = list(op.MIGRATIONS)
+    if bad == "missing":
+        paths.pop()
+    if bad == "duplicate":
+        paths.append(paths[0])
+    with tarfile.open(fileobj=out, mode="w:gz") as archive:
+        for path in paths:
+            data = b"changed" if bad == path else reviewed(path)
+            f = tarfile.TarInfo(path)
             f.size = len(data)
             archive.addfile(f, io.BytesIO(data))
-        if data == b"changed":
-            with pytest.raises(op.Stop):
-                op.validate_archive(out.getvalue(), "api")
-        else:
+    if bad:
+        with pytest.raises(op.Stop):
             op.validate_archive(out.getvalue(), "api")
+    else:
+        op.validate_archive(out.getvalue(), "api")
 
 
 @pytest.mark.parametrize("bad", ["none", "content", "extra"])
 def test_exact_schema_delta_triggers_api_build(monkeypatch, bad):
-    migration = (cli.Path(cli.__file__).parents[1] / op.MIGRATION).read_bytes()
 
     def git(*args):
         if args[0] == "diff" and cli.PROXY in args:
             extra = "migrations/extra.py\n" if bad == "extra" else ""
-            return f"{cli.PROXY}\n{op.MIGRATION}\n{extra}".encode()
+            return FIXED_FILES + extra.encode()
         if args[0] == "show":
-            if args[1].endswith(op.MIGRATION):
-                return b"changed" if bad == "content" else migration
+            if (path := args[1].split(":")[-1]) in op.MIGRATIONS:
+                return b"changed" if bad == "content" else reviewed(path)
             return b"{}"
-        if args[0] == "diff" and op.MIGRATION in args:
-            return op.MIGRATION.encode()
+        if args[0] == "diff" and set(op.MIGRATIONS).issubset(args):
+            return FIXED_FILES
         return b""
 
     monkeypatch.setattr(cli, "frontend_inputs", lambda _: cli.IMAGE_INPUTS)
@@ -668,11 +681,13 @@ def test_reviewed_frontend_manifest_requires_both_revisions(monkeypatch, drift):
     monkeypatch.setattr(cli, "IMAGE_INPUTS", fingerprint(reviewed))
     monkeypatch.setattr(cli, "PREVIOUS_INPUTS", fingerprint(b"old"))
     monkeypatch.setattr(cli, "PROXY_TEMPLATE_SHA", hashlib.sha256(b"proxy").hexdigest())
-    monkeypatch.setattr(op, "MIGRATION_SHA", hashlib.sha256(b"migration").hexdigest())
+    monkeypatch.setattr(
+        op, "MIGRATIONS", dict.fromkeys(op.MIGRATIONS, hashlib.sha256(b"migration").hexdigest())
+    )
 
     def git(cmd, *args):
         if cmd == "diff" and cli.PROXY in args:
-            files = [cli.PROXY, cli.FRONTEND_INPUTS[0], op.MIGRATION, *cli.FRONTEND_INPUTS[1:]]
+            files = [cli.PROXY, cli.FRONTEND_INPUTS[0], *op.MIGRATIONS, *cli.FRONTEND_INPUTS[1:]]
             return ("\n".join(files) + "\n").encode()
         if cmd == "diff" and "app" in args:
             return b"app/runtime.py\n"
@@ -696,7 +711,7 @@ def test_reviewed_frontend_manifest_requires_both_revisions(monkeypatch, drift):
                 if rev == HEAD and drift in ("scripts", "dependencies"):
                     return json.dumps({drift: {"new": "1"}}).encode()
                 return b"{}" if rev == CURRENT["frontend"] and drift == "deployed" else reviewed
-            if path == op.MIGRATION:
+            if path in op.MIGRATIONS:
                 return b"changed" if drift == "migration" else b"migration"
             if path == cli.PROXY:
                 return b"changed" if drift == "proxy" else b"proxy"
@@ -806,3 +821,38 @@ def test_checked_in_frontend_matches_offline_parent(monkeypatch):
     assert cli.frontend_inputs(HEAD) == cli.IMAGE_INPUTS
     recipe = (root / "deploy/Dockerfile.119-sync-frontend").read_text().splitlines()
     assert "FROM " + op.TAGS["frontend"] + op.PARENTS["frontend"][0] in recipe
+
+
+@pytest.mark.parametrize("drift", [None, "recipe", "frontend", "revision"])
+def test_paired_resource_transition(monkeypatch, drift):
+    def git(cmd, *args):
+        if cmd == "diff":
+            if cli.PROXY in args:
+                return FIXED_FILES
+            if "deploy/Dockerfile.119-sync-*" in args:
+                return (cli.API_RECIPE + "\n").encode() + (
+                    b"frontend\n" if drift == "frontend" else b""
+                )
+            return b"changed"
+        if cmd == "show":
+            rev, path = args[0].split(":")
+            if path == "package.json":
+                return b"{}"
+            if path == cli.PROXY and rev != HEAD:
+                return reviewed(path).replace(b"|cli-resources", b"")
+            if path == cli.API_RECIPE and drift == "recipe":
+                return b"changed"
+            return reviewed(path)
+        return b""
+
+    monkeypatch.setattr(cli, "git", git)
+    monkeypatch.setattr(cli, "frontend_inputs", lambda _: cli.IMAGE_INPUTS)
+    current = dict(op.PRE_CUTOVER)
+    if drift == "revision":
+        current["frontend"] = op.BASE
+    for preparing in (True, False):
+        if drift:
+            with pytest.raises(ValueError):
+                cli.check_source(HEAD, current, preparing=preparing)
+        else:
+            assert cli.check_source(HEAD, current, preparing=preparing) == ["api", "frontend"]

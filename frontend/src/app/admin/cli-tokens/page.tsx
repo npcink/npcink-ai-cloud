@@ -52,6 +52,9 @@ function TokenTable({ tokens, onRevoke, disabled }: {
             <tr key={token.token_id} className="border-b border-slate-100 last:border-b-0 dark:border-slate-800" data-ui="admin-cli-token-row">
               <td className="px-4 py-2.5">
                 <span className="break-all font-medium">{token.label || t('admin.cli_tokens.unnamed')}</span>
+                <span className="ml-2 inline-block text-xs text-slate-600 dark:text-slate-400">
+                  {t(token.resource_read ? 'admin.cli_tokens.with_resources' : 'admin.cli_tokens.diagnostics_only')}
+                </span>
                 <details className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
                   <summary className="w-fit cursor-pointer">{t('admin.cli_tokens.token_details')}</summary>
                   <dl className="mt-1 space-y-0.5">
@@ -89,6 +92,7 @@ export default function AdminCliTokensPage() {
   const c = useCliTokens();
   const { t } = useLocale();
   const [composeOpen, setComposeOpen] = useState(false);
+  const [resourceRead, setResourceRead] = useState(false);
   const [label, setLabel] = useState('');
   const [confirmRevoke, setConfirmRevoke] = useState<AdminCliToken | null>(null);
   const [copyFeedback, setCopyFeedback] = useState<{ tokenId: string; state: 'copied' | 'failed' } | null>(null);
@@ -111,13 +115,14 @@ export default function AdminCliTokensPage() {
   const closeCompose = () => {
     setComposeOpen(false);
     setLabel('');
+    setResourceRead(false);
   };
 
   const submitIssue = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const nextLabel = label.trim();
-    if (!nextLabel) return;
-    const ok = await c.issue(nextLabel);
+    if (!nextLabel || c.busy) return;
+    const ok = await c.issue(nextLabel, resourceRead);
     if (ok) {
       setCopyFeedback(null);
       setNotice('');
@@ -202,6 +207,9 @@ export default function AdminCliTokensPage() {
               </button>
             </div>
           </div>
+          <p className="text-sm">
+            {t(c.issued.resource_read ? 'admin.cli_tokens.with_resources' : 'admin.cli_tokens.diagnostics_only')}
+          </p>
           <p className="text-sm text-amber-700 dark:text-amber-300">
             {t('admin.cli_tokens.plaintext_warning')}
           </p>
@@ -286,6 +294,21 @@ export default function AdminCliTokensPage() {
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {t('admin.cli_tokens.label_hint')}
           </p>
+          <div className="space-y-1">
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <input
+                type="checkbox"
+                checked={resourceRead}
+                disabled={c.busy}
+                onChange={(event) => setResourceRead(event.target.checked)}
+                aria-describedby="admin-cli-resource-hint"
+              />
+              {t('admin.cli_tokens.resource_read')}
+            </label>
+            <p id="admin-cli-resource-hint" className="text-xs text-slate-600 dark:text-slate-400">
+              {t('admin.cli_tokens.resource_hint')}
+            </p>
+          </div>
         </form>
       </Modal>
 

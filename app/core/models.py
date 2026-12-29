@@ -2644,6 +2644,9 @@ class AdminApiToken(Base):
     scope: Mapped[str] = mapped_column(
         String(32), default=ADMIN_API_TOKEN_SCOPE_READ_ONLY
     )
+    resource_read: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     status: Mapped[str] = mapped_column(
         String(16), default=ADMIN_API_TOKEN_STATUS_ACTIVE
     )

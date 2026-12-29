@@ -119,7 +119,7 @@ async def issue_admin_cli_token_route(request: Request) -> Any:
     payload = await _read_json_payload(request)
     if isinstance(payload, JSONResponse):
         return payload
-    unsupported_fields = sorted(set(payload) - {"label"})
+    unsupported_fields = sorted(set(payload) - {"label", "resource_read"})
     if unsupported_fields:
         return _error_response(
             request,
@@ -133,6 +133,7 @@ async def issue_admin_cli_token_route(request: Request) -> Any:
             database_url=settings.database_url,
             created_by=actor,
             label=payload.get("label", ""),
+            resource_read=payload.get("resource_read", False),
             ttl_seconds=settings.admin_cli_token_ttl_seconds,
             max_active=settings.admin_cli_token_max_active,
         )

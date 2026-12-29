@@ -30,7 +30,7 @@ def _invalid(arg: ArgSpec, message: str, **details: object) -> CliError:
 
 
 def query_params(spec: CommandSpec, args: argparse.Namespace) -> dict[str, str]:
-    params: dict[str, str] = {}
+    params = dict(spec.fixed_query)
     for arg in spec.args:
         value = getattr(args, arg.name, None)
         if value is None:
@@ -162,6 +162,7 @@ def _matches_event_page(data: Mapping[str, object], params: Mapping[str, str]) -
         or data.get("snapshot") is not False
         or data.get("retained_only") is not True
         or data.get("site_id") != params.get("site_id")
+        or data.get("run_id") != params.get("run_id")
         or data.get("after_id") != after
         or data.get("limit") != limit
         or data.get("order") != "id_desc"
@@ -179,6 +180,8 @@ def _matches_event_page(data: Mapping[str, object], params: Mapping[str, str]) -
             return False
         key = row.get("id")
         if type(key) is not int or not 0 < key < previous:
+            return False
+        if "run_id" in params and row.get("run_id") != params["run_id"]:
             return False
         if "site_id" in params and row.get("site_id") != params["site_id"]:
             return False

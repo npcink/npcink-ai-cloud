@@ -29,9 +29,9 @@ Evidence date: 2026-12-29
 | `audit` | audit-events, summary | 已接 | audit events / summary；禁止 payload |
 | `vector-observability` | vector-observability | 部分 | events:knowledge-index、knowledge-search；含同步方式、模型指标、维度和检索分数，不含文档、查询和向量 |
 | `media-observability` | media-observability | 部分 | events:media；含格式、尺寸、节省比例、警告数、到期时间，无文件与下载地址 |
-| `ai-resources` | ai-resources, model-references | 部分 | events:health、provider-calls；历史观测不等于当前在售或可用目录 |
-| `external-services` | provider-connections | 部分 | 同上；overview.provider_budget 可见已有连接预算摘要，不开放完整配置、密钥及主动测试 |
-| `runtime-profiles` | runtime-profiles, capability-probes/summary | 部分 | diagnostics runs 的实际选择；当前绑定和策略需配置读取权限 |
+| `ai-resources` | ai-resources, model-references | 部分 | events:health、provider-calls；另授权 resources models 读托管实例、有效期内证据和目录报价，不代表所有供应商在售模型 |
+| `external-services` | provider-connections | 部分 | overview.provider_budget；另授权 resources providers 读连接状态、选择、目录交接、预算关联与来源价格，不开放完整配置、密钥及主动测试 |
+| `runtime-profiles` | runtime-profiles, capability-probes/summary | 部分 | diagnostics runs 的实际选择；另授权 resources profiles 读共享来源、配置和有效候选、策略摘要，不开放探测原文 |
 | `vector-settings` | site-knowledge-vector-profile | 部分 | events:knowledge-index 可见历史后端；固定配置与重建已退役，文章测试连接的 Endpoint 和 Token 存在性仅供有目录管理权限的 Admin 编辑；文章与媒体投递开关、报价、版本及阻塞原因属敏感配置，不扩展诊断 CLI 或验证编号读取权限 |
 | `sites/[siteId]` | sites, sites/:id, operations | 部分 | 按站点读取运行、插件活动；归属、站点目录和授权状态隔离，活动不等于在线 |
 | `accounts` | accounts, portal-users, sites | 隔离 | 目录、身份、创建回执和用户审计需账户权限 |
@@ -122,3 +122,42 @@ service can_review_diagnostics ^audit-events(?:/summary)?$
 [本地端到端测试](../../tests/api/test_cli_runtime_pages.py)以临时数据库、真实 CLI 解析器和令牌鉴权连接应用内 GET。104 条运行中同站 103 条按 100 + 3 读完，同时间无重漏；跨站精查为空，未授权目录请求为 403。该组 6 次有效查询后仍是 104 条运行，供应商调用与技术计量各 0；无效参数未发请求。鉴权审计与令牌使用记录仍按原规则写入。没有新增采集、业务表、调度、专用分析命令或 Web 页面，没有删除既有实现。此版本先更新服务端再更新 CLI；未部署，未确认正式客户现场、主线 CI 或人工验收。
 
 **本地验证回执（2026-12-29）**：CLI、令牌、运行窗口、诊断、事件、健康、反馈、总览及序列化回归共 210 项通过（1 条 FastAPI TestClient 依赖弃用提醒）；`admin-cli-agent-setup` 5 项通过。变更 Python 质量检查、CLI 类型检查、安装器 `--check`、时间窗口契约、Admin UI 静态门禁、前端类型和 `pnpm run check:docs` 通过。只更新前端随附的生成包与摘要，不改页面布局或交互，未做浏览器验收。源码和安装器为 0.1.8，本机 PATH 仍为 0.1.7，未覆盖安装、未连接 119。
+
+### 2026-12-29｜0.1.8 交付补记与 0.1.9 单次故障取证（本地候选）
+
+**交付边界。** 上节末尾是合并前快照。0.1.8 后由 [#1663](https://github.com/npcink/npcink-ai-cloud/pull/1663) 合入 `0f173e8e`，[主线 CI](https://github.com/npcink/npcink-ai-cloud/actions/runs/52492269439) 已通过，119 已更新，本机默认命令已验证为 0.1.8。119 固定窗口 5 条运行按 2 + 2 + 1 读完，三个 Worker 心跳新鲜，17/23 分钟窗口独立生效。这些回执不适用于下面的 0.1.9，也不是生产或人工验收。
+
+**P0｜该失败是否影响用户？** 用 0.1.8 复核 119 的 2026-12-28 09:50:51.015408 至 12-29 09:50:51.015408 UTC。唯一失败的运行标为 `admin.article-connection-probe`，类型 `rerank`，不是已确认的用户请求。08:07:35 UTC 开始，运行 225 ms；同站关联调用 1 条，记录 198 ms、159/0 输入输出 Token、重试值 0，二者均为 `probe.failed`。同站同模型同实例约 28 秒后另一次探测成功，不能认定自动重试或持续恢复。精查审计无匹配；窗口内没有匹配的技术计量、插件或知识检索事件。不能据此判断结算或用户影响。未重跑探测。
+
+[调用记录](../../app/core/models.py)没有独立的上游 HTTP 状态、原始失败阶段或终止原因列；[运行错误阶段](../../app/domain/runtime/run_projection.py)来自[分类表](../../app/core/error_taxonomy.py)，未知码默认 runtime，并非当时实测阶段。当前仓库未定位到该探测名称或错误码的具体生成实现。保留未知，不透传错误原文或推断供应商故障。若同类阻塞再现，先向原探测执行方核实当次脱敏回执与错误映射，不为取证重复派发。
+
+**P2｜已验证的取数障碍。** 同站同窗查调用及计量返回 7 + 14 条，只有 1 + 0 条匹配。0.1.9 在现有 `GET /internal/admin/v1/diagnostic-events` 增加可选 `run_id`，要求 `site_id`，排除全局 health。[服务端](../../app/domain/observability/cli_events.py)在分页前按同站关联后的运行筛选，不按客户端原始标识读取；[CLI](../../cli/npcink_cli/query.py)检查范围回显和逐行归属，错配退出 5，不回退到宽查询。未关联事件仍走原站点查询。未增加权限、路径、业务采集、分析命令或写操作；原有认证审计不变。先配套更新 Cloud 再更新 CLI，回退用 0.1.8 配套版本。
+
+[本地同形回放](../../tests/api/test_cli_runtime_pages.py)：宽查与精查各两次 GET，返回 21 → 1 条，不是请求数降低；调用表与计量表仍为 7、14 条。六类事件、跨站、缺站点、全局健康、分页、旧服务忽略参数、错行和空页纳入回归。127 项 Python、5 项安装接入测试、Ruff、服务端与 CLI mypy、安装器一致性通过。未更新 119 或默认安装，未发布。
+
+**P1 / P3｜保留边界。** 当前绑定、报价与资格、站点授权、正式账务沿用上节独立授权；知识库源对象分母和 WordPress 最终保存不由 Cloud 历史事件补造。部署时间不等于逐次运行版本。没有新增授权或同范围替代证据，不移除 Web 入口；临时比较继续由本地 AI 完成。仅在实际调查被阻塞时重开相应事实源。
+
+### 2026-12-29｜当前生效状态：供应商、模型、报价与绑定的读取边界
+
+**119 开发环境，非生产。** 0.1.8 `overview` 在 11:31 UTC 返回 `provider_budget.status=missing_config`。7 条已启用且允许选作预算对象的连接对应 6 个预算标识；其中 2 条归入同一标识，不能按连接重复加总。[预算归户](../../app/domain/runtime/provider_budget_policy.py)将 DeepSeek 搜索归到文本账户。DeepSeek、SiliconFlow、知乎在该快照均有 CNY 日/月记录，未触发预警或超限；Pexels、Pixabay、Unsplash 出现在 `missing_provider_ids`，不能把缺失当零价。12 月 22 日至 29 日 11:32:47 UTC 的 7 天窗口，`diagnostics runs --capability npcink-cloud/search-image-source` 成功、0 行、未截断。不能证明用户遇到失败，也不能据此认定没有需求。现场只读，未改配置或发起搜图。
+
+| 要回答的问题 | 正式事实与可复用入口 | 普通 CLI 能回答到哪里 |
+| --- | --- | --- |
+| 哪些连接已启用、哪些账户有预算？ | [预算投影](../../app/domain/runtime/provider_budget.py) `admin_projection`；[连接清单](../../app/domain/provider_connections/service.py) `list_connections` 补充所选、同步、可配置与使用关系 | `overview.provider_budget` 按预算标识、UTC 周期、单位读限额、预占与余额。`budget_selectable` 仅指来源角色，不代表能力、报价或调用资格；预占不是扣费 |
+| 哪些模型可以执行哪种能力？ | [运行配置 GET](../../app/api/routes/service.py) `runtime-profiles` 的可选实例、不可用原因、能力证据；[路由证明](../../app/domain/model_capabilities/evidence.py)核对实例、能力、路由指纹和有效期 | `events:health`、`provider-calls` 是历史事实。[AI 资源](../../app/domain/provider_resources.py)的 ready、连接通过和 7 天内探测汇总都不能替代当前逐能力验证 |
+| 当前实际采用哪个配置？ | `configured_candidate_instance_ids` 对照 `candidate_instance_ids` 和 `blocked_candidates`，沿共享来源解析；[执行路由](../../app/domain/routing/service.py)还要复核执行适配器、端点和证据 | `diagnostics runs` 看当次选择，调用明细看留存派发。当前候选顺序不是当时快照，候选存在不保证派发 |
+| 单价是否有效、最终花了多少？ | 文本按模型修订和当前派发路径校验人民币报价，图源按[连接与查询报价](../../app/domain/image_sources/service.py)独立核对，派发前检查预算。正式结算另走账务权限 | 诊断令牌不能取当前全量报价或客户结算。不能拿参考价、缺价或今天的报价反推历史账单 |
+
+**可验证的阻塞。** [图片来源执行](../../app/domain/image_sources/service.py)先核报价和绑定，再申请预算，之后才外发。临时 SQLite 用[现有搜图夹具](../../tests/api/test_image_source_runtime.py)，保留预算总开关和其他账户、明确 Unsplash 零价，仅移除该测试账户预算：返回 `provider.budget_configuration_missing`，模拟外发 0，调用记录和预占记录均 0。说明缺预算会阻塞该路径，不证明现场报价有效、其他校验已过或应启用服务。先确认是否使用图库；确需使用才由管理员核实正式单价、授权及日/月上限，不自动补零或试调。
+
+**最小授权建议（当时未实施，见下方 0.2.0）。** [Web 代理](../../frontend/src/app/api/admin/%5B...path%5D/route.ts)要求 `can_manage_catalog`；[CLI 白名单](../../app/api/admin_cli_auth.py)仍只有原 7 条 GET。若批准配置只读，先复用 `runtime-profiles` 的现有投影，独立授权、可撤销、逐次审计；只给配置与模型/实例标识、候选顺序、阻塞码、能力与验证时效、适用报价状态/单位及必要版本。未提供的状态标未知。不透传完整管理响应、备注、端点、密钥、最近站点或修复信息；不继承写权限，不请求测试、同步目录、预占或计费。不重复实现路由判断，不把此范围扩展到向量投递、站点归属或财务。验收应包含旧令牌拒绝、撤权、换路后证据失效、空结果与拒绝区分、无外发与无新增费用。
+
+**本地证据。** 基于 `0f173e8e` 加本地 0.1.9 候选，令牌与读取边界、模型试跑前置拒绝、证据漂移/过期、路由和预算等 60 项通过，PostgreSQL 报价视图 1 项跳过；另跑含图源报价的 47 项通过（与前组重叠，不相加）。未用管理员凭据读取 119 目录，未核实其完整绑定与报价。仅补充本清单，不改变权限、执行或 Web 实现。
+
+### 2026-12-29｜0.2.0 资源读取（本地候选，承接 0.1.9）
+
+已获准增加独立资源只读选项，另获准配对升级 119，不给旧令牌换权。[签发](../../app/api/routes/admin_cli_auth.py)沿用管理员会话和幂等要求；[迁移 0098](../../migrations/versions/20261229_0098_admin_cli_resource_read.py)在原表增加默认 false 的非空布尔值。仅新签发时显式传布尔 true 有效，令牌列表和回执显示实际范围。原 `read_only` 与 7 条 GET 不变，额外路径与参数见[命名空间](cloud-api-namespace-v1.md)。复用限流、过期、吊销及逐次鉴权审计；访问审计只补固定数据集名称，success 指鉴权通过，不保证后续查询成功，沿用旁路审计失败处理。
+
+[资源投影](../../app/domain/observability/cli_resources.py)白名单裁剪原连接清单与托管运行配置，跳过最近站点运行读取。三个[命令](../../cli/README.md)各一次 GET，按数据集返回当前配置清单，不分页，不含供应商远端完整目录。连接沿用服务端本地凭据就绪检查，不向客户端暴露密钥、地址、备注、请求、修复详情或客户账单。模型能力仅保留当前路径新鲜证据的状态与时间；缺失不推断原因。已配候选、有效候选、阻塞码、共享来源与历史实际调用分开。报价是目录/连接视图，不保证派发或结算。未改正式执行、计费、调度、WordPress 或在途任务，未删除旧入口，未另存配置副本。
+
+[集成回放](../../tests/api/test_cli_resources.py)用本地目录夹具读三个数据集，3 GET、3 条授权审计，验证换路后旧证据不再返回、图源零价与缺价不同。运行、调用、预算预占新增均 0。另验证[旧令牌拒绝、限流与撤权](../../tests/api/test_admin_cli_tokens.py)、[SQLite 升降级](../../tests/contract/test_admin_cli_resource_read_migration.py)、错误数据集不输出及原代理保护。PC 夹具证据见[页面记录](../admin-information-hierarchy-implementation-ledger.md)。整合基线 `2f9683cf`。本机隔离 PostgreSQL 18.7 用 0093 令牌表标记至 0097，执行真实 0098 升、降、再升：旧令牌和省略授权均 false，显式授权仅该枚 true，降级保留其他字段，再升不恢复授权。不是全历史迁移。此处记录合入前结果，尚不证明 CI、119、本机安装、人工及生产。

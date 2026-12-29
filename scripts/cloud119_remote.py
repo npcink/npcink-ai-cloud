@@ -18,9 +18,15 @@ import time
 from pathlib import Path
 
 BASE = "88dbfc0d72919bbd33a52a30cfa1a25269c5bf63"
-SCHEMA = "20261222_0097"
-MIGRATION = "migrations/versions/20261222_0097_index_claim_scope.py"
-MIGRATION_SHA = "1a4aedc9384b3aa95accd0e2d1564f4f8089326d7c01f4aa69270f10c532e196"
+SCHEMA = "20261229_0098"
+MIGRATIONS = {
+    "migrations/versions/20261222_0097_index_claim_scope.py": (
+        "1a4aedc9384b3aa95accd0e2d1564f4f8089326d7c01f4aa69270f10c532e196"
+    ),
+    "migrations/versions/20261229_0098_admin_cli_resource_read.py": (
+        "30065c15a4bd204154af6f1cd170c929d532b071126fd8f0b0bd3495d7a1b97f"
+    ),
+}
 PROJECT = "npcink-cloud-119-dev"
 DIR = Path.home() / "npcink/dev119"
 CONF = DIR / "cloud.json"
@@ -56,6 +62,7 @@ def check(ok, msg):
 
 def validate_archive(blob, kind):
     check(len(blob) < 16 * 1024**2, "源码包过大")
+    pending = dict(MIGRATIONS)
     total = 0
     with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as files:
         for f in files:
@@ -66,11 +73,10 @@ def validate_archive(blob, kind):
             )
             if kind == "api" and f.isdir() and f.name in ("migrations", "migrations/versions"):
                 allowed = True
-            if kind == "api" and f.name == MIGRATION and f.isfile():
-                allowed = (
-                    f.size < 65536
-                    and hashlib.sha256(files.extractfile(f).read()).hexdigest() == MIGRATION_SHA
-                )
+            if kind == "api" and f.name in pending and f.isfile():
+                allowed = f.size < 65536 and hashlib.sha256(
+                    files.extractfile(f).read()
+                ).hexdigest() == pending.pop(f.name)
             check(
                 allowed
                 and not path.is_absolute()
@@ -80,6 +86,7 @@ def validate_archive(blob, kind):
                 and total < 64 * 1024**2,
                 "拒绝非源码、隐藏文件、链接或异常归档",
             )
+    check(kind != "api" or not pending, "迁移文件缺失")
     check(total > 0, "空源码包")
 
 
@@ -605,10 +612,10 @@ def apply(config, target, original):
     print("healthy", target)
 
 
-DEPLOYED_REVISION = "18cf0b0e1a20b6d8c52d721ed3b37b7d078a9abd"
-PRE_CUTOVER = dict.fromkeys(GROUPS, DEPLOYED_REVISION)
-OLD_PROXY = "8113481c7349b772326131c6ef3367dd03bd6c3b6cea53b3c1c1e8ce7c7f405f"
-NEW_PROXY = "23b27b4c0bfa3829077e94719a5faed9ed1dd71de774a9894e749371dcceae78"
+DEPLOYED_REVISION = "0f173e8e7580d955022650508502bda4af14d04c"
+PRE_CUTOVER = {"api": DEPLOYED_REVISION, "frontend": "2f9683cfc563b97ff1d41ae6929003a49b6a1a1c"}
+OLD_PROXY = "23b27b4c0bfa3829077e94719a5faed9ed1dd71de774a9894e749371dcceae78"
+NEW_PROXY = "2c9abf411acb3c9aba0009c267e3b85df09ed9bd04036e5040e1135eff44b9b2"
 MOUNT = "/etc/nginx/conf.d/default.conf"
 
 
