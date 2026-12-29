@@ -1174,6 +1174,18 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check reviewed 119 frontend inputs before installing dependencies
+        if: github.event_name == 'pull_request' && github.base_ref != 'production' && needs.classify.outputs.frontend_required == 'true'
+        run: |
+          python3 - <<'PY'
+          from scripts.cloud119 import IMAGE_INPUTS, frontend_inputs
+
+          if frontend_inputs("HEAD") != IMAGE_INPUTS:
+              print("::error::Frontend dependency inputs differ from the reviewed 119 image. "
+                    "Review the lockfile and offline parent together; do not auto-update the pin.")
+              raise SystemExit(1)
+          PY
+
       - name: Setup pnpm
         if: github.event_name != 'pull_request' || github.base_ref == 'production' || needs.classify.outputs.frontend_required == 'true' || needs.classify.outputs.frontend_backend_contracts_required == 'true'
         uses: pnpm/action-setup@v6
