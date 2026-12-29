@@ -27,7 +27,7 @@ Evidence date: 2026-12-29
 | `usage-statistics` | runtime-telemetry, plugin-observability/history | 部分 | events:plugins 按接收时间查客户端发生、采集时间和同站匹配的能力（不含网址、原始内容）；diagnostics runtime；events:meters 可续查技术计量，不含账单；旧编辑质量分析和 diagnostics adoption 同时退役，运行成功不等于采用 |
 | `agent-feedback` | agent-feedback | 部分 | diagnostics feedback；保留独立反馈，不含逐条反馈与模型归因 |
 | `audit` | audit-events, summary | 已接 | audit events / summary；禁止 payload |
-| `vector-observability` | vector-observability | 部分 | events:knowledge-index、knowledge-search；含同步方式、模型指标、维度和检索分数，不含文档、查询和向量 |
+| `vector-observability` | vector-observability | 部分 | events:knowledge-index、knowledge-search；含同步方式、模型指标、维度和检索分数；knowledge-search 的 vector_backend 为本次选择（含 milvus，并非已发 RPC），索引与快照仍为存储配置，历史行不回填，不含文档、查询和向量 |
 | `media-observability` | media-observability | 部分 | events:media；含格式、尺寸、节省比例、警告数、到期时间，无文件与下载地址 |
 | `ai-resources` | ai-resources, model-references | 部分 | events:health、provider-calls；另授权 resources models 读托管实例、有效期内证据和目录报价，不代表所有供应商在售模型 |
 | `external-services` | provider-connections | 部分 | overview.provider_budget；另授权 resources providers 读连接状态、选择、目录交接、预算关联与来源价格，不开放完整配置、密钥及主动测试 |

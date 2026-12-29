@@ -194,6 +194,16 @@ def on_change(session: Session, settings: Settings, run: RunRecord, post: int) -
             logging.getLogger(__name__).warning("Native article projection pending repair")
 
 
+def search_binding(run: RunRecord | None, *, native: bool) -> dict[str, str] | None:
+    """The admitted article search route, not evidence of a completed RPC."""
+    if not native or run is None:
+        return None
+    binding = (run.policy_json or {}).get(ARTICLE_SPACE)
+    if isinstance(binding, dict) and binding.get("retrieval") == "milvus":
+        return binding
+    return None
+
+
 def ready(
     session: Session, settings: Settings, source: str, binding: dict[str, str]
 ) -> ZillizCloudSiteKnowledgeBackend:

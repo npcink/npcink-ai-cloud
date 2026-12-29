@@ -1483,6 +1483,9 @@ def test_search_fails_closed_when_index_and_query_embedding_spaces_differ(
         idempotency_key="embedding-space-search",
     )["json"]["data"]["result"]
 
+    with get_session(database_url) as session:
+        metric = session.query(SiteKnowledgeSearchMetric).one()
+        assert metric.result_count == 0 and not metric.no_hit
     assert result["status"] == "not_ready"
     assert result["results"] == []
     assert result["evidence_gate"]["status"] == "insufficient_evidence"
