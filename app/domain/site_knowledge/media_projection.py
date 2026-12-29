@@ -17,11 +17,12 @@ from app.adapters.providers.base import ProviderExecutionError
 from app.core.config import Settings
 from app.core.db import get_session
 from app.core.models import ServiceSetting, Site, SiteKnowledgeChunk, SiteKnowledgeDocument
-from app.domain.site_knowledge.article_projection import native_backend
 from app.domain.site_knowledge.backends import (
     SiteKnowledgeBackendError,
     _escape_expr_string,
     _extract_hit_entity,
+    native_backend,
+    search_batches,
 )
 from app.domain.site_knowledge.backends import (
     ZillizCloudSiteKnowledgeBackend as Backend,
@@ -359,20 +360,18 @@ def search(
     scores: list[list[tuple[float, int]]] = [[], []]
     for expr, page in _pages(index.site_id, rows):
         try:
-            result = backend.client.search(
-                collection_name=backend.collection,
-                filter=expr,
+            result = search_batches(
+                backend,
+                expression=expr,
                 data=queries,
                 limit=PAGE_SIZE + 1,
                 output_fields=FIELDS,
-                consistency_level="Strong",
+                strong=True,
             )
-        except Exception:
+        except SiteKnowledgeBackendError:
             raise _invalid() from None
-        if not isinstance(result, list) or len(result) != len(queries):
-            raise _invalid()
         for batch, hits in enumerate(result):
-            if not isinstance(hits, list) or len(hits) != len(page):
+            if len(hits) != len(page):
                 raise _invalid()
             ids = _check([_extract_hit_entity(h) for h in hits], index.site_id, page)
             for aid, hit in zip(ids, hits, strict=True):
