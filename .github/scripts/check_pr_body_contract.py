@@ -56,6 +56,35 @@ def is_allowed_dependency_file(path: str) -> bool:
     )
 
 
+def has_version_evidence(body: str) -> bool:
+    lines = body.strip().splitlines()
+    if not lines or not lines[0].startswith("Bumps the monthly-"):
+        return bool(DEPENDABOT_BUMP.search(body))
+
+    header = re.fullmatch(
+        r"Bumps the monthly-(?:uv|npm|github-actions) group with ([1-9]\d{0,3}) updates?:",
+        lines[0],
+    )
+    if not header or lines[1:4] != ["", "| Package | From | To |", "| --- | --- | --- |"]:
+        return False
+    packages = set()
+    for line in lines[4:]:
+        if not line.strip():
+            break
+        row = re.fullmatch(
+            r"\| (?:\[([^\s|\]]+)\]\(https://[^\s|]+\)|`?([^`\s|]+)`?) "
+            r"\| `([^`\s|]+)` \| `([^`\s|]+)` \|",
+            line,
+        )
+        if not row or row[3] == row[4]:
+            return False
+        package = row[1] or row[2]
+        if package in packages:
+            return False
+        packages.add(package)
+    return len(packages) == int(header[1])
+
+
 def validate_contract(payload: dict[str, Any], changed_files: list[str]) -> str:
     pull_request = payload.get("pull_request") or {}
     user = pull_request.get("user") or {}
@@ -88,7 +117,7 @@ def validate_contract(payload: dict[str, Any], changed_files: list[str]) -> str:
                 "only dependency manifests, lockfiles, Dependabot config, or "
                 "GitHub workflow files are allowed; rejected: " + ", ".join(disallowed)
             )
-        if not DEPENDABOT_BUMP.search(body):
+        if not has_version_evidence(body):
             failures.append(
                 "body must retain Dependabot's package and from/to version statement"
             )

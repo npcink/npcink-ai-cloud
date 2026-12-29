@@ -50,6 +50,32 @@ class PrBodyContractTests(unittest.TestCase):
                 ["app/main.py"],
             )
 
+    def test_monthly_versions_require_complete_distinct_rows(self) -> None:
+        body = """Bumps the monthly-uv group with 2 updates:
+
+| Package | From | To |
+| --- | --- | --- |
+| [fastapi](https://github.com/fastapi/fastapi) | `0.159.0` | `0.168.5` |
+| httpx | `0.28.1` | `0.29.0` |
+
+Updates `fastapi` from 0.159.0 to 0.168.5"""
+        event = payload(
+            login="dependabot[bot]",
+            user_type="Bot",
+            body=body,
+            head_ref="dependabot/uv/monthly-uv-123",
+        )
+        self.assertEqual(MODULE.validate_contract(event, ["uv.lock"]), "dependabot")
+        with self.assertRaises(MODULE.ContractError):
+            MODULE.validate_contract(event, ["app/main.py"])
+        for invalid in (
+            body.replace("2 updates", "3 updates"),
+            body.replace("httpx", "fastapi"),
+            body.replace("0.28.1", ""),
+            body.replace("0.29.0", "0.28.1"),
+        ):
+            self.assertFalse(MODULE.has_version_evidence(invalid))
+
     def test_dependabot_accepts_manifest_and_lockfile(self) -> None:
         event = payload(
             login="dependabot[bot]",
