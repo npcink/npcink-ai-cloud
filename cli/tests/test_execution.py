@@ -211,7 +211,7 @@ def test_contract_format_emits_command_and_query_scope(capsys: pytest.CaptureFix
 
 def test_version_is_available_without_credentials(capsys: pytest.CaptureFixture[str]) -> None:
     assert run(["--version"], environ={}) == 0
-    assert capsys.readouterr().out.strip() == "npcink 0.1.8"
+    assert capsys.readouterr().out.strip() == "npcink 0.2.0"
 
 
 START = "2024-01-01T08:00:00+08:00"
@@ -461,16 +461,34 @@ def test_event_pages_require_verified_scope_and_cursor(capsys: pytest.CaptureFix
         assert run(args + suffix, environ=env, transport=transport) == 2
     assert not transport.calls
     capsys.readouterr()
-    args += ["--dataset", "meters"]
+    assert (
+        run(
+            ["diagnostics", "events", *PAIR, "--dataset", "meters", "--run-id", "r"],
+            environ=env,
+            transport=transport,
+        )
+        == 2
+    )
+    assert not transport.calls
+    capsys.readouterr()
+    args += ["--dataset", "meters", "--run-id", "r"]
+    # An older service ignoring the run filter must not look like an exact hit.
+    assert run(args, environ=env, transport=transport) == 5
+    assert not capsys.readouterr().out
+    page["run_id"] = "r"
+    row["run_id"] = "r"
     assert run(args, environ=env, transport=transport) == 0
     assert json.loads(capsys.readouterr().out)["data"] == page
     url = urlsplit(transport.calls[0][0])
     assert url.path == "/internal/admin/v1/diagnostic-events"
     assert dict(parse_qsl(url.query)) == dict(
-        dataset="meters", since=START, until=END, site_id="a", limit="1", after_id="10"
+        dataset="meters", since=START, until=END, site_id="a", run_id="r", limit="1", after_id="10"
     )
     for changes in (
         {"next_after_id": 10},
+        {"run_id": "other"},
+        {"items": [{**row, "run_id": "other"}]},
+        {"items": [{**row, "run_id": None}]},
         {"items": [{**row, "site_id": "b"}]},
         {"items": [{**row, "created_at": "2023-12-01T00:00:00Z"}]},
         {"items": [{**row, "id": 10}]},
@@ -539,3 +557,31 @@ def test_ignored_rolling_scope_is_not_success(
     assert run(argv, environ={"NPCINK_CLOUD_TOKEN": TOKEN}, transport=OtherScope()) == 5
     out = capsys.readouterr()
     assert not out.out and json.loads(out.err)["error_code"] == "cli.scope_mismatch"
+
+
+def test_resources_reject_wrong_dataset_even_in_raw_output(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    class Wrong(RecordingTransport):
+        def get(self, url: str, headers: Mapping[str, str], timeout: float) -> ApiResponse:
+            super().get(url, headers, timeout)
+            data = {
+                "scope": "admin_configuration",
+                "dataset": "providers",
+                "dispatch_guaranteed": False,
+                "items": [{"id": "private"}],
+            }
+            return ApiResponse(200, {}, json.dumps({"status": "ok", "data": data}).encode())
+
+    transport = Wrong()
+    assert (
+        run(
+            ["resources", "models", "--format", "raw"],
+            environ={"NPCINK_CLOUD_TOKEN": TOKEN},
+            transport=transport,
+        )
+        == 5
+    )
+    output = capsys.readouterr()
+    assert output.out == "" and "cli.scope_mismatch" in output.err
+    assert len(transport.calls) == 1 and transport.calls[0][0].endswith("?dataset=models")

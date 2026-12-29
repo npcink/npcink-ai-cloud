@@ -52,13 +52,13 @@ export function useCliTokens() {
     return () => controller.abort();
   }, [load]);
 
-  const issue = useCallback(async (label: string): Promise<boolean> => {
+  const issue = useCallback(async (label: string, resourceRead: boolean): Promise<boolean> => {
     setBusy(true);
     setErrorCode('');
     try {
       const response = await adminCliTokensClient.request<unknown>(CREDENTIAL_ENDPOINT, {
         method: 'POST',
-        body: { label },
+        body: resourceRead ? { label, resource_read: true } : { label },
         cache: 'no-store',
       });
       setIssued(readIssuedAdminCliToken(response.data));

@@ -211,3 +211,74 @@ def test_overview_reuses_worker_and_budget_facts_only(tmp_path, capsys):
             )
     finally:
         dispose_engine(db)
+
+
+def test_exact_event_read_excludes_neighboring_calls_and_meters(tmp_path: Path, capsys):
+    db, client = _build_admin_client(tmp_path)
+    try:
+        token = _issue_token(client)["token"]
+        client.cookies.clear()
+        now = datetime.now(UTC) - timedelta(minutes=2)
+        with get_session(db) as session:
+            session.add(Site(site_id="a", name="private"))
+            session.flush()
+            for i in range(7):
+                key = f"run_{i}"
+                session.add(
+                    _run_record(key, "a", status="failed" if not i else "succeeded", now=now)
+                )
+                session.flush()
+                session.add(
+                    ProviderCallRecord(
+                        run_id=key,
+                        provider_id="p",
+                        model_id="m",
+                        instance_id="i",
+                        region="r",
+                        latency_ms=198,
+                        error_code=None if i else "probe.failed",
+                        created_at=now,
+                    )
+                )
+            for i in range(14):
+                session.add(
+                    UsageMeterEvent(
+                        site_id="a",
+                        run_id=f"run_{1 + i % 6}",
+                        meter_key="tokens_in",
+                        event_kind="provider_call",
+                        dedupe_key=str(i),
+                        quantity=1,
+                        created_at=now,
+                    )
+                )
+            session.commit()
+        transport = LocalTransport(client)
+
+        def read(dataset, *filters):
+            args = [
+                "diagnostics",
+                "events",
+                "--dataset",
+                dataset,
+                "--site-id",
+                "a",
+                "--from",
+                (now - timedelta(minutes=1)).isoformat(),
+                "--to",
+                (now + timedelta(minutes=1)).isoformat(),
+                *filters,
+            ]
+            assert run(args, environ={"NPCINK_CLOUD_TOKEN": token}, transport=transport) == 0
+            return json.loads(capsys.readouterr().out)["items"]
+
+        assert len(read("provider-calls")) == 7 and len(read("meters")) == 14
+        (call,) = read("provider-calls", "--run-id", "run_0")
+        assert call["run_id"] == "run_0" and call["error_code"] == "probe.failed"
+        assert read("meters", "--run-id", "run_0") == []
+        assert transport.calls == 4
+        with get_session(db) as session:
+            assert session.scalar(select(func.count()).select_from(ProviderCallRecord)) == 7
+            assert session.scalar(select(func.count()).select_from(UsageMeterEvent)) == 14
+    finally:
+        dispose_engine(db)

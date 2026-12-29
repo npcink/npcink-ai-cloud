@@ -264,12 +264,18 @@ def event_page(
     site_id: str | None,
     after_id: int,
     limit: int,
+    run_id: str | None = None,
 ) -> dict[str, object]:
     query, key, clock, site = _projection(dataset)
     if site_id is not None:
         if site is None or not site_id.strip():
             raise ValueError("invalid site filter")
         query = query.where(site == site_id)
+    if run_id is not None:
+        if site_id is None or not run_id.strip():
+            raise ValueError("invalid run filter")
+        # Only a verified same-site join counts, never a raw client correlation ID.
+        query = query.where(RunRecord.run_id == run_id)
     # Descending IDs exclude concurrent inserts on later pages. Late commits and
     # retention can still change membership: never present this as an MVCC snapshot.
     if after_id:
@@ -283,6 +289,7 @@ def event_page(
         "dataset": dataset,
         "window": {"since": since.isoformat(), "until": until.isoformat()},
         "site_id": site_id,
+        "run_id": run_id,
         "after_id": after_id,
         "limit": limit,
         "items": items,

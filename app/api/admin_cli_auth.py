@@ -48,6 +48,7 @@ ADMIN_CLI_RATE_SCOPE_KIND: Final = "admin_cli_token"
 ADMIN_CLI_RATE_WINDOW_SECONDS: Final = 60
 ADMIN_CLI_AUDIT_SCOPE_KIND: Final = "admin_cli_token"
 ADMIN_CLI_LABEL_MAX_LENGTH: Final = 64
+ADMIN_CLI_RESOURCE_READ_PATH: Final = "/internal/admin/v1/cli-resources"
 
 # Read existing diagnostic evidence and audit metadata only.
 _ADMIN_CLI_READONLY_PATHS: Final[frozenset[str]] = frozenset(
@@ -177,10 +178,15 @@ def issue_admin_cli_token(
     database_url: str,
     created_by: str,
     label: object = "",
+    resource_read: bool = False,
     ttl_seconds: int,
     max_active: int,
 ) -> dict[str, object]:
     now = datetime.now(UTC)
+    if not isinstance(resource_read, bool):
+        raise AdminCliTokenError(
+            422, "admin.cli_token_request_invalid", "resource_read must be a boolean"
+        )
     normalized_label = _normalize_label(label)
     with get_session(database_url) as session:
         active_count = int(
@@ -208,6 +214,7 @@ def issue_admin_cli_token(
                 token_hash=token_hash,
                 label=normalized_label,
                 scope=ADMIN_API_TOKEN_SCOPE_READ_ONLY,
+                resource_read=resource_read,
                 status=ADMIN_API_TOKEN_STATUS_ACTIVE,
                 created_by=created_by,
                 created_at=now,
@@ -223,13 +230,18 @@ def issue_admin_cli_token(
         actor_ref=created_by,
         method="POST",
         path="/internal/admin/v1/cli-tokens",
-        payload={"label": normalized_label, "expires_at": _isoformat(expires_at)},
+        payload={
+            "label": normalized_label,
+            "expires_at": _isoformat(expires_at),
+            "resource_read": resource_read,
+        },
     )
     return {
         "token": token,
         "token_id": token_id,
         "label": normalized_label,
         "scope": ADMIN_API_TOKEN_SCOPE_READ_ONLY,
+        "resource_read": resource_read,
         "status": ADMIN_API_TOKEN_STATUS_ACTIVE,
         "created_at": _isoformat(now),
         "expires_at": _isoformat(expires_at),
@@ -291,6 +303,7 @@ def list_admin_cli_tokens(*, database_url: str) -> list[dict[str, object]]:
                 "token_id": record.token_id,
                 "label": record.label,
                 "scope": record.scope,
+                "resource_read": record.resource_read,
                 "status": (
                     record.status
                     if record.status == ADMIN_API_TOKEN_STATUS_REVOKED
@@ -335,7 +348,8 @@ def authorize_admin_cli_readonly_request(
             error_code="auth.admin_cli_token_read_only",
             message="read-only CLI token cannot call write endpoints",
         )
-    if not is_admin_cli_readonly_path(request.url.path):
+    resource_request = request.url.path == ADMIN_CLI_RESOURCE_READ_PATH
+    if not resource_request and not is_admin_cli_readonly_path(request.url.path):
         return _error_response(
             request,
             status_code=403,
@@ -372,6 +386,8 @@ def authorize_admin_cli_readonly_request(
     token_hash = hash_admin_cli_token(token)
 
     def audit(outcome: str, token_id: str) -> None:
+        # Record only the bounded resource kind, never arbitrary query values.
+        dataset = request.query_params.get("dataset") if resource_request else None
         _record_audit_event(
             database_url=database_url,
             event_kind="admin_cli_token.access",
@@ -381,11 +397,13 @@ def authorize_admin_cli_readonly_request(
             method=request.method,
             path=request.url.path,
             trace_id=trace_id,
+            payload=(
+                {"dataset": dataset} if dataset in {"models", "providers", "profiles"} else None
+            ),
         )
 
     validated_token_id = ""
-    revoked_response: JSONResponse | None = None
-    expired_response: JSONResponse | None = None
+    denial: tuple[str, JSONResponse] | None = None
     rate_limit_error: RequestAuthError | None = None
 
     try:
@@ -402,18 +420,34 @@ def authorize_admin_cli_readonly_request(
                 )
             validated_token_id = record.token_id
             if record.status != ADMIN_API_TOKEN_STATUS_ACTIVE:
-                revoked_response = _error_response(
-                    request,
-                    status_code=401,
-                    error_code="auth.admin_cli_token_revoked",
-                    message="CLI token has been revoked",
+                denial = (
+                    "revoked",
+                    _error_response(
+                        request,
+                        status_code=401,
+                        error_code="auth.admin_cli_token_revoked",
+                        message="CLI token has been revoked",
+                    ),
                 )
             elif _as_utc(record.expires_at) <= now:
-                expired_response = _error_response(
-                    request,
-                    status_code=401,
-                    error_code="auth.admin_cli_token_expired",
-                    message="CLI token has expired",
+                denial = (
+                    "expired",
+                    _error_response(
+                        request,
+                        status_code=401,
+                        error_code="auth.admin_cli_token_expired",
+                        message="CLI token has expired",
+                    ),
+                )
+            elif resource_request and not record.resource_read:
+                denial = (
+                    "forbidden",
+                    _error_response(
+                        request,
+                        status_code=403,
+                        error_code="auth.admin_cli_token_route_forbidden",
+                        message="CLI token lacks resource_read permission",
+                    ),
                 )
             else:
                 try:
@@ -450,12 +484,10 @@ def authorize_admin_cli_readonly_request(
             message="CLI token verification unavailable",
         )
 
-    if revoked_response is not None:
-        audit("revoked", validated_token_id)
-        return revoked_response
-    if expired_response is not None:
-        audit("expired", validated_token_id)
-        return expired_response
+    if denial is not None:
+        outcome, response = denial
+        audit(outcome, validated_token_id)
+        return response
     if rate_limit_error is not None:
         audit("rate_limited", validated_token_id)
         return _error_response(

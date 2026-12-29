@@ -9,6 +9,10 @@ from npcink_cli.commands import DOMAINS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_PATHS = {
+    **{
+        f"resources {name}": "/internal/admin/v1/cli-resources"
+        for name in ("providers", "models", "profiles")
+    },
     "overview": "/internal/admin/v1/overview",
     "diagnostics runtime": "/internal/admin/v1/runtime-telemetry",
     "diagnostics runs": "/internal/admin/v1/runtime-telemetry/runs",
@@ -34,7 +38,16 @@ def test_commands_match_the_server_allowlist_and_actual_filters() -> None:
         and node.target.id == "_ADMIN_CLI_READONLY_PATHS"
     )
     assert isinstance(allowlist, ast.Call)
-    assert set(EXPECTED_PATHS.values()) == ast.literal_eval(allowlist.args[0])
+    resource_path = next(
+        ast.literal_eval(node.value)
+        for node in auth.body
+        if isinstance(node, ast.AnnAssign)
+        and isinstance(node.target, ast.Name)
+        and node.target.id == "ADMIN_CLI_RESOURCE_READ_PATH"
+    )
+    ordinary = ast.literal_eval(allowlist.args[0])
+    assert resource_path not in ordinary
+    assert set(EXPECTED_PATHS.values()) == ordinary | {resource_path}
 
     service = ast.parse((REPO_ROOT / "app/api/routes/service.py").read_text(encoding="utf-8"))
     get_args: dict[str, set[str]] = {}
@@ -53,7 +66,7 @@ def test_commands_match_the_server_allowlist_and_actual_filters() -> None:
                     path = prefix[route.func.value.id] + route.args[0].value
                     get_args[path] = {arg.arg for arg in handler.args.args}
     for name, spec in specs.items():
-        filters = {arg.query_key for arg in spec.args}
+        filters = {arg.query_key for arg in spec.args} | set(dict(spec.fixed_query))
         filters.update(key for arg in spec.args for key, _ in arg.fixed_query)
         assert filters <= get_args[spec.path], name
         assert "include_payload" not in filters, name

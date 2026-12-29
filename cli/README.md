@@ -52,6 +52,9 @@ npcink capabilities --format json
 | `npcink diagnostics feedback` | Aggregate Agent feedback quality evidence (no individual feedback or raw payloads) |
 | `npcink audit events` | Audit event metadata, never stored payloads |
 | `npcink audit summary` | Aggregated audit counts |
+| `npcink resources providers` | 需 `resource_read`：连接、所选模型、目录交接、预算标识与来源报价 |
+| `npcink resources models` | 需 `resource_read`：托管实例、能力验证、报价和不可用原因 |
+| `npcink resources profiles` | 需 `resource_read`：已配顺序、有效候选、阻塞项和绑定修订 |
 
 ```bash
 npcink --format table diagnostics runs --limit 20
@@ -61,7 +64,27 @@ npcink audit events --event-kind runtime.called --limit 10
 npcink audit summary --window-minutes 60
 ```
 
-### 0.1.8：复核运行范围、续查和执行阶段（本地候选）
+### 0.2.0：可选资源只读（本地候选，含 0.1.9 改动）
+
+部署配套迁移、服务端、代理和前端后，由平台管理员在签发新令牌时勾选资源只读，再由持有人在本机 `npcink login` 隐藏输入新令牌。旧令牌、默认签发和 CLI 升级都不会获得权限；已有环境变量令牌优先于钥匙串。无需此权限时继续用旧令牌。撤销授权请吊销该令牌，需要保留诊断时另签普通令牌。不要把凭据发到对话里。
+
+```bash
+npcink --format contract resources providers
+npcink --format contract resources models
+npcink --format contract resources profiles
+```
+
+三个独立 GET 都返回 `data.generated_at` 和 `items`，不是同一冻结快照。拒绝或查询失败不等于空清单；响应范围不符退出 5。连接 `budget_provider_id` 对照 `overview.provider_budget`；源站报价 `amount` 为 0 才是明确零价，缺失、空数组或 null 不算免费。`catalog_model_ids` 按命名空间映射已选 ID，不证明已同步。模型限运行配置投影，带 `reason` 的行为阻塞项；能力证据仅含当前路径仍新鲜的记录，缺失不能区分过期、换路或尚未验证。目录报价不是实时结算价。`profiles` 区分已配和有效顺序，须同时看暂停状态；实际派发仍按当次资格、报价和预算核验。无权访问密钥、原文、客户账单或主动探测。
+
+### 0.1.9：按站点和运行精查事件（已纳入 0.2.0）
+
+```bash
+npcink --format contract diagnostics events --dataset provider-calls --site-id "$SITE" --run-id "$RUN" --from "$FROM" --to "$TO"
+```
+
+除全局 `health` 外，六类事件可选 `--run-id`，必须同时指定 `--site-id`。只返回通过同站运行关联的留存事件，仍按各事件自身时间筛选，续页保持原筛选。调查缺报时可去掉运行筛选核对同站未关联记录。空页不证明没有网络请求、没有扣费或没有用户影响。先升级服务端；精查时服务端拒绝参数、未回显运行或返回错行均不输出结果，不自动改查整站。
+
+### 0.1.8：复核运行范围、续查和执行阶段
 
 先更新配套 Cloud，再升级客户端。`runtime`、`runs` 核对实际筛选和窗口，`runs` 另核对逐条站点、运行、能力、时间、排序和分页信息；范围不符或旧服务未提供所需分页证据时退出 5（`cli.scope_mismatch`），不输出结果。空列表不是失败。`--since` 要带时区，只能收窄滚动窗口（默认最近 60 分钟），不能扩展到更早；复核历史请固定起止时间。
 

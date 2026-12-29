@@ -94,6 +94,7 @@ from app.domain.model_capabilities.probes import (
 )
 from app.domain.model_references import ModelReferenceError, ModelReferenceService
 from app.domain.observability.cli_events import EventDataset, event_page
+from app.domain.observability.cli_resources import ResourceDataset, resource_view
 from app.domain.observability.plugin_event_history import get_plugin_event_history
 from app.domain.observability.service import ObservabilityService
 from app.domain.provider_connections.model_allowlist import (
@@ -1359,7 +1360,9 @@ def _hosted_runtime_model_diagnostic(
     }
 
 
-def _build_hosted_runtime_profile_projection(database_url: str) -> dict[str, Any]:
+def _build_hosted_runtime_profile_projection(
+    database_url: str, *, include_latest_run: bool = True,
+) -> dict[str, Any]:
     evidence_now = datetime.now(UTC)
     with get_session(database_url) as session:
         repository = CatalogRepository(session)
@@ -1544,7 +1547,7 @@ def _build_hosted_runtime_profile_projection(database_url: str) -> dict[str, Any
             # Keep this exact profile and saved binding separate from provider-wide
             # health, admin probes, and runs from older configurations.
             latest_run = None
-            if binding is not None and candidate_instance_ids:
+            if include_latest_run and binding is not None and candidate_instance_ids:
                 started_since_binding = RunRecord.started_at >= binding.updated_at
                 if (
                     session.get_bind().dialect.name == "sqlite"
@@ -6273,6 +6276,37 @@ def _telemetry_window_error(
     return None
 
 
+@admin_router.get("/cli-resources")
+async def get_cli_resources(request: Request, dataset: ResourceDataset) -> Any:
+    auth = await authorize_internal_request(request, require_idempotency=False)
+    if auth is not None:
+        return auth
+    if getattr(request.state, "internal_actor_kind", None) != "admin_cli_token":
+        return JSONResponse(status_code=403, content={"detail": "Resource CLI token required"})
+    if request.query_params.multi_items() != [("dataset", dataset)]:
+        return JSONResponse(status_code=422, content={"detail": "Invalid resource filters"})
+    settings = get_cloud_services(request).settings
+
+    def read() -> dict[str, Any]:
+        if dataset == "providers":
+            projection = ProviderConnectionAdminService(
+                settings.database_url, settings,
+            ).list_connections()
+        else:
+            projection = _build_hosted_runtime_profile_projection(
+                settings.database_url, include_latest_run=False,
+            )
+        return resource_view(dataset, projection)
+
+    return JSONResponse(
+        headers={"Cache-Control": "no-store"},
+        content=build_envelope(
+            status="ok", message="Resource configuration, not dispatch authorization",
+            data=await run_in_threadpool(read), revision="m1",
+        ),
+    )
+
+
 @admin_router.get("/diagnostic-events")
 async def get_diagnostic_events(
     request: Request,
@@ -6280,6 +6314,7 @@ async def get_diagnostic_events(
     since: datetime,
     until: datetime,
     site_id: str | None = Query(default=None, min_length=1, max_length=191),
+    run_id: str | None = Query(default=None, min_length=1, max_length=191),
     after_id: int = Query(default=0, ge=0, le=2147483647),
     limit: int = Query(default=100, ge=1, le=100),
 ) -> Any:
@@ -6288,9 +6323,10 @@ async def get_diagnostic_events(
         return auth
     query = request.query_params
     if (
-        set(query) - {"dataset", "site_id", "since", "until", "limit", "after_id"}
+        set(query) - {"dataset", "site_id", "run_id", "since", "until", "limit", "after_id"}
         or len(query.multi_items()) != len(query)
         or (site_id is not None and (not site_id.strip() or dataset == "health"))
+        or (run_id is not None and (site_id is None or not run_id.strip()))
     ):
         return JSONResponse(status_code=422, content={"detail": "Invalid diagnostic event filters"})
     error = _telemetry_window_error(request, since, until)
@@ -6299,7 +6335,7 @@ async def get_diagnostic_events(
     data = await run_in_threadpool(
         event_page, get_cloud_services(request).settings.database_url,
         dataset=dataset, since=since.astimezone(UTC), until=until.astimezone(UTC),
-        site_id=site_id, after_id=after_id, limit=limit,
+        site_id=site_id, run_id=run_id, after_id=after_id, limit=limit,
     )
     return build_envelope(
         status="ok", message="Retained diagnostic events", data=data, revision="m1"

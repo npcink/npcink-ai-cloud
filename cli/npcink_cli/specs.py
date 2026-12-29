@@ -35,6 +35,7 @@ class CommandSpec:
     path: str
     summary: str
     args: tuple[ArgSpec, ...] = ()
+    fixed_query: tuple[tuple[str, str], ...] = ()
 
 
 class CommandModule(Protocol):

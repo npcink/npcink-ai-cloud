@@ -12,7 +12,7 @@ from . import __version__
 from .commands import DOMAINS
 from .config import resolve_base_url
 from .credentials import resolve_token
-from .errors import EXIT_OK, EXIT_USAGE, CliError
+from .errors import EXIT_OK, EXIT_UPSTREAM, EXIT_USAGE, CliError
 from .http import ApiClient, Transport, UrllibTransport
 from .login import login
 from .output import CONTRACT_METHOD, CONTRACT_VERSION, Format, render
@@ -98,6 +98,7 @@ def _capabilities(args: argparse.Namespace) -> int:
                     "summary": spec.summary,
                     "path": spec.path,
                     "method": CONTRACT_METHOD,
+                    "fixed_query": dict(spec.fixed_query),
                     "arguments": [
                         {
                             "name": arg.name,
@@ -160,6 +161,19 @@ def _execute(spec: CommandSpec, context: RuntimeContext, args: argparse.Namespac
     request_path = spec.path
     envelope = client.get(request_path, params)
     verify_window(envelope, params)
+    if spec.path.endswith("/cli-resources"):
+        data = envelope.get("data")
+        if (
+            not isinstance(data, Mapping)
+            or data.get("dataset") != params["dataset"]
+            or data.get("scope") != "admin_configuration"
+            or data.get("dispatch_guaranteed") is not False
+            or not isinstance(data.get("items"), list)
+            or not all(isinstance(row, Mapping) for row in data["items"])
+        ):
+            raise CliError(
+                EXIT_UPSTREAM, "cli.scope_mismatch", "Unverified resource view; withheld"
+            )
     if spec.name in ("runtime", "runs") and "history_days" not in params:
         verify_telemetry(spec.name, envelope, params)
     if spec.path.endswith("/overview"):

@@ -615,6 +615,8 @@ def test_diagnostic_events_scope_privacy_and_cursor(tmp_path: Path) -> None:
         assert client.get(path, params=params).status_code in (401, 403)
         for extra in (
             {"dataset": "accounts"},
+            {"run_id": " "},
+            {"run_id": "r", "dataset": "health"},
             {"dataset": "health"},
             {"include_payload": "true"},
             {"limit": "101"},
@@ -628,6 +630,10 @@ def test_diagnostic_events_scope_privacy_and_cursor(tmp_path: Path) -> None:
             ).status_code
             == 422
         )
+
+        assert client.get(
+            path, params={**window, "dataset": "meters", "run_id": "r"}, headers=headers
+        ).status_code == 422
 
         def meter(n: int, site: str = "a", key: str = "runs") -> UsageMeterEvent:
             return UsageMeterEvent(
@@ -732,9 +738,15 @@ def test_diagnostic_events_scope_privacy_and_cursor(tmp_path: Path) -> None:
             if dataset != "health":
                 assert row["site_id"] == "a" and row["run_id"] == "r"
                 assert not read(dataset=dataset, site_id="b")["items"]
+                exact = read(dataset=dataset, site_id="a", run_id="r")
+                assert exact["run_id"] == "r" and exact["items"] == [row]
+                assert not read(dataset=dataset, site_id="a", run_id="other")["items"]
+                assert not read(dataset=dataset, site_id="b", run_id="r")["items"]
             if dataset == "knowledge-search":
                 assert row["no_hit"] is None
         assert read(dataset="meters", site_id="b")["items"][0]["run_id"] is None
+        assert not read(dataset="meters", site_id="b", run_id="r")["items"]
+        params["run_id"] = "r"
         first = read(**params)
         assert first["items"][0]["quantity"] == 2 and first["has_more"]
         with get_session(db) as session:
@@ -742,5 +754,77 @@ def test_diagnostic_events_scope_privacy_and_cursor(tmp_path: Path) -> None:
             session.commit()
         last = read(**params, after_id=str(first["next_after_id"]))
         assert last["items"][0]["quantity"] == 1 and not last["has_more"]
+    finally:
+        dispose_engine(db)
+
+
+def test_resource_read_requires_explicit_boolean_and_is_listed(tmp_path: Path) -> None:
+    db, client = _build_admin_client(tmp_path)
+    path = "/internal/admin/v1/cli-tokens"
+    try:
+        for index, value in enumerate((None, 0, 1, "true", "false", [], {})):
+            invalid = client.post(
+                path,
+                json={"resource_read": value},
+                headers=build_internal_headers(idempotency_key=f"invalid-resource-{index}"),
+            )
+            assert invalid.status_code == 422
+            assert invalid.json()["error_code"] == "admin.cli_token_request_invalid"
+
+        default = _issue_token(client)
+        assert default["resource_read"] is False
+        expected = {default["token_id"]: False}
+        for enabled in (False, True):
+            response = client.post(
+                path,
+                json={"resource_read": enabled},
+                headers=build_internal_headers(idempotency_key=f"resource-issue-{enabled}"),
+            )
+            assert response.status_code == 201
+            issued = response.json()["data"]
+            assert issued["scope"] == ADMIN_API_TOKEN_SCOPE_READ_ONLY
+            assert issued["resource_read"] is enabled
+            expected[issued["token_id"]] = enabled
+        listed = client.get(path, headers=build_internal_headers()).json()["data"]["tokens"]
+        assert {row["token_id"]: row["resource_read"] for row in listed} == expected
+    finally:
+        dispose_engine(db)
+
+
+def test_resource_read_is_exact_and_shares_token_controls(tmp_path: Path) -> None:
+    db, client = _build_admin_client(tmp_path, rate_limit_per_minute=2)
+    path = "/internal/admin/v1/cli-resources"
+    url = f"{path}?dataset=providers"
+    try:
+        old = _issue_token(client)
+        denied = client.get(url, headers=_cli_headers(old["token"]))
+        assert denied.status_code == 403
+        assert denied.json()["error_code"] == "auth.admin_cli_token_route_forbidden"
+        assert [row.outcome for row in _audit_rows(db, old["token_id"])] == ["forbidden"]
+        issued = client.post(
+            "/internal/admin/v1/cli-tokens",
+            json={"resource_read": True},
+            headers=build_internal_headers(idempotency_key="resource-grant"),
+        ).json()["data"]
+        headers = _cli_headers(issued["token"])
+        direct = client.get("/internal/admin/v1/provider-connections", headers=headers)
+        assert direct.status_code == 403
+        assert client.post(url, headers=headers).status_code == 405
+        assert client.get(url, headers=headers).status_code == 200
+        assert client.get("/internal/service/audit-events", headers=headers).status_code == 200
+        assert client.get(url, headers=headers).status_code == 429
+        revoke = client.post(
+            f"/internal/admin/v1/cli-tokens/{issued['token_id']}/revoke",
+            json={},
+            headers=build_internal_headers(idempotency_key="resource-revoke"),
+        )
+        assert revoke.status_code == 200
+        assert client.get(url, headers=headers).status_code == 401
+        rows = _audit_rows(db, issued["token_id"])
+        assert sorted(row.outcome for row in rows if row.path == path) == [
+            "rate_limited",
+            "revoked",
+            "success",
+        ]
     finally:
         dispose_engine(db)
