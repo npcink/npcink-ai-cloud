@@ -1,5 +1,5 @@
 # Reuse the pinned offline dependency layer; replace source, not node_modules.
-FROM npcink-cloud-119-frontend:b4325a902e42d5923309865fa4bb685ba5276440
+FROM npcink-cloud-119-frontend:e04ac1a23e4549768c8aaa5021a4fa6ab8784ca5
 WORKDIR /app/frontend
 RUN mv node_modules /app/held_modules && cd /app && rm -r frontend && mkdir frontend && mv held_modules frontend/node_modules
 COPY package.json /app/package.json

@@ -56,6 +56,7 @@ def test_plan_targets_only_changed_group(monkeypatch, kind):
             {"current": CURRENT, "budget": {"summary": "ok", "fits": list(op.GROUPS), "reuse": []}}
         )
 
+    monkeypatch.setattr(cli, "frontend_inputs", lambda _: cli.IMAGE_INPUTS)
     monkeypatch.setattr(cli, "git", git)
     monkeypatch.setattr(cli, "remote", remote)
     monkeypatch.setattr(cli, "archive", lambda *_: "test")
@@ -154,6 +155,7 @@ def test_proxy_route_change_requires_separate_cutover(monkeypatch):
             {"current": CURRENT, "budget": {"summary": "ok", "fits": list(op.GROUPS), "reuse": []}}
         )
 
+    monkeypatch.setattr(cli, "frontend_inputs", lambda _: cli.IMAGE_INPUTS)
     monkeypatch.setattr(cli, "git", git)
     monkeypatch.setattr(cli, "remote", remote)
     for args in ([], ["--build-only"], ["--apply"]):
@@ -249,6 +251,7 @@ def test_after_cutover_all_revisions_and_mount_must_match(monkeypatch):
             return (cli.PROXY + "\n").encode()
         return b""
 
+    monkeypatch.setattr(cli, "frontend_inputs", lambda _: cli.IMAGE_INPUTS)
     monkeypatch.setattr(cli, "git", git)
     assert cli.check_source(HEAD, dict.fromkeys(op.GROUPS, HEAD)) == []
     with pytest.raises(ValueError, match="代理版本"):
@@ -628,6 +631,7 @@ def test_exact_schema_delta_triggers_api_build(monkeypatch, bad):
             return op.MIGRATION.encode()
         return b""
 
+    monkeypatch.setattr(cli, "frontend_inputs", lambda _: cli.IMAGE_INPUTS)
     monkeypatch.setattr(cli, "git", git)
     monkeypatch.setattr(cli, "require_paired_templates", lambda *_: None)
     if bad == "none":
@@ -638,27 +642,57 @@ def test_exact_schema_delta_triggers_api_build(monkeypatch, bad):
 
 
 @pytest.mark.parametrize(
-    "drift", [None, "scripts", "dependencies", "deployed", "migration", "proxy", "lock", "prepare"]
+    "drift",
+    [
+        None,
+        "upgrade",
+        "scripts",
+        "dependencies",
+        "deployed",
+        "migration",
+        "proxy",
+        "lock",
+        "workspace",
+        "prepare",
+        "revert",
+    ],
 )
 def test_reviewed_frontend_manifest_requires_both_revisions(monkeypatch, drift):
     import hashlib
 
     reviewed = b'{"scripts":{"test":"reviewed"}}'
-    monkeypatch.setattr(cli, "FRONTEND_PACKAGE_SHA", hashlib.sha256(reviewed).hexdigest())
+
+    def fingerprint(data):
+        return hashlib.sha256(hashlib.sha256(data).digest() * 3).hexdigest()
+
+    monkeypatch.setattr(cli, "IMAGE_INPUTS", fingerprint(reviewed))
+    monkeypatch.setattr(cli, "PREVIOUS_INPUTS", fingerprint(b"old"))
     monkeypatch.setattr(cli, "PROXY_TEMPLATE_SHA", hashlib.sha256(b"proxy").hexdigest())
     monkeypatch.setattr(op, "MIGRATION_SHA", hashlib.sha256(b"migration").hexdigest())
 
     def git(cmd, *args):
         if cmd == "diff" and cli.PROXY in args:
-            files = [cli.PROXY, cli.FRONTEND_PACKAGE, op.MIGRATION]
-            if drift == "lock":
-                files.append("pnpm-lock.yaml")
+            files = [cli.PROXY, cli.FRONTEND_INPUTS[0], op.MIGRATION, *cli.FRONTEND_INPUTS[1:]]
             return ("\n".join(files) + "\n").encode()
         if cmd == "diff" and "app" in args:
             return b"app/runtime.py\n"
         if cmd == "show":
             rev, path = args[0].split(":")
-            if path == cli.FRONTEND_PACKAGE:
+            if path in cli.FRONTEND_INPUTS:
+                if (
+                    drift == "upgrade"
+                    and rev == CURRENT["frontend"]
+                    or drift == "revert"
+                    and rev == HEAD
+                ):
+                    return b"old"
+                if (
+                    drift == "lock"
+                    and path == "pnpm-lock.yaml"
+                    or drift == "workspace"
+                    and path == "pnpm-workspace.yaml"
+                ):
+                    return b"unexpected"
                 if rev == HEAD and drift in ("scripts", "dependencies"):
                     return json.dumps({drift: {"new": "1"}}).encode()
                 return b"{}" if rev == CURRENT["frontend"] and drift == "deployed" else reviewed
@@ -670,7 +704,9 @@ def test_reviewed_frontend_manifest_requires_both_revisions(monkeypatch, drift):
         return b""
 
     monkeypatch.setattr(cli, "git", git)
-    if drift is None:
+    if drift == "upgrade":
+        assert cli.check_source(HEAD, CURRENT) == ["api", "frontend"]
+    elif drift is None:
         assert cli.check_source(HEAD, CURRENT) == ["api"]
     else:
         with pytest.raises(ValueError):
@@ -762,3 +798,11 @@ def test_apply_must_pass_mainline_gate_before_remote_write(monkeypatch):
     monkeypatch.setattr(cli, "remote", remote)
     with pytest.raises(ValueError, match="GitHub origin"):
         cli.main(["sync", "--apply"])
+
+
+def test_checked_in_frontend_matches_offline_parent(monkeypatch):
+    root = cli.Path(cli.__file__).parents[1]
+    monkeypatch.setattr(cli, "git", lambda cmd, spec: (root / spec.split(":", 1)[1]).read_bytes())
+    assert cli.frontend_inputs(HEAD) == cli.IMAGE_INPUTS
+    recipe = (root / "deploy/Dockerfile.119-sync-frontend").read_text().splitlines()
+    assert "FROM " + op.TAGS["frontend"] + op.PARENTS["frontend"][0] in recipe

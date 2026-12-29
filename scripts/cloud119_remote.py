@@ -35,8 +35,8 @@ KEYS = {
 PARENTS = {
     "api": (BASE, "77d4f080074be99925d5956206bee3bf182dc8af76023bb6abc50d6daf8378a1"),
     "frontend": (
-        "b4325a902e42d5923309865fa4bb685ba5276440",
-        "b7f155e6372459bbcc6d120579b958dbbdd88f22366f6c772a541949110f7c11",
+        "e04ac1a23e4549768c8aaa5021a4fa6ab8784ca5",
+        "60c05c656bda43b10f1359a1c141da18c611d46e5376fffb51b8b297795ceca6",
     ),
 }
 
