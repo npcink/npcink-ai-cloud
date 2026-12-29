@@ -1,5 +1,9 @@
 # 图片检索投影迁移（2026-12-22，实施前归档）
 
+Status: history
+Owner: Cloud Site Knowledge
+Authority: [运行决策](runtime-simplification.md)；仅记录迁移依据与分阶段验证，不授权切换。
+
 基线 `5de97784`。`runtime/service.py` 经 `native_media.admit_media/dispatch_media` 进入 `execute_media`，按站点派生媒体索引、锁清单和运行策略，供应商结算后保存 SQL 单图单块。查询 `list_search_chunks` 读最多 101 行、超过 100 拒绝，在 Python 对单位向量算原始点积与减均值点积，`_rank_media` 保留原始前二且按调整顺序返回最多十项。`withdraw_media` 与 `media_host.reconcile` 都会删除 SQL。文章已有 `article_projection`，但其权限、文档过滤及文本补召回不能移用于图片。
 
 决定：按要求取消图片 SQL 向量扫描检索，使用独立媒体 Milvus 集合、复用原生 FLAT/COSINE 后端，SQL 仍是授权、版本和可重放向量的权威。只保留开发试点，保持通用 postgres_json 存储开关、站点/账户、清单、容量、计量和终态复核。不得自动降级、重算或复用文章授权。计划覆盖既有向量导入、增量、两处撤回、异常关闭、中心化、跨站与旧版本。未验证真实服务、效果或运维权限。
@@ -55,3 +59,9 @@
 - 旧路径：`service.search` 只为原生文章按运行绑定选择 `article_projection`；`metrics._record_search_metric` 却一律抄全局存储设置，`cli_events` 还会过滤 milvus。现场 67 次成功、10 次失败全部记成 postgres_json。替代：按服务端冻结的原生检索绑定记录后端，CLI 原字段透传受限枚举。失败不计未命中，绑定不代表已发出网络请求。通用搜索、引用、索引任务和快照不套用文章绑定，不按当前配置篡改历史。原生媒体走独立终态，50 次成功不在此统计中。
 - 正式受管 `bind_new_article_index`、`delivery_settings`、`native_media.execute_media → search_sql` 仍要求 SQL；开发 `native_backend` 仅有 119 固定地址和分权挂载。`article_projection.reconcile`、词法补分及 `media_projection._project` 仍读取 SQL 向量；119 现有恢复任务不含 Milvus 卷。保留 SQL 权威和恢复来源、同站授权、预算、撤回、回执及商业紧停。不得把全局设置改成 zilliz_cloud 代替迁移，或复用开发身份。
 - 退出条件：独立正式连接与分权集合可用，同一新站首建、补漏、增量、撤回、故障恢复、在途和健康检查验证通过，确认无重复调用或扣费、旧调用方已迁移后才退役 SQL 扫描。历史清理另需备份、核销 WordPress 回执和授权。验证统计须覆盖正常、空、失败、非原生、CLI 过滤及越权输入。回退仅撤销本次代码，保留数据库和账本；仅有新证据表明绑定与执行选择不一致才重新调整口径。
+
+### 本地回执（2026-12-29）
+
+归档 `a4edc96e`，实现 `1eeb9123`。文章搜索执行与指标共用冻结绑定选择，CLI 仅新增 milvus 枚举；结果须 succeeded、ready 且明确空列表才计未命中。未改授权、派发、存储和回执。签名测试同一请求重放：模拟 Milvus 命中、断连、SQL 有记录但投影缺失各 1 次嵌入、1 次搜索，后两者失败；待修复 0/0，SQL 路径 1/0，每案一行指标。未重复派发，无真实费用。本地 SQLite 文章、媒体、CLI、观测联合回归 352 通过；私有 PostgreSQL 预算 socket 未配置跳过 1。Ruff、四文件 mypy（跳过依赖）通过。未回填历史，未将独立媒体回执写成文章指标。
+
+移除门禁未满足：正式新站和授权仍消费 SQL；`vector_profile` 的 Zilliz 草稿不是正式连接，开发地址与身份不迁移。生产分权集合、恢复及付费未验。`knowledge-account-drift` 工作树仍有文章授权、Runtime、测试及运行决策草稿，未覆盖。合并前须复查相关变更。未执行共享环境写入、切换、索引清理、CI、生产及人工验收。
