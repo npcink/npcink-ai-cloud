@@ -16,7 +16,7 @@ from .errors import EXIT_OK, EXIT_USAGE, CliError
 from .http import ApiClient, Transport, UrllibTransport
 from .login import login
 from .output import CONTRACT_METHOD, CONTRACT_VERSION, Format, render
-from .query import query_params, verify_window
+from .query import query_params, verify_overview, verify_telemetry, verify_window
 from .specs import CommandSpec
 
 KeychainLookup = Callable[[str], str] | None
@@ -160,6 +160,10 @@ def _execute(spec: CommandSpec, context: RuntimeContext, args: argparse.Namespac
     request_path = spec.path
     envelope = client.get(request_path, params)
     verify_window(envelope, params)
+    if spec.name in ("runtime", "runs") and "history_days" not in params:
+        verify_telemetry(spec.name, envelope, params)
+    if spec.path.endswith("/overview"):
+        verify_overview(envelope, params)
     command = str(getattr(args, "domain", ""))
     if getattr(args, "command", None):
         command = f"{command} {args.command}"

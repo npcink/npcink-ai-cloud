@@ -8,4 +8,7 @@ RECENT_MINUTES = ArgSpec(
     "recent_minutes", "int", help="recent window in minutes", minimum=1, maximum=129600
 )
 CAPABILITY = ArgSpec("capability", help="runtime capability filter")
-SINCE = ArgSpec("since", help="RFC3339 lower bound")
+SINCE = ArgSpec(
+    "since",
+    help="RFC3339 lower bound within --recent-minutes (default 60); use --from/--to for history",
+)

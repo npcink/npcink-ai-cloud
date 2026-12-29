@@ -78,11 +78,12 @@ class ObservabilityService:
         *,
         ready_report: ReadyReport,
         now: datetime | None = None,
+        recent_minutes: int = 60,
     ) -> dict[str, object]:
         current_time = (now or datetime.now(UTC)).astimezone(UTC)
         summary = self.build_summary(
             ready_report=ready_report,
-            recent_minutes=60,
+            recent_minutes=recent_minutes,
             backlog_limit=10,
             now=current_time,
         )

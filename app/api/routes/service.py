@@ -3070,12 +3070,25 @@ async def get_admin_overview(
     ready_report = await services.get_ready_report()
     operational_readiness = await run_in_threadpool(
         ObservabilityService(services.settings).build_operational_readiness,
-        ready_report=ready_report
+        ready_report=ready_report,
+        recent_minutes=runtime_recent_minutes,
     )
     result["operational_readiness"] = _build_admin_operational_readiness_projection(
         operational_readiness
     )
     operational_summary = _dict_value(operational_readiness.get("summary"))
+    if getattr(request.state, "internal_actor_kind", None) == "admin_cli_token":
+        # Already evaluated by readiness. Omit free-form status and heartbeat payloads.
+        workers = _dict_value(operational_summary.get("workers"))
+        result["worker_heartbeats"] = [
+            {
+                "worker_id": item["worker_id"],
+                "freshness": item["freshness"],
+                "last_seen_at": item["last_seen_at"] if item["age_seconds"] >= 0 else None,
+                "age_seconds": item["age_seconds"] if item["age_seconds"] >= 0 else None,
+            }
+            for item in _dict_list(workers.get("items"))
+        ]
     operational_runtime = _dict_value(operational_summary.get("runtime"))
     runtime_service = RuntimeService(services.settings.database_url)
     result["runtime_diagnostics"] = _dict_value(operational_runtime.get("summary"))
@@ -6356,6 +6369,7 @@ async def get_runtime_run_evidence(
     since: datetime | None = None,
     until: datetime | None = None,
     limit: int = Query(default=25, ge=1, le=100),
+    before: str | None = Query(default=None, min_length=1, max_length=240),
 ) -> Any:
     auth = await authorize_internal_request(request, require_idempotency=False)
     if auth is not None:
@@ -6367,6 +6381,19 @@ async def get_runtime_run_evidence(
     window_error = _telemetry_window_error(request, since, until)
     if window_error is not None:
         return window_error
+    cli = getattr(request.state, "internal_actor_kind", None) == "admin_cli_token"
+    cursor = None
+    if before is not None:
+        stamp, _, key = before.partition("|")
+        try:
+            point = datetime.fromisoformat(stamp)
+            if (not cli or run_id is not None or since is None or until is None
+                    or point.tzinfo is None or not since <= point <= until
+                    or not key.strip() or len(key) > 191 or "\x00" in key):
+                raise ValueError
+            cursor = (point.astimezone(UTC), key)
+        except (ValueError, OverflowError):
+            return JSONResponse(status_code=422, content={"detail": "invalid run cursor or scope"})
     services = get_cloud_services(request)
     result = await run_in_threadpool(
         RuntimeService(services.settings.database_url).get_runtime_run_evidence,
@@ -6375,6 +6402,8 @@ async def get_runtime_run_evidence(
         capability=capability,
         issue_code=issue_code,
         evidence_scope=evidence_scope,
+        cli_evidence=cli,
+        before=cursor,
         recent_minutes=recent_minutes,
         since=since,
         until=until,
