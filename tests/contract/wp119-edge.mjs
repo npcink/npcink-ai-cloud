@@ -366,12 +366,28 @@ try {
     contract_version: 'wordpress_operation.v1', task: 'text_generation', request: { source_text: '公开样本' }
   };
   const secret = crypto.randomBytes(32).toString('hex');
-  const signText = (payload, domain = 'editor:') => ({ 'X-Npcink-Workspace-Proof': crypto.createHmac('sha256', secret)
-    .update(domain + crypto.createHash('sha256').update(editorKey + '\n' + JSON.stringify(payload)).digest('hex')).digest('hex') });
+  const signText = (payload, domain = 'editor:', key = editorKey) => ({ 'X-Npcink-Workspace-Proof': crypto.createHmac('sha256', secret)
+    .update(domain + crypto.createHash('sha256').update(key + '\n' + JSON.stringify(payload)).digest('hex')).digest('hex') });
   const editorProof = signText(text);
   check(text, false, editorKey, editorProof);
   fs.writeFileSync(daily, secret);
   check(text, true, editorKey, editorProof);
+  check(text, false, editorKey, { ...editorProof, 'X-Npcink-Site-Id': 'other' });
+  // Re-sign each key so a bad proof cannot mask a dispatch/receipt mismatch.
+  for (const [key, valid] of [
+    [editorKey, true], [editorKey.replace('-8000-', '-b000-'), true],
+    [editorKey.replace('-4000-', '-5000-'), false], [editorKey.replace('-8000-', '-7000-'), false],
+    [editorKey.toUpperCase(), false], [editorKey + '?extra', false], ['wp_ai_workspace_' + uuid, false]
+  ]) {
+    check(text, valid, key, signText(text, 'editor:', key));
+    const request = {
+      method: 'GET', headersIn: site, headersOut: {},
+      variables: { request_uri: '/v1/runs/by-idempotency/' + key },
+      return: (status) => status, internalRedirect: (target) => target
+    };
+    assert.equal(edge.receipt(request), valid ? '@native_article_checked' : 403);
+    checks++;
+  }
   check(text, false, editorKey);
   check(text, false, editorKey, signText(text, ''));
   check(text, false, editorKey.replace('aaaa', 'bbbb'), editorProof);
