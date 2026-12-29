@@ -42,6 +42,8 @@ that rewrites a declared upper bound passes every condition above, so the range
 question is deliberately left to the operator workflow rather than added as a
 seventh acceptance condition.
 
+Monthly version checks group minor and patch proposals per ecosystem, with two open version PRs per ecosystem. Major proposals remain separate. Security updates are not in these groups. Skip routine updates for the disabled review action.
+
 ## Operator Workflow
 
 1. Review the package, old version, new version, advisory, and changed files.
@@ -56,8 +58,7 @@ seventh acceptance condition.
    bot lane.
 3. Require all protected checks to pass.
 4. Merge security patches before routine version updates when both are queued.
-5. For runtime or lockfile changes, deploy the merged `master` revision to M4
-   and run the relevant runtime smoke checks.
+5. For runtime or lockfile changes, use the approved 119 development sync from clean, merged `master` only when authorized. Verify the affected runtime separately; do not use M4.
 6. Read default-branch alerts again after GitHub refreshes the dependency graph;
    record state, resolved version, manifest and scope. The same alert may remain
    open while moving to another installed version. A merged PR is not evidence
