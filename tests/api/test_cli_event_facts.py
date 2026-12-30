@@ -1,7 +1,7 @@
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import pytest
 
@@ -10,6 +10,7 @@ from app.core.db import dispose_engine, get_session
 from app.core.models import (
     MediaArtifact,
     MediaDerivativeJobMetric,
+    ProviderCallRecord,
     Site,
     SiteKnowledgeIndexJobMetric,
 )
@@ -27,7 +28,11 @@ from app.domain.site_knowledge.metrics import (
 from tests.api.test_admin_cli_tokens import _build_admin_client, _cli_headers, _issue_token
 from tests.api.test_media_observability_admin import _run_record
 
-Reader = Callable[[str], list[dict[str, Any]]]
+
+class Reader(Protocol):
+    def __call__(self, dataset: str, run_id: str | None = None) -> list[dict[str, Any]]: ...
+
+
 Facts = tuple[str, datetime, Reader]
 
 
@@ -42,12 +47,13 @@ def facts(tmp_path: Path) -> Iterator[Facts]:
             session.add_all(Site(site_id=x, name="private") for x in ("a", "b"))
             session.commit()
 
-        def read(dataset: str) -> list[dict[str, Any]]:
+        def read(dataset: str, run_id: str | None = None) -> list[dict[str, Any]]:
             response = client.get(
                 "/internal/admin/v1/diagnostic-events",
                 headers=headers,
                 params={
                     "dataset": dataset,
+                    **({"run_id": run_id} if run_id is not None else {}),
                     "site_id": "a",
                     "since": now.isoformat(),
                     "until": datetime.now(UTC).isoformat(),
@@ -229,6 +235,61 @@ def test_knowledge_recorded_units_and_search_outcomes(facts: Facts) -> None:
     assert failed_row["result_count"] is failed_row["no_hit"] is None
     for row in (failed_row, empty):
         assert row["top1_score"] is row["avg_score"] is None
+
+
+def test_knowledge_exact_run_distinguishes_unresolved_from_failed_call(facts: Facts) -> None:
+    db, now, read = facts
+    model = "Qwen/Qwen3-VL-Embedding-8B"
+    with get_session(db) as session:
+        for key, ability in (
+            ("blocked", SITE_KNOWLEDGE_SYNC_ABILITY),
+            ("attempt", SITE_KNOWLEDGE_SEARCH_ABILITY),
+        ):
+            run = _run_record(key, "a", status="failed", now=now)
+            run.ability_name = ability
+            session.add(run)
+            session.flush()
+            blocked = key == "blocked"
+            record_site_knowledge_failure_metric(
+                session=session,
+                run=run,
+                input_payload={"sync_mode": "refresh"} if blocked else {"query": "private"},
+                error_code="site_knowledge.scope_invalid" if blocked else "provider.timeout",
+                execution_started_at=now,
+                settings=Settings.model_construct(
+                    site_knowledge_embedding_provider="unknown" if blocked else "siliconflow",
+                    site_knowledge_embedding_model="unknown" if blocked else model,
+                    site_knowledge_embedding_dimensions=0 if blocked else 4096,
+                    site_knowledge_vector_backend="unknown" if blocked else "zilliz_cloud",
+                ),
+            )
+        session.add(
+            ProviderCallRecord(
+                run_id="attempt",
+                provider_id="siliconflow",
+                model_id=model,
+                instance_id="i",
+                region="r",
+                latency_ms=0,
+                error_code="provider.timeout",
+                created_at=now,
+            )
+        )
+        session.commit()
+
+    (index,) = read("knowledge-index", "blocked")
+    assert index["run_id"] == "blocked" and index["status"] == "failed"
+    assert index["embedding_model"] == "unknown" and index["embedding_dimensions"] == 0
+    assert index["embedding_provider"] is None and index["vector_backend"] is None
+    assert read("provider-calls", "blocked") == []
+    assert read("knowledge-search", "blocked") == read("knowledge-index", "attempt") == []
+    (search,) = read("knowledge-search", "attempt")
+    (call,) = read("provider-calls", "attempt")
+    assert search["run_id"] == call["run_id"] == "attempt"
+    assert search["embedding_model"] == call["model_id"] == model
+    assert search["embedding_provider"] == call["provider_id"] == "siliconflow"
+    assert search["error_code"] == call["error_code"] == "provider.timeout"
+    assert search["no_hit"] is None
 
 
 def test_media_recorded_dimensions_bytes_ratio_and_expiry(facts: Facts) -> None:
