@@ -90,7 +90,7 @@ async function fillAdjustment(page: Page, delta = 250) {
   await dialog.getByLabel(/Entry type|记录类型/i).selectOption(delta < 0 ? 'adjustment' : 'grant');
   await dialog.getByLabel(/Credit delta|AI 积分变动/i).fill(String(delta));
   await dialog.getByLabel(/^Reason$|^原因$/i).fill('billing correction');
-  await dialog.getByLabel(/Operator note|运营备注/i).fill('single immutable intent');
+  await dialog.getByLabel(/Operator note|内部备注|运营备注/i).fill('single immutable intent');
   return dialog;
 }
 
@@ -206,9 +206,9 @@ test('profile save sends only operator fields after a concurrent suspension', as
   await page.goto(`/admin/accounts/${LONG_ACCOUNT_ID}`);
   await page.getByText(/Edit customer info|编辑客户信息/i).click();
   const editor = page.locator('[data-ui="operator-profile-editor"]');
-  await editor.getByLabel(/Operator note|运营备注/i).fill('new note');
+  await editor.getByLabel(/Operator note|内部备注|运营备注/i).fill('new note');
   await editor.getByRole('button', { name: /Save|保存/i }).click();
-  await expect(page.getByText(/Operator note has been saved|运营备注已保存/i)).toBeVisible();
+  await expect(page.getByText(/Customer information has been saved|客户资料已保存|Operator note has been saved|内部备注已保存|运营备注已保存/i)).toBeVisible();
   expect(fields).toEqual([{ operator_display_name: 'Npcink AI Demo', operator_note: 'new note' }]);
   await page.screenshot({ path: testInfo.outputPath('profile-field-scope.png') });
 });
