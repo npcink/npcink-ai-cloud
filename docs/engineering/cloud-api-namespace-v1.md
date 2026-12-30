@@ -14,6 +14,10 @@ Authority: self
 | 只读 CLI（[当前契约](admin-cli-read-coverage-v1.md)） | `/internal/admin/v1/overview`、`/internal/admin/v1/runtime-telemetry` 等 | 只允许指定 GET；审计元数据仍用 `/internal/service/audit-events` 和 `/summary`，禁止正文 |
 | 内部服务 | `/internal/service/*` | 非管理服务，如站点开通、计量、运行诊断和运维操作；没有改成公开接口 |
 
+## 0.2.1 模型绑定（本地候选）
+
+在 `GET /internal/admin/v1/cli-resources` 原 `resource_read` 配置读取范围内增补固定 `dataset=bindings`，只含全局模型配置和原生契约。原三个数据集不变。不接受站点或其他参数，不查询站点授权、投递或存储配置，不新增代理路径或令牌权限。先更新服务端再更新 CLI；回退时反序。下节是 0.2.0 的切换前记录，[后续回执](admin-cli-read-coverage-v1.md#2026-12-30知识库模型与历史证据)已取代其中的待验状态。
+
 ## 0.2.0 资源只读增量（本地，尚未切换）
 
 新令牌可选 `resource_read`，仅额外允许 `GET /internal/admin/v1/cli-resources?dataset=providers`（也可为 `models`、`profiles`）。不透传目录管理路由，不增加浏览器代理读取面。查询只允许一个 dataset；入口仅接受已授权的 CLI 令牌。详见[权限与验证](admin-cli-read-coverage-v1.md)。

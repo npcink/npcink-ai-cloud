@@ -4,15 +4,30 @@ import re
 from datetime import UTC, datetime
 from typing import Any, Literal
 
+from sqlalchemy import select
+
+from app.core.config import Settings
+from app.core.db import get_session
+from app.core.models import ProviderConnection
 from app.domain.catalog.pricing import IMAGE_PRICE_CNY, TEXT_PRICE_CNY, TEXT_PRICE_FIELDS
 from app.domain.commercial.currency import source_query_price
 from app.domain.hosted_model_defaults import runtime_candidate_source_profile_id
 from app.domain.model_capabilities.contracts import CAPABILITY_EVIDENCE_STATES, MODEL_CAPABILITIES
 from app.domain.provider_connections.model_identity import resolve_catalog_model_id
+from app.domain.provider_connections.runtime_settings import (
+    apply_provider_connection_runtime_settings,
+)
 from app.domain.runtime.provider_budget_policy import budget_account_provider_id
+from app.domain.site_knowledge.rerankers import build_site_knowledge_reranker
+from app.domain.site_knowledge.vector_profile_contract import (
+    RERANK_MODEL,
+    SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
+    VL_DIMENSIONS,
+    VL_MODEL,
+)
 from app.domain.web_search.service import search_price
 
-ResourceDataset = Literal["providers", "models", "profiles"]
+ResourceDataset = Literal["providers", "models", "profiles", "bindings"]
 Row = dict[str, Any]
 
 
@@ -125,6 +140,31 @@ def _profile(row: Row) -> Row:
     return result
 
 
+def knowledge_bindings(settings: Settings) -> Row:
+    """Current global settings, distinct from native contracts and per-site grants."""
+    runtime = settings.model_copy(deep=True)
+    # The startup loader treats a DB error as an empty registry. A read must fail instead.
+    with get_session(runtime.database_url) as session:
+        rows = list(
+            session.scalars(select(ProviderConnection).order_by(ProviderConnection.connection_id))
+        )
+        applied = apply_provider_connection_runtime_settings(runtime, connections=rows)
+    ranker = build_site_knowledge_reranker(runtime)
+    return {
+        "embedding": {
+            "provider_id": _id(runtime.site_knowledge_embedding_provider),
+            "model_id": _id(runtime.site_knowledge_embedding_model),
+            "dimensions": runtime.site_knowledge_embedding_dimensions,
+            "source": "connection" if applied.embedding_count else "settings",
+        },
+        "rerank": {
+            "provider_id": _id(runtime.site_knowledge_rerank_provider) if ranker else None,
+            "model_id": _id(ranker.model) if ranker else None,
+            "source": "connection" if ranker else "disabled",
+        },
+    }
+
+
 def resource_view(dataset: ResourceDataset, projection: Row) -> Row:
     if dataset == "providers":
         items = [_provider(row) for row in projection["connections"]]
@@ -133,6 +173,20 @@ def resource_view(dataset: ResourceDataset, projection: Row) -> Row:
             _instance(row) for group in projection["available_instances"].values() for row in group
         ]
         items.extend(_blocked(row) for row in projection["unavailable_models"])
+    elif dataset == "bindings":
+        items = [
+            {
+                "capability": capability,
+                "global_runtime": projection[capability],
+                "native_contract": {
+                    "provider_id": SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
+                    "model_id": model,
+                    **({"dimensions": VL_DIMENSIONS} if capability == "embedding" else {}),
+                },
+                "site_binding": "not_inspected",
+            }
+            for capability, model in (("embedding", VL_MODEL), ("rerank", RERANK_MODEL))
+        ]
     elif dataset == "profiles":
         items = [_profile(row) for row in projection["profiles"]]
     else:

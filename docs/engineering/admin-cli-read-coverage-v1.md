@@ -3,7 +3,7 @@
 Status: current
 Owner: Cloud Admin and CLI
 Authority: self；[运行观测与诊断开发规范](diagnostics-development-standard-v1.md)
-Evidence date: 2026-12-29
+Evidence date: 2026-12-30
 
 适用于 Cloud Admin 的可读业务事实和只读 CLI。**人能在 Admin 查看、且允许本地 AI 读取的事实，原则上都应能由 CLI 取得。** 这是开发要求，不是对所有 GET、所有历史令牌或所有字段的授权。旧版 [CLI 交付记录](../cli-contract-and-admin-simplification-v1.md) 的命令列表是当时的快照。
 
@@ -32,7 +32,7 @@ Evidence date: 2026-12-29
 | `ai-resources` | ai-resources, model-references | 部分 | events:health、provider-calls；另授权 resources models 读托管实例、有效期内证据和目录报价，不代表所有供应商在售模型 |
 | `external-services` | provider-connections | 部分 | overview.provider_budget；另授权 resources providers 读连接状态、选择、目录交接、预算关联与来源价格，不开放完整配置、密钥及主动测试 |
 | `runtime-profiles` | runtime-profiles, capability-probes/summary | 部分 | diagnostics runs 的实际选择；另授权 resources profiles 读共享来源、配置和有效候选、策略摘要，不开放探测原文 |
-| `vector-settings` | site-knowledge-vector-profile | 部分 | events:knowledge-index 可见历史后端；固定配置与重建已退役，文章测试连接的 Endpoint 和 Token 存在性仅供有目录管理权限的 Admin 编辑；文章与媒体投递开关、报价、版本及阻塞原因属敏感配置，不扩展诊断 CLI 或验证编号读取权限 |
+| `vector-settings` | site-knowledge-vector-profile | 部分 | 0.2.1 候选 `resources bindings` 仅限另授权的全局模型和原生契约；events:knowledge-index 可见历史后端；固定配置与重建已退役，文章测试连接的 Endpoint 和 Token 存在性仅供有目录管理权限的 Admin 编辑；文章与媒体投递开关、报价、版本及阻塞原因属敏感配置，不扩展诊断 CLI 或验证编号读取权限 |
 | `sites/[siteId]` | sites, sites/:id, operations | 部分 | 按站点读取运行、插件活动；归属、站点目录和授权状态隔离，活动不等于在线 |
 | `accounts` | accounts, portal-users, sites | 隔离 | 目录、身份、创建回执和用户审计需账户权限 |
 | `accounts/[accountId]` | accounts/:id, quota-summary, credit-ledger, subscription, payment-orders | 隔离 | 配额、账本、调整回执和订单需独立权限 |
@@ -161,3 +161,18 @@ service can_review_diagnostics ^audit-events(?:/summary)?$
 [资源投影](../../app/domain/observability/cli_resources.py)白名单裁剪原连接清单与托管运行配置，跳过最近站点运行读取。三个[命令](../../cli/README.md)各一次 GET，按数据集返回当前配置清单，不分页，不含供应商远端完整目录。连接沿用服务端本地凭据就绪检查，不向客户端暴露密钥、地址、备注、请求、修复详情或客户账单。模型能力仅保留当前路径新鲜证据的状态与时间；缺失不推断原因。已配候选、有效候选、阻塞码、共享来源与历史实际调用分开。报价是目录/连接视图，不保证派发或结算。未改正式执行、计费、调度、WordPress 或在途任务，未删除旧入口，未另存配置副本。
 
 [集成回放](../../tests/api/test_cli_resources.py)用本地目录夹具读三个数据集，3 GET、3 条授权审计，验证换路后旧证据不再返回、图源零价与缺价不同。运行、调用、预算预占新增均 0。另验证[旧令牌拒绝、限流与撤权](../../tests/api/test_admin_cli_tokens.py)、[SQLite 升降级](../../tests/contract/test_admin_cli_resource_read_migration.py)、错误数据集不输出及原代理保护。PC 夹具证据见[页面记录](../admin-information-hierarchy-implementation-ledger.md)。整合基线 `2f9683cf`。本机隔离 PostgreSQL 18.7 用 0093 令牌表标记至 0097，执行真实 0098 升、降、再升：旧令牌和省略授权均 false，显式授权仅该枚 true，降级保留其他字段，再升不恢复授权。不是全历史迁移。此处记录合入前结果，尚不证明 CI、119、本机安装、人工及生产。
+
+### 2026-12-30｜知识库模型与历史证据
+
+**现场基线。** 0.2.0 已随 [#1665](https://github.com/npcink/npcink-ai-cloud/pull/1665) 合入 `5e8d6fac`，主线 CI 和 119 配对切换通过。旧令牌三项拒绝；本机换用管理员新授权后供应商、模型、配置及 overview 读取成功。12 月 30 日 01:21 UTC 复核：Flash 仅有当前文本证明，`vision.ai` 因 `capability_unverified` 没有有效候选，不能断言模型不支持视觉。Pexels、Pixabay、Unsplash 均可选，但有效查询报价为 null、缺预算；不补零、不改配置、不触发探测。
+
+**失败与后续。** 119 固定窗 12 月 23 日 01:12:40 至 30 日 01:12:40 UTC，运行 303 条、供应商记录 223 条、索引事件 46 条、搜索事件 73 条，分别 4、3、1、1 页到底，按站点和运行关联。14 次 `provider.invalid_request` 不合并归因：
+
+- 24 日 05:43–05:45，10 次搜索各有一条 Qwen3-VL-Embedding-8B 错误记录，延迟、输入输出和重试值均零，不说明已外发或免费。对照 Toolbox `docs/platform/workspace-knowledge-p1.md` 及归档 P3.3 样本，失败 `run_2638afb1…` 与 06:29 后语义、混合成功 `run_774dd758…`、`run_85f66e0c…` 一致。当时语义失败后使用关键词，不是未命中。后续同站同能力 13 次成功均有向量记录，其中 10 次有重排。原始上游状态缺失，根因未知。
+- 23 日 01:53:34–36，4 次同步有技术计量，未匹配到调用、索引事件或按运行精查的审计。后续 41 次成功中 40 次 delete、1 次 refresh，均无匹配供应商记录。无同对象同版本重放证明，不认定修复，不重建或重试。
+
+**0.2.1 本地候选。** 上述 10 次失败的搜索指标均写 `deterministic-v1`，和调用记录不同。[指标](../../app/domain/site_knowledge/metrics.py)取全局设置，不能当成单次调用。`resources bindings` 用[现有解析器](../../app/domain/provider_connections/runtime_settings.py)处理连接清单和设置副本，重排复用原构造器；数据库失败直接报错，不走启动容错。原生模型只引用[统一契约](../../app/domain/site_knowledge/vector_profile_contract.py)，不读单站授权，`not_inspected` 不等于无绑定。具体站点当前采用哪条路径仍未核实；不另建绑定表或改向量后端。旧管理入口和诊断消费者保留。
+
+[本地夹具](../../tests/api/test_cli_resources.py)四个数据集各 1 GET、各 1 条授权审计，运行、供应商请求、预算预占均无新增。普通令牌拒绝，站点参数拒绝，关闭重排连接后不残留旧值。未改调度或在途回执。独立于文章与 Milvus 会话，未在 119 安装或切换 0.2.1，非生产或人工验收。
+
+本地整合基线 `ff5d477f`（含 #1669 对 ready 空结果夹具的修正）。CLI、权限、事件、图源及模型能力关联测试 226 项通过；Ruff、后端与 CLI mypy、安装器一致性和文档检查通过。仅保留 CLI 候选，后续整合先复核同一主线下的模型契约，不更新共享环境。

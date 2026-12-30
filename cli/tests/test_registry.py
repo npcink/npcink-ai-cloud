@@ -11,7 +11,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_PATHS = {
     **{
         f"resources {name}": "/internal/admin/v1/cli-resources"
-        for name in ("providers", "models", "profiles")
+        for name in ("providers", "models", "profiles", "bindings")
     },
     "overview": "/internal/admin/v1/overview",
     "diagnostics runtime": "/internal/admin/v1/runtime-telemetry",

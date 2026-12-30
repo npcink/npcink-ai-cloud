@@ -94,7 +94,11 @@ from app.domain.model_capabilities.probes import (
 )
 from app.domain.model_references import ModelReferenceError, ModelReferenceService
 from app.domain.observability.cli_events import EventDataset, event_page
-from app.domain.observability.cli_resources import ResourceDataset, resource_view
+from app.domain.observability.cli_resources import (
+    ResourceDataset,
+    knowledge_bindings,
+    resource_view,
+)
 from app.domain.observability.plugin_event_history import get_plugin_event_history
 from app.domain.observability.service import ObservabilityService
 from app.domain.provider_connections.model_allowlist import (
@@ -6288,7 +6292,9 @@ async def get_cli_resources(request: Request, dataset: ResourceDataset) -> Any:
     settings = get_cloud_services(request).settings
 
     def read() -> dict[str, Any]:
-        if dataset == "providers":
+        if dataset == "bindings":
+            projection = knowledge_bindings(settings)
+        elif dataset == "providers":
             projection = ProviderConnectionAdminService(
                 settings.database_url, settings,
             ).list_connections()

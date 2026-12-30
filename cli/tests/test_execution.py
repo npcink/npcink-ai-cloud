@@ -211,7 +211,7 @@ def test_contract_format_emits_command_and_query_scope(capsys: pytest.CaptureFix
 
 def test_version_is_available_without_credentials(capsys: pytest.CaptureFixture[str]) -> None:
     assert run(["--version"], environ={}) == 0
-    assert capsys.readouterr().out.strip() == "npcink 0.2.0"
+    assert capsys.readouterr().out.strip() == "npcink 0.2.1"
 
 
 START = "2024-01-01T08:00:00+08:00"

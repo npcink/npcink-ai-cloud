@@ -64,7 +64,13 @@ npcink audit events --event-kind runtime.called --limit 10
 npcink audit summary --window-minutes 60
 ```
 
-### 0.2.0：可选资源只读（本地候选，含 0.1.9 改动）
+### 0.2.1：知识库模型配置（本地候选）
+
+`npcink --format contract resources bindings` 使用下述资源只读权限，需配套 Cloud。一次 GET 返回 embedding、rerank 两行。`global_runtime` 是按当前连接重新解析的全局配置，`source` 区分 settings、connection 和 disabled。`native_contract` 只说明原生链路约定的模型，即使未开通也会显示。`site_binding: not_inspected` 表示未读取单站绑定，不是未绑定。不能根据全局重排关闭推断原生文章没有重排。查询失败不返回默认配置，不接受站点参数。
+
+当次模型以 `diagnostics events --dataset provider-calls` 的同站、同运行记录为准，记录本身不证明网络已发出。历史 `knowledge-search` 中的 `embedding_model` 可能来自全局设置。旧服务不支持该数据集时保留错误，不改查管理接口。回退用 0.2.0 原命令。
+
+### 0.2.0：可选资源只读（含 0.1.9 改动）
 
 部署配套迁移、服务端、代理和前端后，由平台管理员在签发新令牌时勾选资源只读，再由持有人在本机 `npcink login` 隐藏输入新令牌。旧令牌、默认签发和 CLI 升级都不会获得权限；已有环境变量令牌优先于钥匙串。无需此权限时继续用旧令牌。撤销授权请吊销该令牌，需要保留诊断时另签普通令牌。不要把凭据发到对话里。
 
