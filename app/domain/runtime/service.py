@@ -654,7 +654,9 @@ class RuntimeService:
                     and request.retry_max == 0
                     and request.policy.get("allow_fallback", False) is False
                     and self.settings.environment in {"development", "test"}
-                    and self.settings.site_knowledge_vector_backend == "postgres_json"
+                    and self.settings.site_knowledge_vector_backend in {
+                        "postgres_json", "zilliz_cloud"
+                    }
                     and (digest := self._answer_query(connector_envelope))
                     and (reader := _configured_for_change(session, request.site_id))
                     and reader.available_in(self.settings.environment)
@@ -822,7 +824,12 @@ class RuntimeService:
                 sync = request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
                 if (not vl.allows_surface(self.settings.environment, change=change,
                                           payload=request.input_payload)
-                        or self.settings.site_knowledge_vector_backend != "postgres_json"
+                        or ((self.settings.environment == "production"
+                            and self.settings.site_knowledge_vector_backend != "zilliz_cloud")
+                            or (self.settings.environment != "production"
+                            and self.settings.site_knowledge_vector_backend not in {
+                                "postgres_json", "zilliz_cloud"
+                            }))
                         or request.data_classification != "public_site_content"
                         or request.storage_mode != RUNTIME_STORAGE_MODE_RESULT_ONLY
                         or request.retry_max != 0
@@ -3239,7 +3246,12 @@ class RuntimeService:
             if change:
                 vl = _configured_for_change(repository.session, run.site_id)
                 if (not vl or not vl.permits_refresh(payload) or ARTICLE_SPACE not in article_policy
-                        or self.settings.site_knowledge_vector_backend != "postgres_json"
+                        or ((self.settings.environment == "production"
+                            and self.settings.site_knowledge_vector_backend != "zilliz_cloud")
+                            or (self.settings.environment != "production"
+                            and self.settings.site_knowledge_vector_backend not in {
+                                "postgres_json", "zilliz_cloud"
+                            }))
                         or article_policy.get("article_revision") != [
                             payload["post_ids"][0], payload["source_revision"]
                         ]
@@ -3378,9 +3390,6 @@ class RuntimeService:
             article_index=change_index or (self.article_embedding_grant.read_index
                            if ARTICLE_SPACE in (run.policy_json or {})
                            and self.article_embedding_grant is not None else ""),
-            article_vectors=(self.article_embedding_grant.vectors
-                             if ARTICLE_SPACE in (run.policy_json or {})
-                             and self.article_embedding_grant is not None else None),
             account_id=account_id,
             account_vector_document_limit=vector_document_limit,
             account_media_image_limit=media_image_limit,

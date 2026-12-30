@@ -179,7 +179,7 @@ def reconcile(settings: Settings, snapshot: dict[str, Any]) -> dict[str, Any]:
     """Issue exact pins from the authorized host, never from a runtime request."""
     _require(
         settings.environment in {"development", "test"}
-        and settings.site_knowledge_vector_backend == "postgres_json"
+        and settings.site_knowledge_vector_backend in {"postgres_json", "zilliz_cloud"}
     )
     site, scope, expected = (snapshot[k] for k in ("site", "scope", "generation"))
     delta = "changes" in snapshot

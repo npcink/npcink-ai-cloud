@@ -224,7 +224,7 @@ def initialize_empty(settings: Settings, source: str) -> None:
 
     if (
         settings.environment not in ("development", "test")
-        or settings.site_knowledge_vector_backend != "postgres_json"
+        or settings.site_knowledge_vector_backend not in {"postgres_json", "zilliz_cloud"}
     ):
         raise _invalid()
     with get_session(settings.database_url) as session:
@@ -262,7 +262,7 @@ def rebuild(settings: Settings, source: str) -> None:
 
     if (
         settings.environment not in ("development", "test")
-        or settings.site_knowledge_vector_backend != "postgres_json"
+        or settings.site_knowledge_vector_backend not in {"postgres_json", "zilliz_cloud"}
     ):
         raise _invalid()
     with get_session(settings.database_url) as session:
@@ -282,7 +282,7 @@ def _project(
 
     if (
         settings.environment not in ("development", "test")
-        or settings.site_knowledge_vector_backend != "postgres_json"
+        or settings.site_knowledge_vector_backend not in {"postgres_json", "zilliz_cloud"}
     ):
         raise _invalid()
     with get_session(settings.database_url) as session:

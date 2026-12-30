@@ -30,6 +30,7 @@ def _settings(database_url: str) -> Settings:
         admin_session_secret=TEST_ADMIN_SESSION_SECRET,
         portal_jwt_secret=TEST_PORTAL_JWT_SECRET,
         site_knowledge_embedding_provider="deterministic",
+        site_knowledge_vector_backend="postgres_json",
         siliconflow_provider_enabled=False,
         siliconflow_api_key="",
     )

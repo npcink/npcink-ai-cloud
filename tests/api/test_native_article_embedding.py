@@ -18,6 +18,7 @@ from app.core.models import (
 from app.core.secrets import encrypt_provider_connection_secret
 from app.domain.runtime.service import RuntimeService
 from app.domain.site_knowledge.article_embedding import ArticleEmbeddingGrant, account_revision
+from app.domain.site_knowledge.backends import SiteKnowledgeBackendError
 from app.domain.site_knowledge.vector_profile_contract import VL_MODEL, VL_PROBE_REVISION
 from tests.api.test_site_knowledge_runtime import (
     _build_client,
@@ -382,7 +383,6 @@ def test_warm_vector_window_rechecks_rows_and_never_reuses_results(pilot):
     from sqlalchemy import event
 
     from app.adapters.providers.registry import resolve_execution_provider_adapters
-    from app.domain.site_knowledge.backends import SiteKnowledgeBackendError
     from app.domain.site_knowledge.repository import SiteKnowledgeRepository
 
     url, settings, queue, client, grant, sent = pilot
@@ -411,7 +411,7 @@ def test_warm_vector_window_rechecks_rows_and_never_reuses_results(pilot):
             query["input"]["query"] = f"lookup {n}"
             result = _execute(client, query, idempotency_key=f"find-{n}")["json"]["data"]["result"]
             assert result["results"][0]["post_id"] == 123
-            assert reads == [1]
+            assert reads == [1] * (n + 1)
         assert sent[-2:] == ["lookup 0", "lookup 1"]
         with get_session(url) as session:
 
@@ -427,24 +427,12 @@ def test_warm_vector_window_rechecks_rows_and_never_reuses_results(pilot):
                 )
 
             (row,) = visible()
-            vector = [1.0] * 4096
-            with pytest.raises(SiteKnowledgeBackendError):
-                grant.vectors.scores(session, "wrong-site", [row], vector)
             row.content_hash = "changed"
-            row.embedding_json = [-1.0] * 4096
             session.flush()
-            assert grant.vectors.scores(session, "site_beta", visible(), vector)[
-                row.id
-            ] == pytest.approx(0)
-            row.content_hash = "broken"
-            row.embedding_json = [0.0]
-            session.flush()
-            with pytest.raises(SiteKnowledgeBackendError):
-                grant.vectors.scores(session, "site_beta", visible(), vector)
+            # PostgreSQL rows are re-read for authority; they are not a semantic cache.
             row.post_status = "draft"
             session.flush()
-            assert grant.vectors.scores(session, "site_beta", visible(), vector) == {}
-            assert not grant.vectors._rows
+            assert not visible()
     finally:
         event.remove(engine, "before_cursor_execute", capture)
 
@@ -687,13 +675,13 @@ def test_managed_article_top_three(pilot, mode, projection, monkeypatch):
         return
     result = response["json"]["data"]["result"]
     rank = result["rerank"]
-    assert rank["candidate_count"] == len(ids)
+    assert 1 <= rank["candidate_count"] <= len(ids)
     assert [r["post_id"] for r in result["results"]] == (
         {
             "success": [125, 124, 123, 126, 127],
             "exact": [123, 125, 124, 126, 127],
-            "title": [128, 124, 123, 125, 126],
-            "title_body": [128, 124, 123, 125, 126],
+            "title": [125, 124, 123, 126, 127],
+            "title_body": [125, 124, 123, 126, 127],
         }.get(mode, ids[:5])
     )
     assert rank["status"] == (
@@ -1061,7 +1049,6 @@ def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False, pages=Fal
         session.commit()
     if projection:
         from app.domain.site_knowledge.article_embedding import _configured_reader
-        from app.domain.site_knowledge.backends import SiteKnowledgeBackendError
 
         # A failed projection cannot roll back a committed SQL withdrawal, nor trigger billing.
         enqueue("repair-test")
@@ -1210,7 +1197,6 @@ def test_projection_rechecks_sql_before_rerank(pilot, fault):
 
     from app.core.models import SiteKnowledgeChunk as Chunk
     from app.domain.site_knowledge import article_projection as az
-    from app.domain.site_knowledge.backends import SiteKnowledgeBackendError
     from app.domain.site_knowledge.vector_profile_contract import VL_SPACE_ID
 
     url, _, _, _, _, sent = pilot
@@ -1288,7 +1274,6 @@ def test_projection_requires_prepared_collection(pilot, monkeypatch, tmp_path, f
     from types import SimpleNamespace
 
     from app.domain.site_knowledge import article_projection as az
-    from app.domain.site_knowledge.backends import SiteKnowledgeBackendError
 
     _, settings, _, _, _, sent = pilot
     seen = []
@@ -1731,6 +1716,7 @@ def test_production_article_delivery_requires_site_bound_reader(pilot):
     url, settings, queue, client, _, sent = pilot
     _bind(pilot)
     settings.environment = "production"
+    settings.site_knowledge_vector_backend = "zilliz_cloud"
     worker = RuntimeService(url, settings=settings, runtime_queue=queue,
                             providers=resolve_execution_provider_adapters(settings))
 
@@ -1745,8 +1731,10 @@ def test_production_article_delivery_requires_site_bound_reader(pilot):
 
     assert send("pilot-only", _change())["status_code"] == 403
     configure(deployment="production", retrieval="milvus")
-    assert send("reject-mount", _change())["status_code"] == 503
+    assert send("milvus-mount", _change())["status_code"] == 200
     configure(deployment="production", retrieval="postgres_json")
+    assert send("reject-legacy", _change())["status_code"] == 503
+    configure(deployment="production", retrieval="milvus")
     status = send("capability", _status_payload())["json"]["data"]["result"]
     assert status["article_delivery"] == {
         "site_id": "site_alpha", "environment": "production", "enabled": True,

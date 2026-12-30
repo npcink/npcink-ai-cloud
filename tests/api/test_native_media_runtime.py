@@ -477,6 +477,7 @@ def _customer_media(media, *, search=True):
 
     client, url, sent, _ = media
     client.app.state.services.settings.environment = "production"
+    client.app.state.services.settings.site_knowledge_vector_backend = "zilliz_cloud"
     # Existing development pins never grant production access.
     assert _execute(client, body("index"), idempotency_key="dev")["status_code"] == 403
     with get_session(url) as db:
