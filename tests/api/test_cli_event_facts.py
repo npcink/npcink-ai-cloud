@@ -176,7 +176,7 @@ def test_knowledge_recorded_units_and_search_outcomes(facts: Facts) -> None:
                     session=session,
                     run=run,
                     input_payload=payload,
-                    result_json={"results": results},
+                    result_json={"status": "ready", "results": results},
                     execution_started_at=start,
                     settings=settings,
                 )
