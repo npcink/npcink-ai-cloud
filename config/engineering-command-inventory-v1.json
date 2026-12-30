@@ -94,7 +94,8 @@
         "test:contract": "Run Cloud contract tests in local Docker.",
         "test:api": "Run Cloud API tests in local Docker.",
         "test:domain": "Run Cloud domain tests in local Docker.",
-        "check:fast": "Run the default contract and domain integration gate."
+        "check:fast": "Run the default contract and domain integration gate.",
+        "check:vector-fast": "Run focused vector/native Site Knowledge tests and Ruff checks for internal development feedback."
       }
     },
     {

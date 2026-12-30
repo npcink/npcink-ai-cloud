@@ -113,6 +113,7 @@
     "smoke:prod-python-extras": "bash scripts/production-python-extras-smoke.sh",
     "scaffold:route": "node scripts/scaffold-cloud-route.js",
     "scaffold:portal-route": "node scripts/scaffold-cloud-portal-route.js",
-    "scaffold:frontend-handoff": "node scripts/scaffold-cloud-frontend-handoff.js"
+    "scaffold:frontend-handoff": "node scripts/scaffold-cloud-frontend-handoff.js",
+    "check:vector-fast": "bash scripts/check-vector-fast.sh"
   }
 }

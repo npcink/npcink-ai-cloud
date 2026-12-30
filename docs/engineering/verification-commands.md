@@ -22,6 +22,17 @@ and `config/engineering-command-inventory-v1.json`. Do not invent aliases.
 
 一次连贯变更集中验证，不逐项叠加整套流程。相同版本已有可信结果时，不为凑数在本地复制 CI；不同环境、真实数据和人工验收不能互相代替。前端细则见 [PC 选择检查](../frontend-pc-scope-and-selective-verification-v1.md)。保留快速单测和真实缺陷回归。新增长期检查须说明能捕获什么、为何现有检查不足；移除前核实替代覆盖。优化慢路径先看实际步骤耗时，再考虑缓存或并行，不新建测试平台。不得绕过 required checks 或生产门禁。
 
+### Vector-fast lane boundary
+
+`pnpm run check:vector-fast` is a narrow, reproducible internal-development
+feedback lane for the vector/native Site Knowledge seam. It covers the focused
+article, media, runtime, metrics, backend, and native Zilliz tests listed in
+`scripts/check-vector-fast.sh`, plus Ruff on the touched vector files. It is
+not a required-backend replacement, does not authorize deployment or external
+provider calls, and does not replace full coverage of high-risk
+`app/core/config.py` or `app/domain/runtime/service.py` changes. The existing
+full backend shards remain the release/merge gate.
+
 ## 模型开发验证：联通与效果分开
 
 - 分支逻辑、权限、费用和错误路径先用离线测试。需要证明真实文本推理时，获准后用 [119 隔离验证](../119-ollama-smoke.md)；不要为了联通调用付费模型。小模型不承担效果验收，任务完成度另用获授权的目标模型和真实工作流验证。
@@ -47,6 +58,7 @@ Implementation: `scripts/check_changed.py` (also uses
 | Intent | Command | Notes |
 | --- | --- | --- |
 | Fast contract + domain | `pnpm run check:fast` | Docker compose `test:contract` + `test:domain` |
+| Vector/native Site Knowledge fast lane | `pnpm run check:vector-fast` | Internal-development feedback only: focused vector/native tests plus Ruff. It does not replace the required full backend gate or high-risk `app/core/config.py` / runtime-service coverage. |
 | API / perimeter | `pnpm run check:seam` | `test:api` then `check:perimeter` |
 | Perimeter only | `pnpm run check:perimeter` | `make perimeter` |
 | Anti-drift | `pnpm run check:anti-drift` | Node scripts under `scripts/` |
