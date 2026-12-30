@@ -13,6 +13,7 @@ from app.core.models import (
     ProviderConnection,
     RunRecord,
     ServiceSetting,
+    SiteKnowledgeIndexJobMetric,
     SiteKnowledgeSearchMetric,
     UsageMeterEvent,
 )
@@ -249,6 +250,22 @@ def test_signed_article_vl(pilot, mode):
     result = worker.process_next_queued_run(timeout_seconds=0)
     if mode != "success":
         assert result["status"] == "failed" and not sent
+        with get_session(url) as session:
+            metric = session.scalar(
+                select(SiteKnowledgeIndexJobMetric).where(
+                    SiteKnowledgeIndexJobMetric.run_id == result["run_id"]
+                )
+            )
+            assert metric is not None
+            assert metric.status == "failed"
+            if mode in {"revoked", "price", "rotation", "regrant", "incremental_disabled"}:
+                assert metric.embedding_provider == "unknown"
+                assert metric.embedding_model == "unknown"
+                assert metric.embedding_dimensions == 0
+            else:
+                assert metric.embedding_provider == "siliconflow"
+                assert metric.embedding_model == VL_MODEL
+                assert metric.embedding_dimensions == 4096
         return
     assert result["status"] == "succeeded", result
     before = len(sent)

@@ -3237,7 +3237,15 @@ class RuntimeService:
             repository.session.flush()
             repository.session.commit()
 
-        metric_settings = self.settings
+        # No provider/model is resolved before admission and budget checks pass.
+        # Keep that distinction explicit instead of leaking the process default into
+        # a failed metric row.
+        metric_settings = self.settings.model_copy(update={
+            "site_knowledge_embedding_provider": "unknown",
+            "site_knowledge_embedding_model": "unknown",
+            "site_knowledge_embedding_dimensions": 0,
+            "site_knowledge_vector_backend": "unknown",
+        })
         try:
             article_policy = run.policy_json or {}
             change = is_sync and "index_surface" in payload
@@ -3267,15 +3275,6 @@ class RuntimeService:
                         article_grant=vl, article_settings=self.settings,
                     ),
                 )
-            site_knowledge = self._site_knowledge_for_run(
-                run,
-                repository=repository,
-                progress_callback=record_progress if is_sync and not remote else None,
-                remote_execution=executor if remote else None,
-                change_index=target if change else "",
-                account_limits=account_limits,
-            )
-            metric_settings = site_knowledge.settings
             if ARTICLE_SPACE in article_policy:
                 withdrawing = change and bool(payload["withdrawn_post_ids"])
                 if (vl is None or not vl.allows_surface(
@@ -3288,6 +3287,15 @@ class RuntimeService:
                     raise SiteKnowledgeBackendError(
                         "provider.budget_configuration_missing", "Article embedding grant changed"
                     )
+            site_knowledge = self._site_knowledge_for_run(
+                run,
+                repository=repository,
+                progress_callback=record_progress if is_sync and not remote else None,
+                remote_execution=executor if remote else None,
+                change_index=target if change else "",
+                account_limits=account_limits,
+            )
+            metric_settings = site_knowledge.settings
             result_json = site_knowledge.execute(
                 site_id=target,
                 ability_name=run.ability_name,
