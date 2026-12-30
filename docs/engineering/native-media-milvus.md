@@ -91,3 +91,11 @@ Authority: [运行决策](runtime-simplification.md)；仅记录迁移依据与�
 `app.ops.native_zilliz.stage` 仅供获准的生产部署宿主调用，需明确 HTTPS 根地址、数据库、文章和图片两份不同令牌（不得经命令行参数、日志、WP 或开发草稿传入）。一笔事务保存到 `native_zilliz_production_v1`，禁用、staged，重新保存会替换两份密文。既有密钥轮换核验识别两份当前密文。另获准后 `verify` 要求再次指定相同目标和单项 `article` 或 `media`，仅解密对应绑定，复用既有集合常量和后端。不接收集合覆盖，不修改数据库，不作为运行授权。不同令牌不能证明云端角色已正确分权。
 
 模拟 SDK + SQLite：保存 0 次外发，单项正常核验各建 1 个客户端、检查 1 个预置集合的必要字段、向量维度及 COSINE 索引后关闭；缺失、异常或不兼容均失败，无搜索、建库、模型派发、重试或激活。错目标、串用密文、开发环境保存均无 SDK 调用。后端、原生开发挂载、草稿、密钥轮换等 41 项通过；Ruff 和三文件 mypy（跳过依赖）通过。未接入正式读写；未验证真实 SDK、权限、生产连接、数据迁移与人工验收。若存在仓外依赖自动建库的使用方，必须先预置再发布。
+
+### 119 Docker Milvus 真实开发回归（2026-12-30）
+
+经指纹确认后，只读核对 `npcink-article-milvus-dev-milvus-1`：容器 healthy，文章集合 `native_articles_qwen3_vl_4096_v1` 与媒体集合 `native_media_qwen3_vl_4096_v1` 均存在，schema 可读，4096 维、COSINE、FLAT、索引 Finished。Cloud API 与 Milvus 位于同一隔离网络，未启动、切换或清理容器。
+
+首次使用 Cloud 已挂载的最小身份真实测试时，`native_article_rw` 缺少文章集合 Query 权限；`native_media_rw` 已有对应 Query。经明确授权，只给 `native_article_rw` 的现有角色补文章集合 Query，不使用 root 替代，不改生产 Zilliz。变更后，文章运行身份真实通过空检索；唯一临时 `probe_lifecycle_<uuid>` 站点完成 3 块 upsert、缩短到 1 块的尾部删除、显式撤回、重新写入和 source 删除，最后清理为空。文章与图片运行身份均通过空检索。未触碰现有业务站点数据，未产生模型调用或付费请求。
+
+这证明开发 Milvus 的 PyMilvus 访问、最小数据权限和文章生命周期实现可在真实容器中工作；不证明生产 Zilliz 的网络、RBAC、集合数据或生产切换。生产仍需独立核验。
