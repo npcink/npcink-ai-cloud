@@ -2,6 +2,15 @@
 
 Status: current
 Owner: Cloud provider configuration
+Authority: self; referenced by `AGENTS.md`.
+
+### 2026-12-30｜托管智能体签名 HTTP 证据（仅测试候选）
+
+这份变更只保存联合测试，不启用供应商或路由。原候选基线 Cloud `b89b4cb9`、Addon `a3b5b23`、Toolbox `d7b3fabb` 含各仓未提交差异，Toolkit `a66114f`。复用 P7.3–P7.7 的隔离执行和 120 项定向结果，不把旧结果计作本分支通过。仅在含 Cloud 托管运行时、`test_managed_agent`、`test_managed_agent_account`、`test_zhipu_managed` 测试依赖及插件候选的检出中，把 `PILOT_ADDON`、`PILOT_TOOLBOX`、`PILOT_TOOLKIT` 指向可信本机目录，运行 `python -m pytest -q tests/api/test_managed_agent_shared.py -k loopback`。缺省不执行跨仓测试，显式启用但缺依赖应失败。
+
+原候选两例通过：WordPress HTTP 替身经回环端口向 Cloud 应用直发签名请求，智谱仅模拟。正常 7 次托管和 1 次检索 POST 均 200，检索、批读各一次。按同站幂等键、各自 trace 和检索回执核对两条运行，重复结算后检索 −1、任务 −20 测试积分各一次。紧停只发 1 次 POST，403 后无会话、运行、正文、预占、计量或积分流水。单任务关联由测试请求序列提供，不证明并发持久关联。
+
+尚未证明普通安装的原生 HTTP、真实智谱费用或 WordPress 审核采用及最终保存。保留现有宿主、授权拦截和在途回执；正式替代闭环及消费者核销前不移除。回退只撤本次测试和说明，不涉及运行数据。
 
 **2026-12-28｜共享账户的 WordPress 投递策略（本地候选）。** 目录管理员按当前账户核对 Qwen/Qwen3-VL-Embedding-8B 的 4096 维单文本，或图片与查询能力，以及对应人民币每百万 token 报价。必须已有独立验证记录并提供数字编号；无证据保持关闭。系统只校验编号格式，不查询外部记录、不自动探测，不凭通用账户或生图成功断言可用。策略中的探测版本代表操作人声明；编号留在 `site_knowledge.delivery.save` 审计，运行报价使用独立版本。账户、预算、策略变化要求重读。不恢复独立供应商槽或重建入口。见[投递开关](site-knowledge-budget-plan.md)。
 
