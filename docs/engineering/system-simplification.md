@@ -27,9 +27,14 @@ Authority: self（简化流程与停止条件）；产品范围见 [Phase 1](pha
 
 ## 第七轨道：六项开发工作的清理候选（2026-12-30，待审）
 
-**本节是候选快照，不是移除授权、已提交的移除归档或上线记录。** Cloud 本地 `master` 为 `5e8d6fac`，对照本地 `origin/master` 快照 `016313fb`；下文默认值按后者描述。只核对源码、归档和部分跨仓引用，未证明线上使用频率、PR 最新状态或替代完成。执行前由各轨道重新核对合并版本、交付包及实际消费者。后续决策回填原专项记录，不恢复全仓轮扫。
+**本节是候选快照，不是移除授权、已提交的移除归档或上线记录。** 2026-12-30 复核 GitHub Cloud `master`（`aed774bc`）与相关 PR；下列为当时的源码及评审记录，不代表部署、生产使用或人工验收。执行前重新核对合并版本、交付包及实际消费者。后续决策回填原专项记录，不恢复全仓轮扫。
 
-**交接顺序**：模型分层、Toolbox #559 的工具范围、信息查询和 CLI 字段可并行核对。先等 Cloud #1676 的向量变更通过必要 CI 并合并，再联合核对检索、派发和 CLI 证据；托管 Agent 用同一任务补正式 HTTP、账本与 WordPress 采用证据。只有依赖已满足的具体实现才能单独提请归档。每行末列对应下方命令；命令只检查部分证据，不能替代该行场景。
+**交接顺序与缺口**（各行末列对应下方命令，不能替代场景验证）：
+
+1. **C2 进入观察期。** Toolbox #559（`f380824e`）已合并，给本地和 Workspace 共用的公开文章搜索补充有界输出描述，不授予 MCP 执行权。保留现有工具与授权，不扩建平台；未验证真实 MCP 客户端。仅有可复现的客户端不兼容、任务失败或消费者变化时重开。
+2. **C5 先等向量主线。** Cloud #1676（`5cacf837`）尚未合并，后端检查未通过。主线默认仍是 `postgres_json`；候选已改默认值和文章检索实现，不等于媒体、迁移或恢复依赖已退出。合并且目标环境生效后，分别核对文章与媒体生命周期、实际派发和费用，不能用开发 Milvus 代替生产证明。
+3. **C6 等 C5 后联合核对。** Cloud #1677（`aed774bc`）合入的是同站不同运行的 CLI 归因回归和[逐任务对照要求](admin-cli-read-coverage-v1.md)，不是整页替代。索引和搜索按各自 `run_id` 关联，`unknown` 或投影 `null` 不能证明零调用。未核对同窗口真实样本、重放计量、独有操作及 PC 异常发现前保留 Web。
+4. **C4 保留临时宿主与授权拦截。** Cloud 草稿 #1679（`1c019ab0`）与 Addon #462（`9cd2b77c`）提供配套测试。按 Cloud PR 记录，仅原候选运行时配模拟智谱的签名 HTTP 回环通过两例，包含账本关联与紧停拒绝；独立检出缺配套依赖时跳过不算通过。仍缺普通安装的正式 HTTP、并发跨运行持久关联、真实费用核对及 WordPress 审核采用和保存证据。先复用既有回执，不为取证触发付费。
 
 ### 保留：仍有独立用途或消费者
 
@@ -73,7 +78,7 @@ Authority: self（简化流程与停止条件）；产品范围见 [Phase 1](pha
 
 ### 核验命令与归档交接
 
-从 Cloud 根目录按行选用，不是要求重跑整套验证。`git grep` 只定位已跟踪引用，退出码 1 表示无匹配，其他错误不能当作无调用方。I、W 需对应兄弟仓；A 只在含该测试的托管候选检出执行。测试需已准备的隔离环境；以下是后续核验入口，不是本次执行回执。
+从 Cloud 根目录按行选用，不是要求重跑整套验证。`git grep` 只定位已跟踪引用，退出码 1 表示无匹配，其他错误不能当作无调用方。I、W 需对应兄弟仓；A 仅适用于已备齐配套测试、PHP curl 和三个 PILOT 路径的原托管候选环境。测试需已准备的隔离环境；以下是后续核验入口，不是本次执行回执。
 
 ```bash
 # H 历史退役范围
@@ -91,7 +96,7 @@ uv run pytest -q tests/domain/test_model_capability_budget.py tests/domain/test_
 # B 权益和账本
 uv run pytest -q tests/api/test_entitlement_routes.py tests/domain/test_commercial_credit_ledger_queries.py
 # A 仅托管候选，模拟供应商；不能替代正式环境验收
-uv run pytest -q tests/api/test_managed_agent.py
+uv run pytest -q tests/api/test_managed_agent_shared.py -k loopback
 # K 后端引用及生命周期
 git grep -nE 'postgres_json|embedding_json|zilliz_cloud' -- app
 uv run pytest -q tests/domain/test_site_knowledge_backends.py tests/domain/test_site_knowledge_typed_source_lifecycle.py tests/domain/test_site_knowledge_refresh_safety.py
