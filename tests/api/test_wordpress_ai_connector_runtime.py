@@ -6678,3 +6678,93 @@ def test_workspace_readonly_rejects_invalid_batch_without_payload(
     )
     assert not decision.accepted and decision.output == {}
     assert decision.error_code == "provider.workspace_tool_" + reason
+
+
+def test_workspace_identifier_family_is_bounded_and_not_an_ability_dispatcher() -> None:
+    name = "wpab__npcink-workspace__public-identifiers"
+    choices = ["fixture:scope=public", "another:include_builtin=false"]
+    schema: dict[str, Any] = {
+        "type": "object",
+        "required": ["selection"],
+        "additionalProperties": False,
+        "properties": {"selection": {"type": "string", "enum": choices}},
+    }
+    tool = {
+        "name": name,
+        "parameters": schema,
+        "description": "Public identifiers",
+        "annotations": {"readonly": True, "destructive": False, "open_world": False},
+    }
+    call: dict[str, Any] = {
+        "type": "function_call",
+        "id": "a",
+        "name": name,
+        "arguments": {"selection": choices[1]},
+    }
+    result: dict[str, Any] = {
+        "ability": "npcink-workspace/public-identifiers",
+        "status": "success",
+        "data": {"names": ["book"], "truncated": False},
+    }
+    response = {
+        "type": "function_response",
+        "id": "a",
+        "name": name,
+        "response": {"wp_tool_result": result},
+    }
+    contract = {
+        "contract_version": "wordpress_operation.v1",
+        "task": "workspace_readonly",
+        "request": {
+            "tools": [tool],
+            "messages": [
+                {"role": "user", "parts": [{"type": "text", "text": "Which types?"}]},
+                {"role": "model", "parts": [call]},
+                {"role": "user", "parts": [response]},
+            ],
+        },
+    }
+    for names, truncated in [([], False), (["book"], True), (["book"], False)]:
+        result["data"] = {"names": names, "truncated": truncated}
+        validated = validate_wordpress_operation_contract(contract)
+        payload = WordPressOperationRuntime().build_provider_input(
+            {"operation_contract": validated}
+        )
+        assert payload["tools"][0]["function"]["parameters"] == schema
+    first = {
+        "type": "function", "id": "b",
+        "function": {"name": name, "arguments": json.dumps({"selection": choices[0]})},
+    }
+    for arguments in [call["arguments"], {}, {"selection": "other:scope=public"},
+                      {"selection": choices[0], "raw": True}, {"selection": []}]:
+        second = {
+            "type": "function", "id": "c",
+            "function": {"name": name, "arguments": json.dumps(arguments)},
+        }
+        decision = WordPressOperationRuntime().prepare_provider_output(
+            input_payload=payload,
+            provider_output={"tool_calls": [first, second], "output_text": "partial"},
+        )
+        if arguments == call["arguments"]:
+            assert decision.accepted and len(decision.output["function_calls"]) == 2
+        else:
+            assert not decision.accepted and decision.output == {}
+            assert decision.error_code == "provider.workspace_tool_arguments_shape"
+    for target, key, invalid in [
+        (schema, "additionalProperties", True),
+        (schema["properties"]["selection"], "enum", ["arbitrary/ability"]),
+        (schema["properties"]["selection"], "enum", ["x:y=z"] * 21),
+        (tool, "name", "wpab__npcink-workspace__another"),
+        (call, "arguments", {"selection": "unknown:scope=public"}),
+        (call, "arguments", {"selection": choices[0], "raw": True}),
+        (result, "ability", "other/tool"),
+        (result, "data", {"names": ["private@example.test"], "truncated": False}),
+        (result, "data", {"names": ["book"] * 21, "truncated": True}),
+        (result, "data", {"names": [], "truncated": 0}),
+        (result, "data", {"names": [], "truncated": False, "debug": "private"}),
+    ]:
+        original = target[key]
+        target[key] = invalid
+        with pytest.raises(WordPressOperationContractViolation):
+            validate_wordpress_operation_contract(contract)
+        target[key] = original

@@ -74,8 +74,10 @@ WP_AI_CONNECTOR_ALLOWED_TASKS = frozenset(
     }
 )
 EDITORIAL_REVIEW_TYPES = frozenset({"readability", "grammar", "accessibility"})
+WORKSPACE_IDENTIFIERS = "wpab__npcink-workspace__public-identifiers"
 WORKSPACE_ALLOWED_TOOLS = frozenset(
     {
+        WORKSPACE_IDENTIFIERS,
         "wpab__ai__search-content",
         "wpab__ai__read-content-bodies",
         "wpab__ai__get-site-info",
@@ -217,6 +219,65 @@ class WordPressOperationContractViolation(ValueError):
         self.message = message
 
 
+def workspace_identifier_choices(schema: dict[str, Any]) -> set[str]:
+    props = schema.get("properties")
+    rule = props.get("selection") if isinstance(props, dict) else None
+    options = rule.get("enum") if isinstance(rule, dict) else None
+    if (
+        not isinstance(options, list)
+        or not 1 <= len(options) <= 20
+        or not all(
+            isinstance(option, str)
+            and re.fullmatch(r"[a-z0-9_-]{1,48}:[a-z0-9_-]{1,32}=[a-z0-9_-]{1,32}", option)
+            for option in options
+        )
+        or len(set(options)) != len(options)
+        or schema.get("additionalProperties") is not False
+        or schema != {
+            "type": "object",
+            "properties": {"selection": {"type": "string", "enum": options}},
+            "required": ["selection"],
+            "additionalProperties": False,
+        }
+    ):
+        raise WordPressOperationContractViolation(
+            "wordpress_operation.workspace_tool_invalid", "Invalid identifier choices"
+        )
+    return set(options)
+
+
+def valid_identifier_arguments(args: dict[str, Any], choices: set[str]) -> bool:
+    return (
+        set(args) == {"selection"}
+        and isinstance(args["selection"], str)
+        and args["selection"] in choices
+    )
+
+
+def _valid_identifier_response(response: dict[str, Any]) -> bool:
+    result = response.get("wp_tool_result")
+    if (
+        set(response) != {"wp_tool_result"}
+        or not isinstance(result, dict)
+        or set(result) != {"ability", "status", "data"}
+        or result["ability"] != "npcink-workspace/public-identifiers"
+        or result["status"] != "success"
+    ):
+        return False
+    data = result["data"]
+    return (
+        isinstance(data, dict)
+        and set(data) == {"names", "truncated"}
+        and isinstance(data["truncated"], bool)
+        and isinstance(data["names"], list)
+        and len(data["names"]) <= 20
+        and all(
+            isinstance(item, str) and re.fullmatch(r"[a-z0-9_-]{1,32}", item)
+            for item in data["names"]
+        )
+    )
+
+
 def validate_wordpress_operation_contract(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise WordPressOperationContractViolation(
@@ -295,6 +356,7 @@ def validate_wordpress_operation_contract(value: Any) -> dict[str, Any]:
                 "wordpress_operation.workspace_request_invalid",
                 "Workspace max_tokens is outside the limit",
             )
+        identifier_choices: set[str] = set()
         declared_tools = set()
         for tool in request["tools"]:
             if (
@@ -333,6 +395,8 @@ def validate_wordpress_operation_contract(value: Any) -> dict[str, Any]:
                     "wordpress_operation.workspace_tool_invalid",
                     "Workspace tool annotations are invalid",
                 )
+            if name == WORKSPACE_IDENTIFIERS:
+                identifier_choices = workspace_identifier_choices(tool["parameters"])
             declared_tools.add(name)
         pending: dict[str, str] = {}
         seen_call_ids: set[str] = set()
@@ -385,6 +449,13 @@ def validate_wordpress_operation_contract(value: Any) -> dict[str, Any]:
                             "wordpress_operation.workspace_call_invalid",
                             "Workspace function call is invalid",
                         )
+                    if name == WORKSPACE_IDENTIFIERS and not valid_identifier_arguments(
+                        part["arguments"], identifier_choices
+                    ):
+                        raise WordPressOperationContractViolation(
+                            "wordpress_operation.workspace_call_invalid",
+                            "Identifier selection was not declared",
+                        )
                     if len(pending) >= 2:
                         raise WordPressOperationContractViolation(
                             "wordpress_operation.workspace_call_invalid",
@@ -400,6 +471,10 @@ def validate_wordpress_operation_contract(value: Any) -> dict[str, Any]:
                         or call_id not in pending
                         or pending.get(call_id) != name
                         or not isinstance(part.get("response"), dict)
+                        or (
+                            name == WORKSPACE_IDENTIFIERS
+                            and not _valid_identifier_response(part["response"])
+                        )
                     ):
                         raise WordPressOperationContractViolation(
                             "wordpress_operation.workspace_response_invalid",
