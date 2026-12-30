@@ -99,5 +99,3 @@ Authority: [运行决策](runtime-simplification.md)；仅记录迁移依据与�
 首次使用 Cloud 已挂载的最小身份真实测试时，`native_article_rw` 缺少文章集合 Query 权限；`native_media_rw` 已有对应 Query。经明确授权，只给 `native_article_rw` 的现有角色补文章集合 Query，不使用 root 替代，不改生产 Zilliz。变更后，文章运行身份真实通过空检索；唯一临时 `probe_lifecycle_<uuid>` 站点完成 3 块 upsert、缩短到 1 块的尾部删除、显式撤回、重新写入和 source 删除，最后清理为空。文章与图片运行身份均通过空检索。未触碰现有业务站点数据，未产生模型调用或付费请求。
 
 这证明开发 Milvus 的 PyMilvus 访问、最小数据权限和文章生命周期实现可在真实容器中工作；不证明生产 Zilliz 的网络、RBAC、集合数据或生产切换。生产仍需独立核验。
-
-同一回归随后使用 `media_runtime` 在 `native_media_qwen3_vl_4096_v1` 完成多来源真实测试：3 个媒体来源写入、单来源更新、单来源撤回、重新写入和逐项清理，最终查询为空。图片运行身份未扩大权限，未触碰已有媒体数据。
