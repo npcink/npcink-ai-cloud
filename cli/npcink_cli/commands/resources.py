@@ -16,6 +16,7 @@ SPECS = tuple(
     for name, summary in (
         ("providers", "Connection states, selected models, budget keys and source prices"),
         ("models", "Hosted catalog instances, fresh capability evidence, prices and blocks"),
+        ("bindings", "Global embedding and rerank settings vs native contracts; not site grants"),
         ("profiles", "Configured and effective candidate order, blocks and binding revision"),
     )
 )

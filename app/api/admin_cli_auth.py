@@ -398,7 +398,9 @@ def authorize_admin_cli_readonly_request(
             path=request.url.path,
             trace_id=trace_id,
             payload=(
-                {"dataset": dataset} if dataset in {"models", "providers", "profiles"} else None
+                {"dataset": dataset}
+                if dataset in {"models", "providers", "profiles", "bindings"}
+                else None
             ),
         )
 

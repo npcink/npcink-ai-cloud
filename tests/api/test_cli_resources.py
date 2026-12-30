@@ -93,10 +93,21 @@ def test_configuration_not_dispatch(tmp_path: Path, capsys):
         assert text["text_price_cny"]["rates"]["price_input"] is not None
         profiles = {r["profile_id"]: r for r in read("profiles")}
         assert profiles["vision.ai"]["source_profile_id"] == "wp-ai.short-text"
-        assert transport.calls == 3
+        embedding, rank = read("bindings")
+        assert embedding["global_runtime"]["model_id"] == "deterministic-v1"
+        assert embedding["native_contract"]["model_id"] == "Qwen/Qwen3-VL-Embedding-8B"
+        assert rank["global_runtime"] == {
+            "source": "disabled",
+            "provider_id": None,
+            "model_id": None,
+        }
+        assert rank["native_contract"]["model_id"] == "Qwen/Qwen3-Reranker-0.6B"
+        assert embedding["site_binding"] == rank["site_binding"] == "not_inspected"
+        assert transport.calls == 4
         with get_session(db) as session:
             audit = session.scalars(select(ServiceAuditEvent).where(ServiceAuditEvent.path == PATH))
             assert sorted(a.payload_json["dataset"] for a in audit) == [
+                "bindings",
                 "models",
                 "profiles",
                 "providers",
@@ -124,6 +135,7 @@ def test_configuration_not_dispatch(tmp_path: Path, capsys):
             "",
             "dataset=providers&raw=1",
             "dataset=accounts",
+            "dataset=bindings&site_id=alpha",
             "dataset=models&dataset=models",
         ):
             assert client.get(f"{PATH}?{query}", headers=headers).status_code == 422
@@ -161,4 +173,76 @@ def test_explicit_zero_price_not_missing(tmp_path: Path):
         assert row["source_prices"][0]["amount"] is None
     finally:
         client.close()
+        dispose_engine(db)
+
+
+def test_bindings_reloads_connections_without_changing_runtime(tmp_path: Path):
+    from app.core.secrets import encrypt_provider_connection_secret
+
+    db, client, provider = _build_client(tmp_path)
+    try:
+        settings = client.app.state.services.settings
+        url = PATH + "?dataset=bindings"
+        plain = issue_admin_cli_token(
+            database_url=db, created_by="fixture", ttl_seconds=300, max_active=2
+        )
+        assert (
+            client.get(url, headers={"Authorization": "Bearer " + plain["token"]}).status_code
+            == 403
+        )
+        headers = {"Authorization": "Bearer " + _token(db)}
+        with get_session(db) as session:
+            session.add(
+                ProviderConnection(
+                    connection_id="sf_rank",
+                    provider_type="rerank_provider",
+                    display_name="not-visible",
+                    enabled=True,
+                    status="ready",
+                    base_url="https://api.siliconflow.cn/v1",
+                    secret_ciphertext=encrypt_provider_connection_secret(
+                        "fixture-only", settings=settings
+                    ),
+                    config_json={
+                        "provider_id": "siliconflow",
+                        "model_id": "Qwen/Qwen3-Reranker-0.6B",
+                        "capability_ids": ["site_knowledge_rerank"],
+                        "runtime_profile_ids": ["site-knowledge.rerank"],
+                    },
+                )
+            )
+            session.commit()
+        result = client.get(url, headers=headers)
+        assert result.status_code == 200
+        assert "not-visible" not in result.text and "fixture-only" not in result.text
+        rank = result.json()["data"]["items"][1]
+        assert rank["global_runtime"] == {
+            "provider_id": "siliconflow",
+            "model_id": "Qwen/Qwen3-Reranker-0.6B",
+            "source": "connection",
+        }
+        assert settings.site_knowledge_rerank_provider == "disabled"
+        with get_session(db) as session:
+            session.get_one(ProviderConnection, "sf_rank").enabled = False
+            session.commit()
+        rank = client.get(url, headers=headers).json()["data"]["items"][1]
+        assert rank["global_runtime"]["source"] == "disabled"
+        assert not provider.requests
+    finally:
+        client.close()
+        dispose_engine(db)
+
+
+def test_binding_query_error_is_not_a_default():
+    import pytest
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.core.config import Settings
+    from app.domain.observability.cli_resources import knowledge_bindings
+
+    db = "sqlite+pysqlite:///:memory:"
+    try:
+        with pytest.raises(SQLAlchemyError):
+            knowledge_bindings(Settings(_env_file=None, environment="test", database_url=db))
+    finally:
         dispose_engine(db)
