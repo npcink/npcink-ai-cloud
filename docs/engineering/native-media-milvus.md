@@ -99,3 +99,15 @@ Authority: [运行决策](runtime-simplification.md)；仅记录迁移依据与�
 首次使用 Cloud 已挂载的最小身份真实测试时，`native_article_rw` 缺少文章集合 Query 权限；`native_media_rw` 已有对应 Query。经明确授权，只给 `native_article_rw` 的现有角色补文章集合 Query，不使用 root 替代，不改生产 Zilliz。变更后，文章运行身份真实通过空检索；唯一临时 `probe_lifecycle_<uuid>` 站点完成 3 块 upsert、缩短到 1 块的尾部删除、显式撤回、重新写入和 source 删除，最后清理为空。文章与图片运行身份均通过空检索。未触碰现有业务站点数据，未产生模型调用或付费请求。
 
 这证明开发 Milvus 的 PyMilvus 访问、最小数据权限和文章生命周期实现可在真实容器中工作；不证明生产 Zilliz 的网络、RBAC、集合数据或生产切换。生产仍需独立核验。
+
+### 2026-12-30｜生产媒体 SQL 召回与投影旁路（移除前归档）
+
+恢复点：`b94855ca`（#1676 合并树）。以下是该版本的代码路径，不是生产现场读数或切换回执。此前「原生向量检索收敛」中的媒体消费者仍在：选择 `zilliz_cloud` 不会改变下面两个按环境分支。只换读端会漏掉尚未投影的增量和撤回，只换写端则无法证明查询已使用新集合。
+
+- **查询**：`wordpress_native_media_v1` 经 `RuntimeService` 调用 `native_media.admit_media → dispatch_media → execute_media`，最终由 `media_result` 复核。生产将 `projection` 置空，跳过 `media_projection.ready`；`execute_media` 是 `search_sql` 的唯一业务调用方。后者从 `published_pixels` 取同站、清单摘要匹配的已发布像素向量，在进程内算余弦并调用 `_rank_media`，不传校正分数。拟改用 `ready → search`，按页强一致查询、核对来源和版本，再做全局排序。须对照无中心和有中心两种输入，不能假定两条路径排名相同。
+- **写入与撤回**：`dispatch_media` 的 `index` 经制品归属和 JPEG 摘要核验进入 `execute_media`，`withdraw` 单独进入 `withdraw_media`。两者都调用 `media_projection.commit_changes`，生产在 SQL 提交后直接返回，不登记待修复代次，也不执行 `_project`。第三个调用方 `media_host.reconcile` 仅供开发和测试，不是生产补漏入口。拟复用同一提交后投影机制；先让生产受管清单、空站初始化、增量及修复支持正式分权绑定，不能直接放开开发宿主或重建入口。
+- **保留**：仅拟退出 `search_sql` 和上述生产旁路。`published_pixels` 仍供 `delivery_status`、同步去重与查询前检查使用；`indexed` 只证明 SQL 已发布，不等于远端就绪。保留 `embedding_json`、授权代次、摘要校验、在途回执和费用事实。撤回先使 SQL 不可见，远端删除须另验；禁用或断连不得触发旧内容重新外发。
+
+**切换前验收**：沿用上文正式连接门槛，另验已激活的媒体身份能读写指定集合、不能访问文章集合。用同站同附件依次验证空站、增量先于首建、补漏、重复投递、换图、旧代次撤回、有效撤回及重新授权；夹入历史回执和投影中断，核对 SQL、远端摘要、待修复代次与健康状态。按 `run_id` 分开记录模型派发、计费、投影写删和分页请求次数：预检拒绝为零派发，修复不重新嵌入，派发后失败不盲重试。分清有效空结果与故障；验收 `test_native_media.py`、`test_media_projection.py` 及真实隔离集合后，再核销旧调用方。开发 Milvus 结果不能替代正式 Zilliz 权限与数据验收。
+
+**停止与恢复**：缺少已发布数据对照、存在未决回执或投影不一致时不切换；切换后发现越权、漏撤回或重复计费，先停受影响站点的投递和检索，保留撤回、SQL、集合及账本。经授权从恢复点核对并回退相关代码与配套配置，不自动切回 SQL、不清库。只有已复现的投影能力缺口且现有修复机制无法承接时，才重新评估旧召回路径。
