@@ -51,6 +51,21 @@ export function formatPortalErrorMessage(
   fallbackMessage: string
 ): string {
   if (error instanceof ApiError) {
+    const transportStatus = error.statusCode || error.responseStatusCode || 0;
+    const genericTransportError =
+      error.errorCode.startsWith('proxy.')
+      || [
+        'client.non_json_response',
+        'client.invalid_json_response',
+        'client.invalid_envelope',
+      ].includes(error.errorCode);
+    if (genericTransportError && [502, 503, 504].includes(transportStatus)) {
+      return t(
+        'error.portal_service_temporarily_unavailable',
+        undefined,
+        'Cloud service is temporarily unavailable. Try again shortly or contact support if it continues.'
+      );
+    }
     switch (error.errorCode) {
       case 'service.portal_registration_closed':
         return t('portal.register.closed', undefined, 'Internal testing is in progress. Registration is limited to approved email addresses. Existing users can still sign in.');
