@@ -850,7 +850,7 @@ jobs:
       - name: Run focused vector/native Site Knowledge checks
         run: |
           echo "Internal-development fast feedback only; this does not replace the required full backend gate." >> "${GITHUB_STEP_SUMMARY}"
-          pnpm run check:vector-fast
+          bash scripts/check-vector-fast.sh
 
   backend-pytest:
     needs: [classify, backend-scope]
