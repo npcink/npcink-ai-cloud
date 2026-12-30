@@ -138,15 +138,20 @@ def test_draft_is_not_a_runtime_provider(tmp_path: Path) -> None:
     with get_session(db) as session:
         assert not session.scalar(select(ProviderConnection))
     uri = "https://example.zillizcloud.com"
-    for change in (
-        {"environment": "production"},
-        {"site_knowledge_vector_backend": "zilliz_cloud"},
-    ):
-        with pytest.raises(SiteKnowledgeVectorProfileAdminError) as error:
-            SiteKnowledgeVectorProfileAdminService(
-                db, settings.model_copy(update=change)
-            ).save_article_draft(uri, "mock")
-        assert error.value.status_code == 409
+    with pytest.raises(SiteKnowledgeVectorProfileAdminError) as error:
+        SiteKnowledgeVectorProfileAdminService(
+            db, settings.model_copy(update={"environment": "production"})
+        ).save_article_draft(uri, "mock")
+    assert error.value.status_code == 409
+
+    # A development Zilliz backend may keep an inactive draft for the future
+    # production connection, but the draft must not become runtime credentials.
+    draft_settings = settings.model_copy(update={"site_knowledge_vector_backend": "zilliz_cloud"})
+    SiteKnowledgeVectorProfileAdminService(db, draft_settings).save_article_draft(uri, "mock")
+    with get_session(db) as session:
+        draft = session.get(ServiceSetting, ARTICLE_DRAFT)
+        assert draft and not draft.enabled and draft.status == "draft"
+        assert not session.scalar(select(ProviderConnection))
     service = SiteKnowledgeVectorProfileAdminService(db, settings)
     before = settings.model_copy(deep=True)
     apply_provider_connection_runtime_settings(before)
