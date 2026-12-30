@@ -2671,7 +2671,7 @@ def test_zilliz_connection_failure_finishes_run_and_worker_processes_next_run(
     monkeypatch.setitem(
         sys.modules, "pymilvus", SimpleNamespace(DataType=object, MilvusClient=connect)
     )
-    monkeypatch.setattr(ZillizCloudSiteKnowledgeBackend, "_ensure_collection", lambda _self: None)
+    monkeypatch.setattr(ZillizCloudSiteKnowledgeBackend, "_require_collection", lambda _self: None)
     database_url, settings, queue, client = _build_client(tmp_path)
     first = _execute(client, _media_payload(), idempotency_key="zilliz-failure")
     second = _execute(
