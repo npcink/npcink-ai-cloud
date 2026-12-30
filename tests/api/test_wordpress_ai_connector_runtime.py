@@ -6731,6 +6731,25 @@ def test_workspace_identifier_family_is_bounded_and_not_an_ability_dispatcher() 
             {"operation_contract": validated}
         )
         assert payload["tools"][0]["function"]["parameters"] == schema
+    first = {
+        "type": "function", "id": "b",
+        "function": {"name": name, "arguments": json.dumps({"selection": choices[0]})},
+    }
+    for arguments in [call["arguments"], {}, {"selection": "other:scope=public"},
+                      {"selection": choices[0], "raw": True}, {"selection": []}]:
+        second = {
+            "type": "function", "id": "c",
+            "function": {"name": name, "arguments": json.dumps(arguments)},
+        }
+        decision = WordPressOperationRuntime().prepare_provider_output(
+            input_payload=payload,
+            provider_output={"tool_calls": [first, second], "output_text": "partial"},
+        )
+        if arguments == call["arguments"]:
+            assert decision.accepted and len(decision.output["function_calls"]) == 2
+        else:
+            assert not decision.accepted and decision.output == {}
+            assert decision.error_code == "provider.workspace_tool_arguments_shape"
     for target, key, invalid in [
         (schema, "additionalProperties", True),
         (schema["properties"]["selection"], "enum", ["arbitrary/ability"]),

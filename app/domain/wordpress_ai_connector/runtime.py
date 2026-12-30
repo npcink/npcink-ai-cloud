@@ -19,8 +19,12 @@ from app.domain.site_knowledge.contracts import (
 from app.domain.wordpress_ai_connector.contracts import (
     EDITORIAL_REVIEW_TYPES,
     WORDPRESS_OPERATION_CONTRACT,
+    WORKSPACE_IDENTIFIERS,
     WP_AI_STANDARD_TEXT_MAX_TOKENS,
+    WordPressOperationContractViolation,
     contains_inline_media_transport,
+    valid_identifier_arguments,
+    workspace_identifier_choices,
 )
 from app.domain.wordpress_ai_connector.grounded_context import (
     build_evidence_pack,
@@ -424,6 +428,7 @@ class WordPressOperationRuntime:
                         error_code="provider.workspace_tool_count_invalid",
                         error_message="Workspace returned too many tool calls",
                     )
+                identifier_choices: set[str] = set()
                 declared = set()
                 for tool in input_payload.get("tools", []):
                     if not isinstance(tool, dict):
@@ -432,6 +437,14 @@ class WordPressOperationRuntime:
                     name = function.get("name") if isinstance(function, dict) else tool.get("name")
                     if isinstance(name, str) and name:
                         declared |= {name}
+                    if name == WORKSPACE_IDENTIFIERS:
+                        declaration = function if isinstance(function, dict) else tool
+                        schema = declaration.get("parameters")
+                        if isinstance(schema, dict):
+                            try:
+                                identifier_choices = workspace_identifier_choices(schema)
+                            except WordPressOperationContractViolation:
+                                identifier_choices = set()
                 projected = []
                 seen_call_ids = {
                     call.get("id")
@@ -483,7 +496,10 @@ class WordPressOperationRuntime:
                             error_code="provider.workspace_tool_arguments_json",
                             error_message="Workspace tool arguments are invalid",
                         )
-                    if not isinstance(args, dict):
+                    if not isinstance(args, dict) or (
+                        function["name"] == WORKSPACE_IDENTIFIERS
+                        and not valid_identifier_arguments(args, identifier_choices)
+                    ):
                         return ProviderOutputDecision(
                             accepted=False,
                             output={},

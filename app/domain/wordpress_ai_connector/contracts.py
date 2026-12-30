@@ -219,7 +219,7 @@ class WordPressOperationContractViolation(ValueError):
         self.message = message
 
 
-def _identifier_choices(schema: dict[str, Any]) -> set[str]:
+def workspace_identifier_choices(schema: dict[str, Any]) -> set[str]:
     props = schema.get("properties")
     rule = props.get("selection") if isinstance(props, dict) else None
     options = rule.get("enum") if isinstance(rule, dict) else None
@@ -244,6 +244,14 @@ def _identifier_choices(schema: dict[str, Any]) -> set[str]:
             "wordpress_operation.workspace_tool_invalid", "Invalid identifier choices"
         )
     return set(options)
+
+
+def valid_identifier_arguments(args: dict[str, Any], choices: set[str]) -> bool:
+    return (
+        set(args) == {"selection"}
+        and isinstance(args["selection"], str)
+        and args["selection"] in choices
+    )
 
 
 def _valid_identifier_response(response: dict[str, Any]) -> bool:
@@ -388,7 +396,7 @@ def validate_wordpress_operation_contract(value: Any) -> dict[str, Any]:
                     "Workspace tool annotations are invalid",
                 )
             if name == WORKSPACE_IDENTIFIERS:
-                identifier_choices = _identifier_choices(tool["parameters"])
+                identifier_choices = workspace_identifier_choices(tool["parameters"])
             declared_tools.add(name)
         pending: dict[str, str] = {}
         seen_call_ids: set[str] = set()
@@ -441,17 +449,13 @@ def validate_wordpress_operation_contract(value: Any) -> dict[str, Any]:
                             "wordpress_operation.workspace_call_invalid",
                             "Workspace function call is invalid",
                         )
-                    if name == WORKSPACE_IDENTIFIERS:
-                        args = part["arguments"]
-                        if (
-                            set(args) != {"selection"}
-                            or not isinstance(args["selection"], str)
-                            or args["selection"] not in identifier_choices
-                        ):
-                            raise WordPressOperationContractViolation(
-                                "wordpress_operation.workspace_call_invalid",
-                                "Identifier selection was not declared",
-                            )
+                    if name == WORKSPACE_IDENTIFIERS and not valid_identifier_arguments(
+                        part["arguments"], identifier_choices
+                    ):
+                        raise WordPressOperationContractViolation(
+                            "wordpress_operation.workspace_call_invalid",
+                            "Identifier selection was not declared",
+                        )
                     if len(pending) >= 2:
                         raise WordPressOperationContractViolation(
                             "wordpress_operation.workspace_call_invalid",
