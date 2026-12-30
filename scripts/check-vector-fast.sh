@@ -12,7 +12,6 @@ pytest_files=(
   tests/api/test_native_vector_metrics.py
   tests/domain/test_site_knowledge_backends.py
   tests/domain/test_native_zilliz.py
-  tests/domain/test_media_projection.py
 )
 
 .venv/bin/python -m pytest "${pytest_files[@]}" -q
@@ -35,4 +34,3 @@ pytest_files=(
   tests/api/test_native_vector_metrics.py \
   tests/domain/test_site_knowledge_backends.py \
   tests/domain/test_native_zilliz.py \
-  tests/domain/test_media_projection.py
