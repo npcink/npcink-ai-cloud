@@ -27,14 +27,18 @@ Authority: self（简化流程与停止条件）；产品范围见 [Phase 1](pha
 
 ## 第七轨道：六项开发工作的清理候选（2026-12-30，待审）
 
-**本节是候选快照，不是移除授权、已提交的移除归档或上线记录。** 2026-12-30 复核 GitHub Cloud `master`（`f0320a00`）与相关 PR；下列为当时的源码及评审记录，不代表部署、生产使用或人工验收。执行前重新核对合并版本、交付包及实际消费者。后续决策回填原专项记录，不恢复全仓轮扫。
+**本节是候选快照，不是移除授权、已提交的移除归档或上线记录。** 2026-12-30 复核 GitHub Cloud `master`（`b94855ca`）与相关 PR；下列为当时的源码及评审记录，不代表部署、生产使用或人工验收。执行前重新核对合并版本、交付包及实际消费者。后续决策回填原专项记录，不恢复全仓轮扫。
 
 **交接顺序与缺口**（各行末列对应下方命令，不能替代场景验证）：
 
 1. **C2 进入观察期。** Toolbox #559（`f380824e`）已合并，给本地和 Workspace 共用的公开文章搜索补充有界输出描述，不授予 MCP 执行权。保留现有工具与授权，不扩建平台；未验证真实 MCP 客户端。仅有可复现的客户端不兼容、任务失败或消费者变化时重开。
-2. **C5 向量事务失败归因更正（#1676）。** `5cacf837` 的 [Cloud CI 三次尝试](https://github.com/npcink/npcink-ai-cloud/actions/runs/52683352730)中，分片 1 的 JUnit 均记录 `tests/domain/test_embedding_transactions.py::test_sql_refresh_is_published_only_after_all_segments[sqlite-backend]` 失败，并非 Connector 超时。`b10b3ed5` 修复 SQL 发布与作用域投影前的校验，[该版本 CI](https://github.com/npcink/npcink-ai-cloud/actions/runs/52714827178) 通过。同步主线后的 `09094fcd` [另跑 CI](https://github.com/npcink/npcink-ai-cloud/actions/runs/52717261724)，不沿用前一版本的通过结论。此次取证时尚未合并或部署。保留基线 `postgres_json` 兼容和旧执行路径；合并且目标环境生效后，分别核对文章与媒体生命周期、迁移和恢复依赖、实际派发及费用，不能用开发 Milvus 代替生产证明。
-3. **C6 等 C5 后联合核对。** Cloud #1677（`aed774bc`）合入的是同站不同运行的 CLI 归因回归和[逐任务对照要求](admin-cli-read-coverage-v1.md)，不是整页替代。索引和搜索按各自 `run_id` 关联，`unknown` 或投影 `null` 不能证明零调用。未核对同窗口真实样本、重放计量、独有操作及 PC 异常发现前保留 Web。
-4. **C4 受限测试与决策记录已合并，正式托管集成未验证。** Cloud #1679（`f0320a00`）和 Addon #462（`caa1736f`）只合入[签名 HTTP 回环测试与说明](provider-simplification.md)，不含托管运行时或插件执行入口。原候选用 WordPress HTTP 替身和模拟智谱通过两例，覆盖账本关联与紧停拒绝；默认跳过不算通过，显式启用但缺依赖应失败。仍缺普通安装的原生 HTTP、并发跨运行持久关联、真实费用核对及 WordPress 审核、采用和最终保存证据。正式替代闭环与消费者核销前，不得删除临时宿主、授权拦截、在途和交付回执或 WordPress 采用入口；不为取证触发付费。
+2. **C5 向量事务失败归因更正（#1676）。** `5cacf837` 的 [Cloud CI 三次尝试](https://github.com/npcink/npcink-ai-cloud/actions/runs/52683352730)中，分片 1 的 JUnit 均记录 `tests/domain/test_embedding_transactions.py::test_sql_refresh_is_published_only_after_all_segments[sqlite-backend]` 失败，并非 Connector 超时。`b10b3ed5` 修复 SQL 发布与作用域投影前的校验，[该版本 CI](https://github.com/npcink/npcink-ai-cloud/actions/runs/52714827178) 通过。`09094fcd` [同步后验证](https://github.com/npcink/npcink-ai-cloud/actions/runs/52717261724)通过，#1676 以相同文件树合入 `b94855ca`，[主线 CI](https://github.com/npcink/npcink-ai-cloud/actions/runs/52724597964) 通过。应用默认值已改为 `zilliz_cloud`，原生文章旧检索实现已退出。
+   - **生产切换另行决策。** [生产 Compose](../../docker-compose.prod.yml) 的 API、Worker 和 Ops Worker 在未指定后端时仍传入 `postgres_json`；[原生投影后端](../../app/domain/site_knowledge/backends.py) `native_backend()` 只接受开发和测试环境，拒绝生产。仅改默认值不能切换生产文章与媒体链路。这是源码边界，不是生产现场配置或部署回执。
+   - **待验证。** 本基线的 119 隔离 Milvus 仍需核对文章与媒体增量、首建、撤回、失败恢复、实际派发及费用。#1680 的向量快速检查仅作内部反馈，生产镜像门禁单独处理；不把候选命令列为主线入口，不替代完整 CI 或现场验证。
+3. **C6 待 119 同任务联合核对。** Cloud #1677（`aed774bc`）合入的是同站不同运行的 CLI 归因回归和[逐任务对照要求](admin-cli-read-coverage-v1.md)，不是整页替代。索引和搜索按各自 `run_id` 关联，`unknown` 或投影 `null` 不能证明零调用。未核对同窗口真实样本、重放计量、独有操作及 PC 异常发现前保留 Web。
+4. **C4 受限测试与决策记录已合并，正式托管集成未验证。** Cloud #1679（`f0320a00`）和 Addon #462（`caa1736f`）只合入[签名 HTTP 回环测试与说明](provider-simplification.md)，不含托管运行时或插件执行入口。原候选用 WordPress HTTP 替身和模拟智谱通过两例，覆盖账本关联与紧停拒绝；默认跳过不算通过，显式启用但缺依赖应失败。
+   - **G2 冻结组合仅验证离线回环。** Cloud `b94855ca` 上的智谱候选（应用文件与本地 `b8e33ce3` 一致）、Addon `fa91a4c2`、Toolbox `8c722b50` 的对应入口及 Toolkit 冻结夹具，用 PHP 测试宿主、SQLite 和模拟供应商完成 3 个场景，6 次检索请求指纹匹配。正常双任务检索 2 次、工具结果转发 4 次，无串单；互换同内容回执的两次提交均返回 409，零转发，已发生的检索不撤销。恢复场景中，A 丢失提交响应后仍只检索、读取正文各 1 次并完成；B 在检索执行期间撤权，已检索 1 次，之后无提交、正文读取或工具转发。
+   - **保留边界。** 上述结果不覆盖其他版本、七牛分支或 #1679 全套共享测试，不证明普通安装的原生 HTTP、PostgreSQL 并发、真实供应商费用或 WordPress 审核采用与最终保存。正式替代和消费者核销前，保留临时宿主、授权拦截、在途和交付回执及 WordPress 采用入口，不为取证触发付费。
 
 ### 保留：仍有独立用途或消费者
 
@@ -63,7 +67,7 @@ Authority: self（简化流程与停止条件）；产品范围见 [Phase 1](pha
 | C2 Smart Ask/MCP 逐题包装和重复工具定义 | 既有工具描述与模型自主选择；只退无独有语义的包装 | 对照 #559 合并范围、已发工具名称、参数、拒绝及空结果，核销外部客户端 | 仍有调用方或权限语义不同则保留；已退出后出现真实兼容回归才恢复 | I、W |
 | C3 Smart Ask、Workspace、Agent 的重复查询或独立采集 | Toolkit/WordPress 统一事实；精确列表不用向量前几名代替 | 同站同身份核对分页、排序、来源、截断和读取次数；不同授权分别验证，无重复采集或收费 | 数据缺失、授权串用或独立安装受损时回退调用方，不长期双写 | I、K |
 | C4 临时 Agent 宿主、测试转发、演示协议及被覆盖的编排 | Smart Ask → Addon 签名 HTTP → Cloud → 托管 Agent → 获准工具 → WordPress 采用 | 普通安装无需手工开窗；按 `run_id` 关联工具、供应商、计量、账本、回执；验证撤权、中断、回执丢失、拒绝与手动保存。演示成功不算正式闭环 | 缺任一环先保留；安全或交付回归只恢复获准的隔离验证路径，不放开正式授权 | A、R、W |
-| C5 文章和媒体的 `postgres_json` 专用检索执行 | 快照仍默认该值；目标为开发 Milvus、生产 `zilliz_cloud`，减少并行检索实现 | #1676 合并后核对实际后端、排序和正文对应、版本冲突、真实 Worker、失败关闭及迁移测试消费者；开发现场不能证明生产 | 迁移或恢复受阻先停；仅批准后从恢复点恢复旧执行，不静默回退、不删除 PostgreSQL 数据 | K、D |
+| C5 剩余 `postgres_json` 兼容、迁移与生产媒体 SQL 召回依赖 | 不重复清理已退出的文章实现；分别核销通用后端选择和媒体读写消费者 | 核对实际后端、排序和正文对应、版本冲突、真实 Worker、失败关闭及在途回执；开发 Milvus 不能证明生产 Zilliz 可用 | 迁移或恢复受阻即停；保留未替代路径、SQL 权威检查和 `embedding_json` 恢复事实，仅获准后按恢复点回退，不静默切换或删数据 | K、D |
 | C6 运行诊断、用量、反馈、向量、媒体页面的重复分析 | Web 发现异常，本地 AI 经只读 CLI 查证；[覆盖清单](admin-cli-read-coverage-v1.md)中五项均为部分覆盖 | 同窗口逐字段对照范围、异常、影响数、证据时效及操作；保留未覆盖项，检查 PC 失败态与权限，不给 CLI 扩权 | 漏报异常、丢失处置或独有证据时恢复相应视图，不整体删页 | D |
 | C7 开发网关特例、测试旁路或临时兼容消费者 | 正式契约及[既有网关保护](wp119-edge.md)，避免复制业务校验 | 核对实际挂载版本、合法请求与越权拒绝、脚本引用、旧客户端和在途回执；测试夹具不等于旁路 | 保护或必要通道缺失即停，按原范围恢复隔离，不靠关闭防护通过 | G、R |
 
