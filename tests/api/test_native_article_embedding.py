@@ -764,8 +764,18 @@ def test_managed_article_top_three(pilot, mode, projection, monkeypatch):
             assert len(claims) == 4 and all(c.status == "reconciled" for c in claims)
 
 
-@pytest.mark.parametrize("projection", [False, True])
-def test_automatic_article_lifecycle(pilot, monkeypatch, projection):
+@pytest.mark.parametrize(
+    ("projection", "backend"),
+    [(False, "postgres_json"), (True, "postgres_json"), (True, "zilliz_cloud")],
+)
+def test_automatic_article_lifecycle(pilot, monkeypatch, projection, backend):
+    _, settings, *_ = pilot
+    monkeypatch.setattr(settings, "site_knowledge_vector_backend", backend)
+    if backend == "zilliz_cloud":
+        monkeypatch.setattr(
+            "app.domain.site_knowledge.service.build_vector_backend",
+            lambda _: pytest.fail("must not construct generic backend for native articles"),
+        )
     _article_lifecycle(pilot, monkeypatch, projection)
 
 

@@ -230,6 +230,10 @@ class SiteKnowledgeService:
 
     @cached_property
     def vector_backend(self) -> SiteKnowledgeVectorBackend | None:
+        # A scoped withdrawal must remain SQL-only even after retrieval is disabled.
+        if (self.settings.site_knowledge_vector_backend == "zilliz_cloud"
+                and self._publication_binding()):
+            return None
         return build_vector_backend(self.settings)
 
     def execute(
@@ -1590,15 +1594,29 @@ class SiteKnowledgeService:
                 "site_knowledge.capacity_exhausted", "index quota changed"
             )
 
+    def _publication_binding(self) -> dict[str, Any]:
+        policy = (self.budget_run.policy_json or {}) if self.budget_run is not None else {}
+        binding = policy.get(ARTICLE_SPACE, {})
+        if isinstance(binding, dict) and isinstance(self.article_index, str):
+            if self.article_index == "" and "index" not in binding:
+                return {}
+            if self.article_index.strip() and binding.get("index") == self.article_index:
+                return binding
+        raise SiteKnowledgeBackendError(
+            "provider.budget_configuration_missing", "Unverified publication backend"
+        )
+
     def _require_sql_authority(self) -> None:
         # The generic backend may publish before SQL commit. A scoped article projection
         # instead runs after commit and is independent of model pricing.
-        if (self.settings.site_knowledge_vector_backend not in {"postgres_json", "zilliz_cloud"}
-                or (self.settings.site_knowledge_vector_backend == "zilliz_cloud"
-                    and self.vector_backend is None)):
-            raise SiteKnowledgeBackendError(
-                "provider.budget_configuration_missing", "Unverified publication backend"
-            )
+        binding = self._publication_binding()
+        backend = self.settings.site_knowledge_vector_backend
+        scoped = backend == "zilliz_cloud" and binding.get("retrieval") == "milvus"
+        if (backend == "postgres_json" or scoped) and self.vector_backend is None:
+            return
+        raise SiteKnowledgeBackendError(
+            "provider.budget_configuration_missing", "Unverified publication backend"
+        )
 
     def _require_embedding_pricing(self) -> None:
         run = self.budget_run
