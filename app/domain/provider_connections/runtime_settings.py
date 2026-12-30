@@ -145,7 +145,6 @@ def _reset_vector_settings(settings: Settings) -> None:
     settings.site_knowledge_embedding_provider = DEFAULT_EMBEDDING_PROVIDER
     settings.site_knowledge_embedding_model = DEFAULT_EMBEDDING_MODEL
     settings.site_knowledge_embedding_dimensions = DEFAULT_EMBEDDING_DIMENSIONS
-    settings.site_knowledge_vector_backend = "postgres_json"
 
 
 def _apply_image_source_connection(

@@ -38,7 +38,7 @@ class SiteKnowledgeVectorProfileAdminService:
     def _article_setup_available(self) -> bool:
         return (
             self.settings.environment in {"development", "test"}
-            and self.settings.site_knowledge_vector_backend == "postgres_json"
+            and self.settings.site_knowledge_vector_backend in {"postgres_json", "zilliz_cloud"}
         )
 
     @staticmethod

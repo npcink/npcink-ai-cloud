@@ -344,6 +344,54 @@ def test_old_receipt_and_wrong_route_are_not_permission(vector_db):
 
 
 @pytest.mark.parametrize(
+    ("backend", "index", "binding", "generic", "allowed"),
+    [
+        ("postgres_json", "", None, False, True),
+        ("postgres_json", "", None, True, False),
+        ("postgres_json", "idx", {"index": "idx"}, False, True),
+        ("postgres_json", "idx", {"index": "idx"}, True, False),
+        ("postgres_json", "idx", None, False, False),
+        ("postgres_json", "", {"index": "idx"}, False, False),
+        ("postgres_json", "idx", {"index": "other"}, False, False),
+        ("zilliz_cloud", "", None, False, False),
+        ("zilliz_cloud", "idx", None, False, False),
+        ("zilliz_cloud", "idx", {"index": "idx"}, False, False),
+        ("zilliz_cloud", "", {"index": "", "retrieval": "milvus"}, False, False),
+        ("zilliz_cloud", " ", {"index": " ", "retrieval": "milvus"}, False, False),
+        ("zilliz_cloud", 123, {"index": 123, "retrieval": "milvus"}, False, False),
+        ("zilliz_cloud", "idx", {"index": "other", "retrieval": "milvus"}, False, False),
+        ("zilliz_cloud", "idx", {"index": "idx", "retrieval": "milvus"}, False, True),
+        ("zilliz", "idx", {"index": "idx", "retrieval": "milvus"}, False, False),
+    ],
+)
+def test_sql_authority_backend_scope(monkeypatch, backend, index, binding, generic, allowed):
+    from sqlalchemy.orm import Session
+
+    from app.core.config import Settings
+    from app.domain.site_knowledge.article_embedding import ARTICLE_SPACE
+    from app.domain.site_knowledge.backends import SiteKnowledgeBackendError
+    from app.domain.site_knowledge.service import SiteKnowledgeService
+
+    settings = Settings(_env_file=None, environment="test")
+    settings.site_knowledge_vector_backend = backend
+    run = RunRecord(policy_json={ARTICLE_SPACE: binding} if binding is not None else {})
+
+    def factory(_):
+        assert backend == "postgres_json", "must not construct external backend"
+        return object() if generic else None
+
+    monkeypatch.setattr("app.domain.site_knowledge.service.build_vector_backend", factory)
+    with Session() as db:
+        service = SiteKnowledgeService(db, settings=settings, budget_run=run, article_index=index)
+        if allowed:
+            service._require_sql_authority()
+            assert service.vector_backend is None
+        else:
+            with pytest.raises(SiteKnowledgeBackendError, match="Unverified publication backend"):
+                service._require_sql_authority()
+
+
+@pytest.mark.parametrize(
     "fault",
     [
         "none",
@@ -562,6 +610,10 @@ def test_sql_refresh_is_published_only_after_all_segments(vector_db, fault, monk
             else 0
         )
         assert len(delivered) == expected
+        if fault == "backend":
+            assert run.error_code == "provider.budget_configuration_missing"
+            assert db.query(ProviderBudgetClaim).count() == 0
+            assert db.query(UsageMeterEvent).count() == 0
         assert db.query(ProviderCallRecord).count() == expected
         assert db.query(SiteKnowledgeDocument).count() == (1 if fault == "none" else 0)
         assert db.query(SiteKnowledgeChunk).count() == (2 if fault == "none" else 0)

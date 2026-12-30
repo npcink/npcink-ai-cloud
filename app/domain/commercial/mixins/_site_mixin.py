@@ -2204,7 +2204,7 @@ class CommercialServiceSiteMixin(CommercialServiceAuditMixin):
 
             if (site_created and site.status == SITE_STATUS_ACTIVE
                     and self.settings.environment == "production"
-                    and self.settings.site_knowledge_vector_backend == "postgres_json"
+                    and self.settings.site_knowledge_vector_backend == "zilliz_cloud"
                     and not self.settings.commercial_emergency_stop):
                 bind_new_article_index(session, site)
                 bind_new_media_index(session, site)

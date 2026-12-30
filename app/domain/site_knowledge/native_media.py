@@ -120,7 +120,7 @@ def _media_policy(session: Session) -> dict[str, Any] | None:
         return None
     cfg = row.config_json
     if not (cfg.get("deployment") == "production" and cfg.get("incremental") is True
-            and cfg.get("retrieval") == "postgres_json"
+            and cfg.get("retrieval") in ("postgres_json", "milvus")
             and cfg.get("probe") == "vl8b-pixels-4096.v1"
             and all(isinstance(cfg.get(k), str) and cfg[k].strip()
                     for k in ("account_revision", "revision"))
@@ -197,7 +197,7 @@ def delivery_status(
             and index.status == site.status == "active"
             and index.metadata_json == {"media_source_site": site_id}
             and row and row.config_json and row.config_json.get("deployment") == "production"
-            and settings.site_knowledge_vector_backend == "postgres_json"):
+            and settings.site_knowledge_vector_backend in {"postgres_json", "zilliz_cloud"}):
         raise RuntimeErrorBase(403, "site_knowledge.scope_invalid", "Invalid image binding")
     cfg = row.config_json
     items = cfg.get("items")
@@ -367,7 +367,7 @@ def execute_media(
     started = perf_counter()
     _require(
         settings.environment in {"test", "development", "production"}
-        and settings.site_knowledge_vector_backend == "postgres_json"
+        and settings.site_knowledge_vector_backend in {"postgres_json", "zilliz_cloud"}
         and not settings.commercial_emergency_stop
     )
     _require(
@@ -656,7 +656,7 @@ def withdraw_media(
     """One locked transaction. A regrant must use a fresh generation even for identical bytes."""
     _require(
         settings.environment in {"test", "development", "production"}
-        and settings.site_knowledge_vector_backend == "postgres_json"
+        and settings.site_knowledge_vector_backend in {"postgres_json", "zilliz_cloud"}
         and _withdrawal_valid(items, generation)
     )
     with get_session(settings.database_url) as session:
@@ -820,7 +820,7 @@ def admit_media(session: Session, settings: Settings, request: RuntimeRequest) -
     d = request.input_payload
     if (
         settings.environment not in {"test", "development", "production"}
-        or settings.site_knowledge_vector_backend != "postgres_json"
+        or settings.site_knowledge_vector_backend not in {"postgres_json", "zilliz_cloud"}
     ):
         raise RuntimeErrorBase(403, "site_knowledge.scope_invalid", "Media pilot unavailable")
     try:

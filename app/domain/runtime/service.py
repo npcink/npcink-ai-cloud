@@ -654,7 +654,9 @@ class RuntimeService:
                     and request.retry_max == 0
                     and request.policy.get("allow_fallback", False) is False
                     and self.settings.environment in {"development", "test"}
-                    and self.settings.site_knowledge_vector_backend == "postgres_json"
+                    and self.settings.site_knowledge_vector_backend in {
+                        "postgres_json", "zilliz_cloud"
+                    }
                     and (digest := self._answer_query(connector_envelope))
                     and (reader := _configured_for_change(session, request.site_id))
                     and reader.available_in(self.settings.environment)
@@ -822,7 +824,12 @@ class RuntimeService:
                 sync = request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
                 if (not vl.allows_surface(self.settings.environment, change=change,
                                           payload=request.input_payload)
-                        or self.settings.site_knowledge_vector_backend != "postgres_json"
+                        or ((self.settings.environment == "production"
+                            and self.settings.site_knowledge_vector_backend != "zilliz_cloud")
+                            or (self.settings.environment != "production"
+                            and self.settings.site_knowledge_vector_backend not in {
+                                "postgres_json", "zilliz_cloud"
+                            }))
                         or request.data_classification != "public_site_content"
                         or request.storage_mode != RUNTIME_STORAGE_MODE_RESULT_ONLY
                         or request.retry_max != 0
@@ -3230,6 +3237,15 @@ class RuntimeService:
             repository.session.flush()
             repository.session.commit()
 
+        # No provider/model is resolved before admission and budget checks pass.
+        # Keep that distinction explicit instead of leaking the process default into
+        # a failed metric row.
+        metric_settings = self.settings.model_copy(update={
+            "site_knowledge_embedding_provider": "unknown",
+            "site_knowledge_embedding_model": "unknown",
+            "site_knowledge_embedding_dimensions": 0,
+            "site_knowledge_vector_backend": "unknown",
+        })
         try:
             article_policy = run.policy_json or {}
             change = is_sync and "index_surface" in payload
@@ -3239,7 +3255,12 @@ class RuntimeService:
             if change:
                 vl = _configured_for_change(repository.session, run.site_id)
                 if (not vl or not vl.permits_refresh(payload) or ARTICLE_SPACE not in article_policy
-                        or self.settings.site_knowledge_vector_backend != "postgres_json"
+                        or ((self.settings.environment == "production"
+                            and self.settings.site_knowledge_vector_backend != "zilliz_cloud")
+                            or (self.settings.environment != "production"
+                            and self.settings.site_knowledge_vector_backend not in {
+                                "postgres_json", "zilliz_cloud"
+                            }))
                         or article_policy.get("article_revision") != [
                             payload["post_ids"][0], payload["source_revision"]
                         ]
@@ -3266,14 +3287,16 @@ class RuntimeService:
                     raise SiteKnowledgeBackendError(
                         "provider.budget_configuration_missing", "Article embedding grant changed"
                     )
-            result_json = self._site_knowledge_for_run(
+            site_knowledge = self._site_knowledge_for_run(
                 run,
                 repository=repository,
                 progress_callback=record_progress if is_sync and not remote else None,
                 remote_execution=executor if remote else None,
                 change_index=target if change else "",
                 account_limits=account_limits,
-            ).execute(
+            )
+            metric_settings = site_knowledge.settings
+            result_json = site_knowledge.execute(
                 site_id=target,
                 ability_name=run.ability_name,
                 contract_version=run.contract_version or "",
@@ -3309,7 +3332,7 @@ class RuntimeService:
                 input_payload=payload,
                 error_code=error.error_code,
                 execution_started_at=execution_started_at,
-                settings=self.settings,
+                settings=metric_settings,
             )
             return
 
@@ -3328,7 +3351,7 @@ class RuntimeService:
             input_payload=payload,
             result_json=result_json,
             execution_started_at=execution_started_at,
-            settings=self.settings,
+            settings=metric_settings,
         )
 
     def _site_knowledge_for_run(
@@ -3378,9 +3401,6 @@ class RuntimeService:
             article_index=change_index or (self.article_embedding_grant.read_index
                            if ARTICLE_SPACE in (run.policy_json or {})
                            and self.article_embedding_grant is not None else ""),
-            article_vectors=(self.article_embedding_grant.vectors
-                             if ARTICLE_SPACE in (run.policy_json or {})
-                             and self.article_embedding_grant is not None else None),
             account_id=account_id,
             account_vector_document_limit=vector_document_limit,
             account_media_image_limit=media_image_limit,

@@ -345,14 +345,27 @@ Before approving a retrieval proposal, answer:
 If these questions do not have evidence-backed answers, investigation may
 continue, but implementation approval should stop.
 
-## Native article projection — 119 development only
+## Vector backend baseline — current decision (2026-12-30)
 
-Keep `site_knowledge_vector_backend=postgres_json`: SQL owns publication,
-visibility, revisions and recovery. Only the host-managed native article reader
-may select `retrieval=milvus` instead of the default `postgres_json`. This is
-not a site request parameter, a generic vector setting or an Admin draft.
-No media, Smart Ask or production switch is implied. Reuse the same PyMilvus
-backend. A local connection is not evidence of Zilliz production performance.
+The runtime baseline is `site_knowledge_vector_backend=zilliz_cloud`. During
+internal development, that backend connects to the isolated Docker Milvus
+service; production uses Zilliz Cloud. `postgres_json` remains only as an
+explicit migration-test compatibility path and is not a default, fallback,
+long-term dual-write, or implicit downgrade.
+
+PostgreSQL remains the authority for publication, visibility, revisions,
+withdrawal, permissions, and recoverable `embedding_json`; the vector service
+is a rebuildable read projection. Article and media retrieval reuse the same
+request contract and lifecycle implementation while keeping separate
+collections, credentials, and permissions. SQL still performs authorization,
+version/content verification, and bounded lexical supplementation. If the
+Milvus/Zilliz projection is not ready, semantic retrieval fails closed with
+`site_knowledge.index_not_ready`; it does not silently return the old SQL
+semantic path.
+
+This decision does not authorize production deployment, Zilliz connection
+validation, or index rebuilds. A local/119 Milvus connection is not evidence of
+production Zilliz performance or human acceptance.
 
 1. Prepare `native_articles_qwen3_vl_4096_v1` on the private development
    network with the existing schema, FLOAT_VECTOR 4096, COSINE and FLAT.

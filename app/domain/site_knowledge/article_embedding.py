@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import KW_ONLY, dataclass, field
+from dataclasses import KW_ONLY, dataclass
 from functools import lru_cache
 from hashlib import sha256
 
@@ -14,7 +14,6 @@ from app.adapters.providers.route_identity import provider_connection_route
 from app.core.db import get_session
 from app.core.models import ProviderConnection, ServiceSetting, Site
 from app.domain.runtime.errors import RuntimeErrorBase
-from app.domain.site_knowledge.article_vectors import ArticleVectors
 from app.domain.site_knowledge.contracts import NATIVE_ARTICLES_SURFACE, valid_article_change
 from app.domain.site_knowledge.vector_profile_contract import (
     RERANK_MODEL,
@@ -66,15 +65,12 @@ class ArticleEmbeddingGrant:
     deployment: str = ""
     native_search: bool = False
 
-    vectors: ArticleVectors = field(
-        default_factory=ArticleVectors, init=False, repr=False, compare=False
-    )
 
     def available_in(self, environment: str) -> bool:
         if environment in ("development", "test"):
             return self.deployment in ("", environment)
         return (environment == "production" and self.deployment == environment
-                and self.managed and self.retrieval == "postgres_json")
+                and self.managed and self.retrieval == "milvus")
 
     def allows_surface(self, environment: str, *, change: bool, payload: dict) -> bool:
         if not self.available_in(environment):
@@ -236,7 +232,7 @@ def _article_policy(session: Session) -> dict | None:
         return None
     cfg = row.config_json
     if not (cfg.get("deployment") == "production" and cfg.get("incremental") is True
-            and cfg.get("retrieval") == "postgres_json"
+            and cfg.get("retrieval") in ("postgres_json", "milvus")
             and cfg.get("probe_revision") == VL_PROBE_REVISION
             and all(isinstance(cfg.get(k), str) and cfg[k].strip()
                     for k in ("account_revision", "price_revision"))
@@ -265,7 +261,7 @@ def bind_new_article_index(session: Session, site: Site) -> None:
     session.add(ServiceSetting(
         setting_id=key, setting_kind="native_article_reader", enabled=True, status="ready",
         config_json={"site_id": site.site_id, "index": index, "manifest": digest,
-                     "deployment": "production", "retrieval": "postgres_json",
+                     "deployment": "production", "retrieval": "milvus",
                      "policy": NEW_ARTICLE_POLICY, "account_revision": cfg["account_revision"],
                      "incremental": True, "native_search": cfg.get("native_search") is True},
     ))
@@ -341,7 +337,7 @@ def _configured_reader(session: Session, site_id: str) -> ArticleEmbeddingGrant 
         or not isinstance(cfg, dict)
         or cfg.get("site_id") != site_id
         or cfg.get("deployment", "") not in ("", "test", "development", "production")
-        or (cfg.get("deployment") == "production" and cfg.get("retrieval") != "postgres_json")
+        or (cfg.get("deployment") == "production" and cfg.get("retrieval") != "milvus")
         or cfg.get("retrieval", "postgres_json") not in ("postgres_json", "milvus")
         or not all(
             isinstance(cfg.get(k), str) and cfg[k].strip()
