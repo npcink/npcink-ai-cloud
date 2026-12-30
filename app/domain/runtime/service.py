@@ -3237,6 +3237,7 @@ class RuntimeService:
             repository.session.flush()
             repository.session.commit()
 
+        metric_settings = self.settings
         try:
             article_policy = run.policy_json or {}
             change = is_sync and "index_surface" in payload
@@ -3266,6 +3267,15 @@ class RuntimeService:
                         article_grant=vl, article_settings=self.settings,
                     ),
                 )
+            site_knowledge = self._site_knowledge_for_run(
+                run,
+                repository=repository,
+                progress_callback=record_progress if is_sync and not remote else None,
+                remote_execution=executor if remote else None,
+                change_index=target if change else "",
+                account_limits=account_limits,
+            )
+            metric_settings = site_knowledge.settings
             if ARTICLE_SPACE in article_policy:
                 withdrawing = change and bool(payload["withdrawn_post_ids"])
                 if (vl is None or not vl.allows_surface(
@@ -3278,14 +3288,7 @@ class RuntimeService:
                     raise SiteKnowledgeBackendError(
                         "provider.budget_configuration_missing", "Article embedding grant changed"
                     )
-            result_json = self._site_knowledge_for_run(
-                run,
-                repository=repository,
-                progress_callback=record_progress if is_sync and not remote else None,
-                remote_execution=executor if remote else None,
-                change_index=target if change else "",
-                account_limits=account_limits,
-            ).execute(
+            result_json = site_knowledge.execute(
                 site_id=target,
                 ability_name=run.ability_name,
                 contract_version=run.contract_version or "",
@@ -3321,7 +3324,7 @@ class RuntimeService:
                 input_payload=payload,
                 error_code=error.error_code,
                 execution_started_at=execution_started_at,
-                settings=self.settings,
+                settings=metric_settings,
             )
             return
 
@@ -3340,7 +3343,7 @@ class RuntimeService:
             input_payload=payload,
             result_json=result_json,
             execution_started_at=execution_started_at,
-            settings=self.settings,
+            settings=metric_settings,
         )
 
     def _site_knowledge_for_run(

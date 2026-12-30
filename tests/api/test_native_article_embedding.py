@@ -13,6 +13,7 @@ from app.core.models import (
     ProviderConnection,
     RunRecord,
     ServiceSetting,
+    SiteKnowledgeSearchMetric,
     UsageMeterEvent,
 )
 from app.core.secrets import encrypt_provider_connection_secret
@@ -260,6 +261,40 @@ def test_signed_article_vl(pilot, mode):
     assert _execute(client, query, nonce="repeat")["json"]["data"]["idempotent_replay"]
     assert sent[before:] == ["needle"] and settings.site_knowledge_embedding_model != VL_MODEL
     with get_session(url) as session:
+        search_run_id = data["run_id"]
+        search_metric = session.scalar(
+            select(SiteKnowledgeSearchMetric).where(
+                SiteKnowledgeSearchMetric.run_id == search_run_id
+            )
+        )
+        assert search_metric is not None
+        assert search_metric.embedding_provider == "siliconflow"
+        assert search_metric.embedding_model == VL_MODEL
+        assert search_metric.embedding_dimensions == 4096
+
+    with get_session(url) as session:
+        assert len(list(session.scalars(select(ProviderCallRecord)))) == len(sent)
+        cost_events_before_failure = list(
+            session.scalars(
+                select(UsageMeterEvent.quantity).where(UsageMeterEvent.meter_key == "cost_cny")
+            )
+        )
+    failed_query = safe(_native_articles())
+    failed_query["input"]["query"] = "needle fail-tail-fixture"
+    failed = _execute(client, failed_query, idempotency_key="search-provider-failure")
+    assert failed["json"]["data"]["status"] == "failed"
+    with get_session(url) as session:
+        failed_metric = session.scalar(
+            select(SiteKnowledgeSearchMetric).where(
+                SiteKnowledgeSearchMetric.run_id == failed["json"]["data"]["run_id"]
+            )
+        )
+        assert failed_metric is not None
+        assert failed_metric.status == "failed"
+        assert failed_metric.embedding_provider == "siliconflow"
+        assert failed_metric.embedding_model == VL_MODEL
+
+    with get_session(url) as session:
         assert len(list(session.scalars(select(ProviderCallRecord)))) == len(sent)
         claims = list(session.scalars(select(ProviderBudgetClaim)))
         assert len(claims) == 2 * len(sent) and all(c.status == "reconciled" for c in claims)
@@ -268,7 +303,7 @@ def test_signed_article_vl(pilot, mode):
             session.scalars(
                 select(UsageMeterEvent.quantity).where(UsageMeterEvent.meter_key == "cost_cny")
             )
-        ) == pytest.approx([0.0000035] * len(sent))
+        ) == pytest.approx(cost_events_before_failure)
 
 
 @pytest.mark.parametrize(
