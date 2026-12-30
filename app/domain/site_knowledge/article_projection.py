@@ -17,7 +17,6 @@ from app.core.models import RunRecord, Site
 from app.core.models import SiteKnowledgeChunk as Chunk
 from app.domain.runtime.errors import RuntimeErrorBase
 from app.domain.site_knowledge.article_embedding import ARTICLE_SPACE, _configured_reader
-from app.domain.site_knowledge.article_vectors import ArticleVectors
 from app.domain.site_knowledge.backends import (
     SiteKnowledgeBackendError,
     ZillizCloudSiteKnowledgeBackend,
@@ -267,7 +266,7 @@ def candidates(
         )
     )
     if extra:
-        values.update(ArticleVectors().scores(session, index, extra, vector))
+        values.update({row.id: 0.0 for row in extra})
     return matched + extra, values
 
 

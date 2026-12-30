@@ -59,7 +59,6 @@ from app.domain.site_knowledge.rerankers import (
     SiliconFlowSiteKnowledgeReranker,
 )
 from app.domain.site_knowledge.service import (
-    MAX_FALLBACK_SEARCH_CHUNKS,
     MAX_SEARCH_QUERY_CHARS,
     MAX_SYNC_POST_IDS,
     SiteKnowledgeService,
@@ -1563,42 +1562,6 @@ def test_media_search_rejects_deterministic_placeholder_embeddings(
     assert result["result_grouping"]["returned_count"] == 0
     assert result["result_grouping"]["duplicate_media_collapsed"] == 0
     assert result["result_grouping"]["ranking_strategy"] == "semantic_plus_bounded_lexical"
-
-
-def test_site_knowledge_postgres_fallback_search_uses_chunk_limit(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    database_url, settings, _, _ = _build_client(tmp_path)
-    captured: dict[str, object] = {}
-
-    def _list_search_chunks(self: object, **kwargs: object) -> list[object]:
-        captured.update(kwargs)
-        return []
-
-    monkeypatch.setattr(
-        "app.domain.site_knowledge.repository.SiteKnowledgeRepository.list_search_chunks",
-        _list_search_chunks,
-    )
-
-    with get_session(database_url) as session:
-        service = SiteKnowledgeService(session, settings=settings)
-        result = service.search(
-            site_id="site_alpha",
-            run_id="run-fallback-limit",
-            input_payload={
-                "contract_version": "site_knowledge_search.v1",
-                "query": "AI 摘要" + ("x" * 800),
-                "intent": "site_search",
-                "max_results": 8,
-                "filters": {"source_types": ["post", "post", "page"]},
-                "write_posture": "suggestion_only",
-            },
-        )
-
-    assert result["status"] == "ready"
-    assert captured["limit"] == MAX_FALLBACK_SEARCH_CHUNKS
-    assert captured["source_types"] == ["post", "page"]
 
 
 def test_search_intents_return_product_workflow_metadata(tmp_path: Path) -> None:

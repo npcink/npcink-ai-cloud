@@ -77,7 +77,7 @@ class DeliveryConflict(ValueError):
 def _source(db: Session, settings: Settings, lock: bool) -> tuple[str, str, dict[str, Any]]:
     if (
         settings.environment != "production"
-        or settings.site_knowledge_vector_backend != "postgres_json"
+        or settings.site_knowledge_vector_backend != "zilliz_cloud"
     ):
         return "", "environment", {}
     if settings.commercial_emergency_stop:
@@ -217,7 +217,7 @@ def save_delivery(
             cfg = dict(row.config_json or {})
             cfg.update(
                 deployment="production",
-                retrieval="postgres_json",
+                retrieval="milvus",
                 incremental=True,
                 account_revision=account,
             )

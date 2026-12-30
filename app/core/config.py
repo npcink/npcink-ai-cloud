@@ -214,7 +214,7 @@ class Settings(BaseSettings):
     litellm_api_key: str | None = Field(default=None)
     vllm_api_key: str | None = Field(default=None)
     tei_api_key: str | None = Field(default=None)
-    site_knowledge_vector_backend: str = Field(default="postgres_json")
+    site_knowledge_vector_backend: str = Field(default="zilliz_cloud")
     site_knowledge_embedding_provider: str = Field(default=DEFAULT_EMBEDDING_PROVIDER)
     site_knowledge_embedding_model: str = Field(default=DEFAULT_EMBEDDING_MODEL)
     site_knowledge_embedding_dimensions: int = Field(default=DEFAULT_EMBEDDING_DIMENSIONS)
@@ -590,7 +590,10 @@ class Settings(BaseSettings):
         self.site_knowledge_vector_metric_type = metric_type
         if self.site_knowledge_rerank_provider != "disabled":
             raise ValueError("site_knowledge_rerank_provider is managed by provider connections")
-        if site_knowledge_backend == "zilliz_cloud":
+        if site_knowledge_backend == "zilliz_cloud" and (
+            "site_knowledge_vector_backend" in self.model_fields_set
+            or self.environment == "production"
+        ):
             if not str(self.site_knowledge_zilliz_uri or "").strip():
                 raise ValueError(
                     "site_knowledge_zilliz_uri is required when zilliz_cloud is enabled"

@@ -1,5 +1,18 @@
 # Runtime 简化决策与维护入口
 
+### 2026-12-30：开发 Milvus、生产 Zilliz，一次性退役 PostgreSQL 向量召回
+
+本节记录候选实现，不代表主线或已部署环境已切换。本项目处于内部开发阶段，没有真实用户迁移负担，决定一次性完成向量召回切换：开发环境使用 Docker Milvus（通过现有 `zilliz_cloud`/PyMilvus 后端连接），生产环境使用 Zilliz Cloud。不得保留自动回退、长期双写或隐式降级。
+
+- PostgreSQL 继续保留业务内容、授权、版本/撤回状态和可恢复的 `embedding_json`；不删除历史向量数据。
+- 文章与图片共用搜索后端、请求契约和生命周期实现，但保持独立集合、凭据和权限。
+- SQL 仅负责权限/版本/正文核验及有界词法补充；没有已就绪 Milvus 投影时，正式语义检索直接返回 `site_knowledge.index_not_ready`。
+- `ArticleVectors`、runtime 注入和 PostgreSQL 全量语义评分路径移除；开发/测试显式选择 `postgres_json` 的旧普通检索仅作为迁移测试兼容，不是默认或生产路径。
+- 原生文章不构造通用向量客户端，避免在 SQL 提交前写入或删除外部索引。`zilliz_cloud` 下付费刷新必须先核对本次已授权的索引与 `retrieval=milvus` 绑定，未匹配则在预占和派发前拒绝。撤回仍先更新 SQL，提交后按作用域投影，失败保留待修复状态。断网 SQLite 回归覆盖未绑定拒绝和已绑定 Worker 生命周期；投影使用模拟存储，不代表真实集群验收。
+- 生产 Zilliz 连接、集合数据迁移和切换仍未执行；它们不因本次代码变更自动发生。
+
+验证边界：119 Docker Milvus 的文章/图片集合、最小权限和真实生命周期已分别通过；本次代码验证需区分本地测试、119 真实验证、生产连接与人工验收。
+
 Status: current
 Owner: Cloud runtime
 

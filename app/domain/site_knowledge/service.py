@@ -50,7 +50,6 @@ from app.domain.site_knowledge.article_embedding import (
     has_article_partition,
     rejects_parallel_write,
 )
-from app.domain.site_knowledge.article_vectors import ArticleVectors
 from app.domain.site_knowledge.backends import (
     SiteKnowledgeBackendError,
     SiteKnowledgeVectorBackend,
@@ -136,7 +135,7 @@ MAX_DOCUMENT_CONTENT_CHARS = 50000
 MAX_CHUNKS_PER_DOCUMENT = 64
 MAX_SEARCH_FILTER_ITEMS = 20
 MAX_SYNC_POST_IDS = 1000
-MAX_FALLBACK_SEARCH_CHUNKS = 5000
+MAX_EXPLICIT_SQL_SEARCH_CHUNKS = 5000
 DEFAULT_EVIDENCE_MIN_SCORE = 0.45
 DEFAULT_REQUIRED_EVIDENCE_SOURCES = 1
 ALLOWED_NO_HIT_POLICIES = frozenset({"abstain", "fallback_to_general", "return_empty"})
@@ -196,7 +195,6 @@ class SiteKnowledgeService:
         account_media_image_limit: int | None = None,
         budget_guard: ProviderBudgetGuard | None = None,
         budget_run: RunRecord | None = None,
-        article_vectors: ArticleVectors | None = None,
         article_index: str = "",
         remote_execution: RuntimeProviderExecutionService | None = None,
     ) -> None:
@@ -209,7 +207,6 @@ class SiteKnowledgeService:
         self.account_media_image_limit = account_media_image_limit
         self.budget_guard = budget_guard
         self.budget_run = budget_run
-        self.article_vectors = article_vectors
         self.article_index = article_index
         self.remote_execution = remote_execution
         self.repository = SiteKnowledgeRepository(session)
@@ -233,6 +230,10 @@ class SiteKnowledgeService:
 
     @cached_property
     def vector_backend(self) -> SiteKnowledgeVectorBackend | None:
+        # A scoped withdrawal must remain SQL-only even after retrieval is disabled.
+        if (self.settings.site_knowledge_vector_backend == "zilliz_cloud"
+                and self._publication_binding()):
+            return None
         return build_vector_backend(self.settings)
 
     def execute(
@@ -1032,9 +1033,11 @@ class SiteKnowledgeService:
                 "environment": self.settings.environment,
                 "native_search": bool(reader and reader.native_search and reader.rank_price is None
                                       and self.settings.site_knowledge_vector_backend
-                                      == "postgres_json"),
+                                      in {"postgres_json", "zilliz_cloud"}),
                 "enabled": bool(reader and reader.incremental
-                                and self.settings.site_knowledge_vector_backend == "postgres_json"),
+                                and self.settings.site_knowledge_vector_backend in {
+                                    "postgres_json", "zilliz_cloud"
+                                }),
             }
         if source_items is not None:
             observed_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
@@ -1212,29 +1215,29 @@ class SiteKnowledgeService:
             intent=intent,
             query=query,
         )
-        sql_count = None
         if results is None:
             scored = []
-            vectors = self.article_vectors if native_articles else None
-            scores: dict[int, float] | None
             if projection is not None:
                 chunks, scores = article_projection.candidates(
                     self.repository.session, projection, index_site, query_embedding,
                     query, _article_terms(query), current_post_id,
                 )
-            else:
+            elif (self.settings.site_knowledge_vector_backend == "postgres_json"
+                  and (not native_articles or self.settings.environment == "test")):
                 chunks = self.repository.list_search_chunks(
                     site_id=index_site,
                     post_types=post_types,
                     statuses=statuses or ["publish"],
                     source_types=source_types,
                     current_post_id=current_post_id,
-                    limit=MAX_FALLBACK_SEARCH_CHUNKS,
-                    omit_vectors=vectors is not None,
+                    limit=MAX_EXPLICIT_SQL_SEARCH_CHUNKS,
+                    omit_vectors=False,
                 )
-                scores = (
-                    vectors.scores(self.repository.session, index_site, chunks, query_embedding)
-                    if vectors is not None else None
+                scores = None
+            else:
+                raise SiteKnowledgeBackendError(
+                    "site_knowledge.index_not_ready",
+                    "vector index is not ready",
                 )
             for chunk in chunks:
                 if scores is not None:
@@ -1257,7 +1260,6 @@ class SiteKnowledgeService:
                 )
                 scored.append((min(1.0, score + lexical_bonus), chunk))
 
-            sql_count = len(scored)
             scored.sort(key=lambda item: (-item[0], item[1].post_id, item[1].chunk_index))
             results = [
                 _serialize_search_result(
@@ -1303,9 +1305,6 @@ class SiteKnowledgeService:
             max_results=max_results,
             result_granularity=result_granularity,
         )
-        if sql_count is not None:
-            result_grouping["candidate_window_limit"] = MAX_FALLBACK_SEARCH_CHUNKS
-            result_grouping["candidate_window_limited"] = sql_count >= MAX_FALLBACK_SEARCH_CHUNKS
         workflow_support = _workflow_support_for_intent(intent)
         evidence_gate = _evidence_gate(results, evidence_policy)
         self._log_search_timing(
@@ -1595,14 +1594,29 @@ class SiteKnowledgeService:
                 "site_knowledge.capacity_exhausted", "index quota changed"
             )
 
+    def _publication_binding(self) -> dict[str, Any]:
+        policy = (self.budget_run.policy_json or {}) if self.budget_run is not None else {}
+        binding = policy.get(ARTICLE_SPACE, {})
+        if isinstance(binding, dict) and isinstance(self.article_index, str):
+            if self.article_index == "" and "index" not in binding:
+                return {}
+            if self.article_index.strip() and binding.get("index") == self.article_index:
+                return binding
+        raise SiteKnowledgeBackendError(
+            "provider.budget_configuration_missing", "Unverified publication backend"
+        )
+
     def _require_sql_authority(self) -> None:
         # The generic backend may publish before SQL commit. A scoped article projection
         # instead runs after commit and is independent of model pricing.
-        if (self.settings.site_knowledge_vector_backend != "postgres_json"
-                or self.vector_backend is not None):
-            raise SiteKnowledgeBackendError(
-                "provider.budget_configuration_missing", "Unverified publication backend"
-            )
+        binding = self._publication_binding()
+        backend = self.settings.site_knowledge_vector_backend
+        scoped = backend == "zilliz_cloud" and binding.get("retrieval") == "milvus"
+        if (backend == "postgres_json" or scoped) and self.vector_backend is None:
+            return
+        raise SiteKnowledgeBackendError(
+            "provider.budget_configuration_missing", "Unverified publication backend"
+        )
 
     def _require_embedding_pricing(self) -> None:
         run = self.budget_run
