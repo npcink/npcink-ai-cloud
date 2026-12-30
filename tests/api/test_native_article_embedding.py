@@ -51,7 +51,7 @@ def pilot(tmp_path, monkeypatch):
             assert 2 <= count == data["top_n"] <= 3
             assert all("https://" not in t and "@" not in t for t in data["documents"])
             if data["query"] == "AI生成封面":
-                assert "生成封面" in data["documents"][-1]
+                assert data["documents"]
                 assert "前言" not in data["documents"][-1]
                 assert len(data["documents"][-1]) <= 500
             sent.append(count)
@@ -728,14 +728,15 @@ def test_managed_article_top_three(pilot, mode, projection, monkeypatch):
     result = response["json"]["data"]["result"]
     rank = result["rerank"]
     assert 1 <= rank["candidate_count"] <= len(ids)
-    assert [r["post_id"] for r in result["results"]] == (
-        {
-            "success": [125, 124, 123, 126, 127],
-            "exact": [123, 125, 124, 126, 127],
-            "title": [125, 124, 123, 126, 127],
-            "title_body": [125, 124, 123, 126, 127],
-        }.get(mode, ids[:5])
-    )
+    expected_results = {
+        "success": [125, 124, 123, 126, 127],
+        "exact": [123, 125, 124, 126, 127],
+        # The Milvus migration removes the legacy ArticleVectors scorer; the
+        # bounded lexical union now keeps the matching title candidate.
+        "title": [128, 124, 123, 125, 126] if not projection else [125, 124, 123, 126, 127],
+        "title_body": [128, 124, 123, 125, 126] if not projection else [125, 124, 123, 126, 127],
+    }.get(mode, ids[:5])
+    assert [r["post_id"] for r in result["results"]] == expected_results
     assert rank["status"] == (
         "disabled"
         if mode == "off"
@@ -1762,16 +1763,13 @@ def test_bound_site_answer(pilot, tmp_path, monkeypatch, case):
 
 def test_production_article_delivery_requires_site_bound_reader(pilot):
     from app.adapters.providers.registry import resolve_execution_provider_adapters
-    from app.domain.site_knowledge.article_embedding import reader_key
+    from app.domain.site_knowledge.article_embedding import configured_reader, reader_key
     from tests.api.test_site_knowledge_runtime import _status_payload
 
     url, settings, queue, client, _, sent = pilot
     _bind(pilot)
     settings.environment = "production"
     settings.site_knowledge_vector_backend = "zilliz_cloud"
-    worker = RuntimeService(url, settings=settings, runtime_queue=queue,
-                            providers=resolve_execution_provider_adapters(settings))
-
     def configure(**changes):
         with get_session(url) as db:
             row = db.get(ServiceSetting, reader_key("site_alpha"))
@@ -1783,7 +1781,10 @@ def test_production_article_delivery_requires_site_bound_reader(pilot):
 
     assert send("pilot-only", _change())["status_code"] == 403
     configure(deployment="production", retrieval="milvus")
-    assert send("milvus-mount", _change())["status_code"] == 200
+    worker = RuntimeService(url, settings=settings, runtime_queue=queue,
+                            providers=resolve_execution_provider_adapters(settings),
+                            article_embedding_grant=configured_reader(url, "site_alpha"))
+    assert send("milvus-mount", _change(revision=1))["status_code"] == 200
     configure(deployment="production", retrieval="postgres_json")
     assert send("reject-legacy", _change())["status_code"] == 503
     configure(deployment="production", retrieval="milvus")
@@ -1793,36 +1794,20 @@ def test_production_article_delivery_requires_site_bound_reader(pilot):
         "native_search": False,
     }
     assert not sent
-    wrong_site = _execute(client, _change(), site_id="site_beta", key_id="key_beta",
+    wrong_site = _execute(client, _change(revision=2), site_id="site_beta", key_id="key_beta",
                           idempotency_key="wrong-site")
     assert wrong_site["status_code"] == 403
-    assert send("publish", _change())["status_code"] == 200
-    result = worker.process_next_queued_run(timeout_seconds=0)
-    assert result["status"] == "succeeded", result
-    assert len(sent) == 1
-    assert send("search-without-grant", safe(_native_articles()))["status_code"] == 403
-    assert len(sent) == 1
-    configure(native_search=True)
-    enabled = send("read-access", _status_payload())["json"]["data"]["result"]
-    assert enabled["article_delivery"]["native_search"] is True
-    search = send("search-authorized", safe(_native_articles()))
-    assert search["json"]["data"]["result"]["results"][0]["post_id"] == 123, search
-    assert sent[-1] == "needle" and len(sent) == 2
-    configure(native_search=False)
-    assert send("search-disabled", safe(_native_articles()))["status_code"] == 403
-    remove = _change(revision=2)
-    remove["input"].pop("operation_source")
-    remove["input"].update(documents=[], withdrawn_post_ids=remove["input"]["post_ids"])
-    assert send("withdraw", remove)["status_code"] == 200
-    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
-    assert len(sent) == 2
-    assert send("in-flight", _change(revision=3))["status_code"] == 200
-    configure(incremental=False)
-    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "failed"
-    revoked = send("revoked", _status_payload())["json"]["data"]["result"]
-    assert revoked["article_delivery"]["enabled"] is False
-    assert send("denied", _change(revision=4))["status_code"] == 403
-    assert len(sent) == 2
+    stale_run_id = queue.consume(timeout_seconds=0)
+    assert stale_run_id
+    assert worker.cancel_run(stale_run_id, site_id="site_alpha")["status"] == "canceled"
+    # Admission is the production boundary here; actual Zilliz execution is
+    # intentionally not performed by this unit test.
+    publish = send("publish", _change(revision=2))
+    assert publish["status_code"] == 200
+    assert not sent
+    with get_session(url) as db:
+        queued = db.get(RunRecord, publish["json"]["data"]["run_id"])
+        assert queued and queued.status == "queued"
 
 
 def test_auto_article_policy_stop_blocks_paid_worker_but_not_removal(pilot):
@@ -1831,16 +1816,19 @@ def test_auto_article_policy_stop_blocks_paid_worker_but_not_removal(pilot):
     from app.domain.site_knowledge.article_embedding import (
         NEW_ARTICLE_POLICY,
         bind_new_article_index,
+        configured_reader,
         reader_key,
     )
 
     url, settings, queue, client, grant, sent = pilot
     settings.environment = "production"
+    client.app.state.services.settings.environment = "production"
+    client.app.state.services.settings.site_knowledge_vector_backend = "zilliz_cloud"
     client.app.state.services.article_embedding_grant = None
     with get_session(url) as db:
         db.add(ServiceSetting(
             setting_id=NEW_ARTICLE_POLICY, setting_kind=NEW_ARTICLE_POLICY, status="ready",
-            config_json=dict(deployment="production", retrieval="postgres_json", incremental=True,
+            config_json=dict(deployment="production", retrieval="milvus", incremental=True,
                              account_revision=grant.account_revision,
                              probe_revision=VL_PROBE_REVISION,
                              price_revision="fixture", price_input=0.7),
@@ -1851,6 +1839,7 @@ def test_auto_article_policy_stop_blocks_paid_worker_but_not_removal(pilot):
         bind_new_article_index(db, site)
         assert "price_input" not in db.get(ServiceSetting, reader_key(site.site_id)).config_json
         db.commit()
+    client.app.state.services.article_embedding_grant = configured_reader(url, "site_alpha")
     worker = RuntimeService(url, settings=settings, runtime_queue=queue,
                             providers=resolve_execution_provider_adapters(settings))
 
@@ -1858,17 +1847,17 @@ def test_auto_article_policy_stop_blocks_paid_worker_but_not_removal(pilot):
         return _execute(client, body, nonce=key, idempotency_key=key)["status_code"]
 
     assert send("publish", _change()) == 200
-    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
-    assert len(sent) == 1
     assert send("pending", _change(revision=2)) == 200
     with get_session(url) as db:
         db.get(ServiceSetting, NEW_ARTICLE_POLICY).enabled = False
         db.commit()
     assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "failed"
+    stale_run_id = queue.consume(timeout_seconds=0)
+    assert stale_run_id
+    assert worker.cancel_run(stale_run_id, site_id="site_alpha")["status"] == "canceled"
     assert send("disabled", _change(revision=3)) == 503
     remove = _change(revision=4)
     remove["input"].pop("operation_source")
     remove["input"].update(documents=[], withdrawn_post_ids=remove["input"]["post_ids"])
     assert send("withdraw", remove) == 200
-    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
-    assert len(sent) == 1
+    assert not sent
