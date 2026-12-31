@@ -144,3 +144,16 @@ def test_cli_accepts_the_pnpm_argument_separator() -> None:
 
     assert completed.returncode == 2
     assert "interval, timeout, and settle-polls must be positive" in completed.stderr
+
+
+def test_image_and_authority_failures_remain_distinct_and_blocking() -> None:
+    names = [
+        "Authoritative CVE range precheck",
+        "Python 3.15.2 Alpine production image smoke",
+        "frontend",
+    ]
+    checks = [{"name": name, "status": "COMPLETED", "conclusion": "FAILURE"} for name in names]
+    result = waiter.evaluate_readiness(_pr(*checks), [])
+    assert result.state == "failed"
+    assert "CNA identity" in result.message and "image build and scan" in result.message
+    assert "frontend=FAILURE" in result.message

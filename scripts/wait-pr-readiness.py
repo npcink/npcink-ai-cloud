@@ -64,7 +64,12 @@ def evaluate_readiness(pr: dict[str, Any], threads: list[dict[str, Any]]) -> Rea
             failed.append(f"{name}={conclusion or 'UNKNOWN'}")
 
     if failed:
-        return Readiness("failed", "failed checks: " + ", ".join(failed))
+        message = "failed checks: " + ", ".join(failed)
+        if any(item.startswith("Authoritative CVE range precheck=") for item in failed):
+            message += "\nCheck CNA identity, ranges, expiry and connectivity (merge lane runbook)."
+        if any("Alpine production image smoke=" in item for item in failed):
+            message += "\nInspect image build and scan logs; CNA renewal is not image clearance."
+        return Readiness("failed", message)
     if pending:
         return Readiness("pending", "pending checks: " + ", ".join(pending))
     merge_state = str(pr.get("mergeStateStatus") or "").upper()

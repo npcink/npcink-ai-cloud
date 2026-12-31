@@ -240,7 +240,7 @@ and separate 119/production evidence.
 
 > **当前开发入口已切换到 119。** M4 Cloud 主机操作仅为历史流程，不要执行旧同步、晋升或启动命令。现用 `18010`、状态检查与范围见[迁移交接](docs/119-development-migration-v1.md)。原有验收与发布授权规则不变。
 
-在包含 `scripts/cloud119.py` 的干净工作树提交改动后，用 `pnpm run dev119:sync` 看计划，获准后用 `pnpm run dev119:sync --apply` 更新应用。用 `pnpm run dev119:status` 核对版本。依赖与数据库迁移另行安排。
+在包含 `scripts/cloud119.py` 的干净工作树提交改动后，用 `pnpm run dev119:sync` 看计划，由整合会话在最新干净 GitHub 主线核实差异和授权后执行计划输出的 `--apply --plan-id <摘要>` 命令更新应用。用 `pnpm run dev119:status` 核对版本。依赖与数据库迁移另行安排。
 
 以下 M4 资料仅供历史查阅。
 
