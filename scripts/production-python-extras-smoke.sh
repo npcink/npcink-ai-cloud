@@ -160,6 +160,13 @@ scan_image() {
 		--output "${NPCINK_CLOUD_PROD_EXTRAS_SCAN_OUTPUT:-${TMP_DIR}/security}"
 }
 
+# Fail before either build if the same lock used by the scanner is already invalid.
+# The scanner still rechecks the lock and evaluates fresh image evidence.
+if [ "${build_only}" = "false" ]; then
+	ok "Checking the image lock and CNA verification window before building"
+	bash "${ROOT_DIR}/scripts/verify-production-images.sh" >/dev/null
+fi
+
 require_cmd docker
 require_cmd "${UVX_BIN}"
 verify_pinned_uv

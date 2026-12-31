@@ -107,6 +107,14 @@ still scan the API image, and the exact production runtime bundle gate and
 manual deployment authorization are unchanged. A build-only result is not
 image security or production evidence.
 
+For non-empty changes the merge plan reports the existing `master` classifier's
+online CNA and image scan decisions separately. Include the complete PR diff,
+including both sides of renames. Release plans require both; development stays
+focused. Either requirement puts the existing offline image lock check first;
+full-scan Python smoke also checks it before building either image. An expired
+record stops the build, not independent source development. Success is not an
+online verification or a scan: the scanner still validates the lock again.
+
 Plan the lane with the existing router:
 
 ```bash
