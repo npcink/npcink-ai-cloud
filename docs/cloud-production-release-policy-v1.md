@@ -195,7 +195,22 @@ must use the digest-locked candidates recorded in
 `frontend`, and `nginx`. The seventeen redis/nginx exceptions expired on
 2026-10-25 and were retired on 2026-10-27.
 
-The canonical CVE allowlist is empty. The Python 3.14.10 exception for
+2026-12-31 operator decision: internal development only. The shared scanner
+still reports these five High findings (API scan job 163805399322); this is
+risk acceptance, not a fix or a finding of non-applicability. Reachability is
+unverified. Do not promote or deploy to production with these entries.
+Stop on exposure change, a fixed package or expiry; remove the corresponding
+entries and markers, rebuild and rescan the exact image before proceeding.
+No automatic renewal. Historical first-install denials remain unchanged:
+these findings grant no approval for earlier Python or Node exceptions.
+
+Active image CVE exception: api CVE-2026-120664 libcrypto3 3.5.10-r0 through 2027-01-30 (UTC).
+Active image CVE exception: api CVE-2026-120664 libssl3 3.5.10-r0 through 2027-01-30 (UTC).
+Active image CVE exception: api CVE-2026-157324 busybox 1.37.0-r35 through 2027-01-30 (UTC).
+Active image CVE exception: api CVE-2026-157324 busybox-binsh 1.37.0-r35 through 2027-01-30 (UTC).
+Active image CVE exception: api CVE-2026-157324 ssl_client 1.37.0-r35 through 2027-01-30 (UTC).
+
+The Python 3.14.10 exception for
 `CVE-2026-119170` (#1439) expired on 2026-11-22 (UTC) and was removed with the
 Python base replacement. The original exception accepted risk while the exact
 image's OpenSSL FIPS state was unknown. A fresh scan must still pass on the

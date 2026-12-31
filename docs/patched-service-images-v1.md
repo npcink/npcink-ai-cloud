@@ -5,7 +5,7 @@ Status: source contract; a merged change is not production deployment evidence.
 The official Redis/NGINX Alpine images can lag an available distribution
 security fix. For the 2026-11-09 zlib scan finding, the verified official tags
 still contain `1.3.2-r1`, while Alpine publishes `1.4-r0` as the fix for
-`CVE-2026-4738`. Keep the existing empty CVE allowlist and fail-closed scanner.
+`CVE-2026-4738`. Keep the scanner fail-closed; no exception covers these service images.
 
 ## Build and identity
 
