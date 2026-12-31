@@ -240,9 +240,12 @@ def _build_client(
         "admin_session_secret": TEST_ADMIN_SESSION_SECRET,
         "portal_jwt_secret": TEST_PORTAL_JWT_SECRET,
         "site_knowledge_embedding_provider": "deterministic",
-        "site_knowledge_vector_backend": "postgres_json",
     }
     settings_kwargs.update(settings_overrides or {})
+    # Only the isolated test environment uses SQL transaction fixtures. Other
+    # callers (including development Admin tests) inherit the real default.
+    if settings_kwargs["environment"] == "test":
+        settings_kwargs.setdefault("site_knowledge_vector_backend", "postgres_json")
     settings = Settings(_env_file=None, **settings_kwargs)
     if providers and "fixture" in providers:
         settings.site_knowledge_embedding_provider = "fixture"
