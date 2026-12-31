@@ -304,7 +304,8 @@ def test_signed_approved_host(tmp_path, monkeypatch, case):
     assert send(client).status_code == 404
 
 
-def test_existing_app_single_grant_lifecycle(tmp_path, monkeypatch):
+@pytest.mark.parametrize("case", ["tool_missing", "sending", "replaced", "db_error"])
+def test_existing_app_single_grant_lifecycle(tmp_path, monkeypatch, case):
     from fastapi.testclient import TestClient
 
     from app.api.main import create_app
@@ -346,13 +347,41 @@ def test_existing_app_single_grant_lifecycle(tmp_path, monkeypatch):
         assert send(sibling, **START).status_code == 404
         assert send(client, **START).json()["data"]["status"] == "running"
         assert send(client).json()["data"]["status"] == "waiting"
+        if case in {"sending", "replaced"}:
+            from app.core.secrets import decrypt_runtime_execution_input
+            from app.domain.runtime.managed_agent import _save
+
+            with get_session(url) as db:
+                run = db.scalars(select(RunRecord)).one()
+                state = decrypt_runtime_execution_input(
+                    run.execution_input_ciphertext, settings=settings
+                )
+                if case == "sending":
+                    state["sending"] = datetime.now(UTC).timestamp()
+                else:
+                    state["binding"] = "different session"
+                _save(run, settings, state)
+                db.commit()
+        if case == "db_error":
+
+            def unavailable(self):
+                raise RuntimeError("database unavailable")
+
+            monkeypatch.setattr(ZhipuManaged, "finish_waiting", unavailable)
+        before = list(sent)
         raise RuntimeError("close window")
-    before = list(sent)
+    assert sent == before
     assert send(client).status_code == 404
+    if case != "tool_missing":
+        with get_session(url) as db:
+            assert db.scalars(select(RunRecord)).one().status == "running"
+        return
     with approved_host_app(app, **approval):
         assert send(client).status_code == 403
         response = send(client, **START)
-        assert response.status_code in {403, 409} and "calls" not in response.text
+        assert response.status_code == 200 and "calls" not in response.text
+        assert response.json()["data"]["status"] == "failed"
+        assert response.json()["data"]["code"] == "managed_tool_window_closed"
         assert sum(getattr(route, "path", None) == PATH for route in app.routes) == 1
     assert send(client, **START).status_code == 404
     settings.environment = "production"
@@ -360,8 +389,15 @@ def test_existing_app_single_grant_lifecycle(tmp_path, monkeypatch):
         pytest.fail("production host")
     assert sent == before and wire.created == 1
     with get_session(url) as db:
-        assert len(db.scalars(select(ProviderBudgetClaim)).all()) == 2
-        assert len(db.scalars(select(RunRecord)).all()) == 1
+        from app.core.models import CreditLedgerEntry
+
+        claims = db.scalars(select(ProviderBudgetClaim)).all()
+        assert len(claims) == 2 and all(
+            c.status == "claimed" and c.actual_cost is None for c in claims
+        )
+        assert not db.scalar(select(CreditLedgerEntry))
+        run = db.scalars(select(RunRecord)).one()
+        assert run.status == "failed" and run.error_code == "managed_tool_window_closed"
 
 
 def test_managed_approval_single_startup(tmp_path, monkeypatch):
