@@ -271,14 +271,22 @@ try {
     check({ ...p, retry_max: 1 }, false, k);
     check({ ...p, extra: 'x' }, false, k);
   }
-  // The shared development gate is not the customer delivery endpoint. Do not
-  // grant production media traffic implicitly when the Addon contract evolves.
-  check({ ...status, input: { ...posture, contract_version: status.contract_version,
-    media_attachment_ids: [7] } }, false, coverageKey);
-  check({ ...media, ability_name: sync.ability_name, contract_version: sync.contract_version,
+  const pixelStatus = { ...status, input: { ...posture, contract_version: status.contract_version, media_attachment_ids: [7] } };
+  const pixelIndex = { ...media, ability_name: sync.ability_name, contract_version: sync.contract_version,
     input: { ...posture, media_surface: media.input.media_surface, action: 'index',
-      attachment_id: 7, sha256: sha, source_artifact_id: 'art_' + sha.slice(0, 32),
-      generation: 'b'.repeat(32) } }, false, 'pixels_index_' + uuid);
+      attachment_id: 7, sha256: sha, source_artifact_id: 'art_' + sha.slice(0, 32), generation: 'b'.repeat(32) } };
+  const pixelKey = 'pixels_index_' + uuid;
+  for (const [payload, key] of [[pixelStatus, coverageKey], [pixelIndex, pixelKey]]) {
+    check(payload, true, key);
+    check(payload, false, key, {'X-Npcink-Site-Id': 'other'});
+    check({...payload, retry_max:1}, false, key);
+    for (const extra of [{source_items:status.input.source_items}, {direct_wordpress_write:true}, {operation_source:'manual'}])
+      check({...payload, input:{...payload.input,...extra}}, false, key);
+  }
+  for (const media_attachment_ids of [[], [0], [1,2], ['7'], [false], [1.5], [2147483648], 7])
+    check({...pixelStatus, input:{...pixelStatus.input, media_attachment_ids}}, false, coverageKey);
+  for (const generation of [null, '', 'A'.repeat(32), 'a'.repeat(31), 'b'.repeat(33), ['b'.repeat(32)]])
+    check({...pixelIndex, input:{...pixelIndex.input, generation}}, false, pixelKey);
   const probe = media_source_page => ({...page, input:{...page.input, media_source_page}});
   check(probe({after_source_id:123,limit:100}),true,coverageKey);
   for (const after_source_id of [-1,'0',false,1.5,Number.MAX_SAFE_INTEGER+1,null])
