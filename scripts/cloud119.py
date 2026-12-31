@@ -167,6 +167,12 @@ def remote(req, read=False):
     return transport(program, capture=read, shared=req["action"] == "status")
 
 
+def sync_plan_id(head, status, change, reuse):
+    # Bind the reviewed switch, not transient free capacity (checked independently).
+    data = [head, status, sorted(change), sorted(set(change).intersection(reuse))]
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     sub = p.add_subparsers(dest="action", required=True)
@@ -179,11 +185,14 @@ def main(argv=None):
         group = a.add_mutually_exclusive_group()
         group.add_argument("--apply", action="store_true")
         if name == "sync":
+            a.add_argument("--plan-id", help="只读同步计划输出的摘要，仅与 --apply 同用")
             group.add_argument(
                 "--build-only", action="store_true", help="仅验证有变化的镜像，不切换"
             )
     argv = sys.argv[1:] if argv is None else argv
     args = p.parse_args(argv[:1] + argv[2:] if argv[1:2] == ["--"] else argv)
+    if args.action == "sync" and args.plan_id is not None and not args.apply:
+        p.error("--plan-id 仅与 --apply 同用")
     query = {"action": "status"}
     if args.action != "status":
         head = git("rev-parse", "HEAD").decode().strip()
@@ -241,10 +250,15 @@ def main(argv=None):
         for kind in change:
             print(kind, "复用镜像" if kind in reuse else "需要构建", flush=True)
         ops.require_capacity(capacity, change, reuse)
-        if plan:
-            if mainline:
-                print("另核查 CI、镜像安全、在途和授权后加 --apply")
-            return
+        if req["action"] == "sync":
+            plan_id = sync_plan_id(head, status, change, reuse)
+            if plan:
+                if mainline:
+                    print("另核查 CI、镜像安全、在途和授权后执行：")
+                    print(f"pnpm run dev119:sync --apply --plan-id {plan_id}")
+                return
+            if args.plan_id != plan_id:
+                raise ValueError("缺少计划摘要或现场、目标、构建范围已变化；重新查看并核对同步计划")
         req.update(
             target=head,
             archives={k: archive(head, k) for k in change},
