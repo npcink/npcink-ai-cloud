@@ -41,7 +41,7 @@ for _provider_flag_name in (
     os.environ[_provider_flag_name] = "false"
 os.environ["NPCINK_CLOUD_OPENAI_SAMPLE_CATALOG_PROFILE"] = ""
 os.environ["NPCINK_CLOUD_SITE_KNOWLEDGE_EMBEDDING_PROVIDER"] = "deterministic"
-os.environ["NPCINK_CLOUD_SITE_KNOWLEDGE_VECTOR_BACKEND"] = "postgres_json"
+os.environ.pop("NPCINK_CLOUD_SITE_KNOWLEDGE_VECTOR_BACKEND", None)
 os.environ["NPCINK_CLOUD_OTEL_EXPORTER_OTLP_ENDPOINT"] = ""
 
 from app.adapters.providers.base import ProviderAdapter
@@ -644,3 +644,21 @@ def seed_verified_text_model_evidence(database_url: str, *, capability: str = "t
                 error_code=None,
             )
         session.commit()
+
+
+@pytest.fixture
+def historical_vector_hits(monkeypatch):
+    """Opt in only for historical fixtures. Never replace a scoped or live backend."""
+    from app.domain.site_knowledge.service import SiteKnowledgeService
+    from tests.knowledge_fixtures import HistoricalVectorHits
+
+    original = SiteKnowledgeService._search_backend
+
+    def resolve(service):
+        if (service.settings.environment == "test"
+                and service.settings.site_knowledge_vector_backend == "postgres_json"
+                and service.vector_backend is None):
+            return HistoricalVectorHits(service.repository.session)
+        return original(service)
+
+    monkeypatch.setattr(SiteKnowledgeService, "_search_backend", resolve)

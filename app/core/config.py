@@ -582,17 +582,24 @@ class Settings(BaseSettings):
                 "site_knowledge_embedding_provider must be deterministic or siliconflow"
             )
         site_knowledge_backend = str(self.site_knowledge_vector_backend or "").strip()
-        if site_knowledge_backend not in {"postgres_json", "zilliz_cloud"}:
-            raise ValueError("site_knowledge_vector_backend must be postgres_json or zilliz_cloud")
+        if site_knowledge_backend != "zilliz_cloud" and not (
+            self.environment == "test" and site_knowledge_backend == "postgres_json"
+        ):
+            raise ValueError("site_knowledge_vector_backend must be zilliz_cloud")
+        self.site_knowledge_vector_backend = site_knowledge_backend
         metric_type = str(self.site_knowledge_vector_metric_type or "").strip().upper()
         if metric_type not in {"COSINE", "IP", "L2"}:
             raise ValueError("site_knowledge_vector_metric_type must be COSINE, IP, or L2")
         self.site_knowledge_vector_metric_type = metric_type
         if self.site_knowledge_rerank_provider != "disabled":
             raise ValueError("site_knowledge_rerank_provider is managed by provider connections")
-        if site_knowledge_backend == "zilliz_cloud" and (
-            "site_knowledge_vector_backend" in self.model_fields_set
-            or self.environment == "production"
+        # Production native credentials live exclusively in encrypted ServiceSetting.
+        # The generic client still requires a complete configuration at construction.
+        if (
+            site_knowledge_backend == "zilliz_cloud"
+            and self.environment != "production"
+            and (self.site_knowledge_zilliz_uri or self.site_knowledge_zilliz_token
+                 or not str(self.site_knowledge_zilliz_collection or "").strip())
         ):
             if not str(self.site_knowledge_zilliz_uri or "").strip():
                 raise ValueError(

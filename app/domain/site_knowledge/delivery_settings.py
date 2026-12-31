@@ -19,22 +19,25 @@ from app.adapters.repositories.commercial_service_audit_repository import (
 )
 from app.core.config import Settings
 from app.core.db import begin_sqlite_write, get_session
-from app.core.models import ProviderConnection, ServiceSetting
+from app.core.models import ProviderConnection, ServiceSetting, Site
 from app.domain.commercial.audit_context import ServiceAuditContext
 from app.domain.runtime.provider_budget import (
     SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
     ProviderBudgetService,
 )
+from app.domain.site_knowledge import article_projection, media_projection, native_zilliz
 from app.domain.site_knowledge.article_embedding import (
     NEW_ARTICLE_POLICY,
     ArticleEmbeddingGrant,
     _article_policy,
     account_revision,
+    bind_new_article_index,
 )
 from app.domain.site_knowledge.native_media import (
     NEW_MEDIA_POLICY,
     _media_policy,
     _ready_provider,
+    bind_new_media_index,
     media_index_id,
 )
 from app.domain.site_knowledge.vector_profile_contract import (
@@ -51,6 +54,7 @@ PROVIDER = SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
 class DeliveryChange(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
     kind: Literal["article", "media"]
+    operation: Literal["delivery", "search"] = "delivery"
     revision: str = Field(pattern="^[0-9a-f]{64}$")
     enabled: bool
     confirmed: bool
@@ -60,6 +64,11 @@ class DeliveryChange(BaseModel):
 
     @model_validator(mode="after")
     def check_fields(self) -> DeliveryChange:
+        if self.operation == "search":
+            rates = {"evidence", "text_price", "image_price"}
+            if not self.confirmed or self.model_fields_set & rates:
+                raise ValueError("Confirm search separately without changing rates")
+            return self
         if (
             not self.confirmed
             or self.enabled != bool(self.evidence)
@@ -76,10 +85,19 @@ class DeliveryConflict(ValueError):
 
 def _source(db: Session, settings: Settings, lock: bool) -> tuple[str, str, dict[str, Any]]:
     if (
-        settings.environment != "production"
+        settings.environment not in {"production", "development"}
+        or (settings.environment == "development" and (
+            not settings.internal_auth_token or settings.allow_dev_admin_internal_token_fallback
+        ))
         or settings.site_knowledge_vector_backend != "zilliz_cloud"
     ):
         return "", "environment", {}
+    return _provider_budget(db, settings, lock)
+
+
+def _provider_budget(
+    db: Session, settings: Settings, lock: bool
+) -> tuple[str, str, dict[str, Any]]:
     if settings.commercial_emergency_stop:
         return "", "emergency_stop", {}
     query = select(ProviderConnection).where(ProviderConnection.enabled.is_(True))
@@ -112,14 +130,28 @@ def _view(db: Session, settings: Settings, *, lock: bool = False) -> tuple[dict[
         row = db.get(ServiceSetting, key)
         cfg = row.config_json if row and isinstance(row.config_json, dict) else {}
         enabled = bool(row and row.enabled)
-        valid = (_article_policy if kind == "article" else _media_policy)(db) if enabled else None
+        valid = None
+        if enabled:
+            valid = (_article_policy(db, settings.environment) if kind == "article"
+                     else _media_policy(db, settings.environment))
+        meta = row.metadata_json if row and isinstance(row.metadata_json, dict) else {}
+        search = cfg.get("native_search") is True
+        rate_key = "price_revision" if kind == "article" else "revision"
         reason = ""
-        if cfg.get("native_search") is True:
+        if row and cfg.get("deployment") != settings.environment:
+            reason = "environment"
+            valid = None
+        elif search and (
+            not enabled or not meta.get("delivery_revision")
+            or not meta.get("search_price_revision")
+            or meta["search_price_revision"] != cfg.get(rate_key)
+        ):
             reason = "search_policy"
         elif row and (
             row.setting_kind != key
             or row.status != "ready"
             or not cfg
+            or type(cfg.get("native_search", False)) is not bool
             or (row.metadata_json is not None and not isinstance(row.metadata_json, dict))
             or (enabled and not valid)
             or (not enabled and not (row.metadata_json or {}).get("delivery_revision"))
@@ -127,7 +159,10 @@ def _view(db: Session, settings: Settings, *, lock: bool = False) -> tuple[dict[
             reason = "invalid"
         elif row and account and cfg.get("account_revision") != account:
             reason = "account_changed"
+        elif settings.environment == "development" and not _mounted(kind):
+            reason = kind + "_mount"
         material = [
+            settings.environment,
             key,
             account,
             limits,
@@ -140,6 +175,9 @@ def _view(db: Session, settings: Settings, *, lock: bool = False) -> tuple[dict[
         result[kind] = {
             "revision": sha256(json.dumps(material, sort_keys=True).encode()).hexdigest(),
             "configured": row is not None,
+            "native_search": search,
+            "search_managed": bool(enabled and meta.get("delivery_revision")
+                                   and reason not in ("invalid", "search_policy", "environment")),
             "enabled": enabled,
             "blocked": reason,
             "text_price": cfg.get("price_input" if kind == "article" else "query_price")
@@ -148,6 +186,32 @@ def _view(db: Session, settings: Settings, *, lock: bool = False) -> tuple[dict[
             "image_price": cfg.get("image_price") if valid and kind == "media" else None,
         }
     return result, account
+
+
+def _mounted(kind: str) -> bool:
+    return (article_projection if kind == "article" else media_projection).SECRET.is_file()
+
+
+def bind_new_delivery(db: Session, settings: Settings, site: Site) -> None:
+    """Only a new activation may consume the matching operator policies."""
+    env = settings.environment
+    if env == "production":
+        bind_new_article_index(db, site)
+        bind_new_media_index(db, site, deployment=env)
+        return
+    if env != "development":
+        return
+    article = _article_policy(db, env)
+    media = _media_policy(db, env)
+    if not article and not media:
+        return
+    account, blocked, _ = _source(db, settings, False)
+    if blocked:
+        return
+    if article and article["account_revision"] == account and _mounted("article"):
+        bind_new_article_index(db, site, deployment=env)
+    if media and media["account_revision"] == account and _mounted("media"):
+        bind_new_media_index(db, site, deployment=env)
 
 
 def site_delivery_state(
@@ -161,10 +225,22 @@ def site_delivery_state(
     state = {"article": "unbound", "media": "unbound"}
     if not reader and not media:
         return state
-    account, blocked, _ = _source(db, settings, False)
+    if settings.environment == "development":
+        account, blocked, _ = _provider_budget(db, settings, False)
+        active = not blocked and settings.site_knowledge_vector_backend == "zilliz_cloud"
+        article_active = active and _mounted("article")
+        media_active = active and _mounted("media")
+        if reader and not reader.development_policy:
+            reader = None
+    else:
+        account, blocked, _ = _source(db, settings, False)
+        article_active = media_active = not blocked and native_zilliz.activated(db)
     if reader:
+        index = db.get(Site, reader.read_index) if reader.read_index else None
         ready = (
-            not blocked
+            article_active
+            and index is not None
+            and (index.metadata_json or {}).get(article_projection.PENDING, []) == []
             and reader.incremental
             and reader.price_revision
             and reader.account_revision == account
@@ -173,9 +249,10 @@ def site_delivery_state(
     if media:
         row = db.get(ServiceSetting, media_index_id(site_id))
         ready_media = (
-            not blocked
+            media_active
             and media["enabled"]
             and row
+            and (row.metadata_json or {}).get(media_projection.STATE, "ready") == "ready"
             and row.config_json
             and row.config_json.get("account_revision") == account
         )
@@ -201,22 +278,30 @@ def save_delivery(
         row = db.get(ServiceSetting, key, with_for_update=True)
         view, account = _view(db, settings, lock=change.enabled)
         old = view[change.kind]
+        search = change.operation == "search"
         if (
             view["blocked"] == "environment"
             or old["revision"] != change.revision
-            or old["enabled"] == change.enabled
-            or old["blocked"] in ("invalid", "search_policy")
+            or (search and not old["search_managed"])
+            or old["native_search" if search else "enabled"] == change.enabled
+            or old["blocked"] in ("invalid", "search_policy", "environment")
             or (change.enabled and (view["blocked"] or old["blocked"]))
         ):
             raise DeliveryConflict
         if row is None:
             row = ServiceSetting(setting_id=key, setting_kind=key, status="ready")
             db.add(row)
-        if change.enabled:
+        cfg = dict(row.config_json or {})
+        meta = dict(row.metadata_json or {})
+        if search:
+            price_revision = cfg["price_revision" if change.kind == "article" else "revision"]
+            cfg["native_search"] = change.enabled
+            if change.enabled:
+                meta["search_price_revision"] = price_revision
+        elif change.enabled:
             price_revision = uuid4().hex
-            cfg = dict(row.config_json or {})
             cfg.update(
-                deployment="production",
+                deployment=settings.environment,
                 retrieval="milvus",
                 incremental=True,
                 account_revision=account,
@@ -234,9 +319,15 @@ def save_delivery(
                     query_price=change.text_price,
                     image_price=change.image_price,
                 )
-            row.config_json = cfg
-        row.enabled = change.enabled
-        row.metadata_json = {**(row.metadata_json or {}), "delivery_revision": uuid4().hex}
+        else:
+            price_revision = None
+            cfg["native_search"] = False
+        if not cfg.get("native_search"):
+            meta.pop("search_price_revision", None)
+        row.config_json = cfg
+        if not search:
+            row.enabled = change.enabled
+        row.metadata_json = {**meta, "delivery_revision": uuid4().hex}
         try:
             db.flush()
             result, _ = _view(db, settings)
@@ -260,10 +351,12 @@ def save_delivery(
                 actor_kind=audit.actor_kind,
                 actor_ref=audit.actor_ref,
                 payload_json={
-                    "enabled": change.enabled,
-                    "operator_attested": change.enabled,
+                    "operation": change.operation,
+                    "enabled": row.enabled,
+                    "native_search": result[change.kind]["native_search"],
+                    "operator_attested": change.enabled and not search,
                     "evidence_id": change.evidence,
-                    "price_revision": price_revision if change.enabled else None,
+                    "price_revision": price_revision,
                     "text_price": change.text_price,
                     "image_price": change.image_price,
                     "revision": result[change.kind]["revision"],

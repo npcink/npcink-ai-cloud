@@ -129,7 +129,8 @@ def test_media_images_do_not_consume_article_capacity_and_zero_is_unlimited(
         with get_session(database_url) as session:
             service = SiteKnowledgeService(
                 session,
-                settings=Settings(_env_file=None, environment="test", database_url=database_url),
+                settings=Settings(_env_file=None, environment="test", database_url=database_url,
+                                  site_knowledge_vector_backend="postgres_json"),
                 account_id="acct_independent",
                 account_vector_document_limit=1,
                 account_media_image_limit=0,
@@ -256,6 +257,7 @@ def test_full_image_capacity_allows_text_and_existing_image_refresh(tmp_path) ->
                     environment="test",
                     database_url=database_url,
                     site_knowledge_embedding_provider="deterministic",
+                    site_knowledge_vector_backend="postgres_json",
                 ),
                 account_id="acct_mixed",
                 account_vector_document_limit=1,

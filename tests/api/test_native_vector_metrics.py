@@ -62,18 +62,20 @@ def test_native_backend_and_replay(pilot, monkeypatch, mode):  # noqa: F811
     payload = safe(_native_articles())
     data = _execute(client, payload)["json"]["data"]
     assert data["status"] == (
-        "failed" if mode in ("pending", "offline", "missing") else "succeeded"
+        "succeeded" if mode == "hit" else "failed"
     )
     replay = _execute(client, payload, nonce="again")["json"]["data"]
     assert replay["run_id"] == data["run_id"] and replay["idempotent_replay"]
-    assert sent == ([] if mode == "pending" else ["needle"])
+    if mode == "sql":
+        assert data["error_code"] == "site_knowledge.index_not_ready"
+    assert sent == ([] if mode in ("sql", "pending") else ["needle"])
     assert calls == ([store.collection] if mode in ("hit", "missing", "offline") else [])
     with get_session(url) as db:
         metric = db.scalars(select(SiteKnowledgeSearchMetric)).one()
         assert metric.run_id == data["run_id"]
         assert metric.vector_backend == ("postgres_json" if mode == "sql" else "milvus")
         assert not metric.no_hit
-        assert metric.result_count == int(mode in ("sql", "hit"))
+        assert metric.result_count == int(mode == "hit")
         assert (
             _safe_row({"vector_backend": metric.vector_backend})["vector_backend"]
             == metric.vector_backend

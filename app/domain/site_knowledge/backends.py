@@ -63,8 +63,8 @@ class SiteKnowledgeVectorBackend(Protocol):
 
 
 def build_vector_backend(settings: Settings) -> SiteKnowledgeVectorBackend | None:
-    backend = str(settings.site_knowledge_vector_backend or "postgres_json").strip()
-    if backend == "postgres_json":
+    backend = str(settings.site_knowledge_vector_backend or "").strip()
+    if backend == "postgres_json" and settings.environment == "test":
         return None
     if backend == "zilliz_cloud":
         return ZillizCloudSiteKnowledgeBackend(settings)
@@ -350,10 +350,16 @@ class ZillizCloudSiteKnowledgeBackend:
                 "site_knowledge.zilliz_schema_incompatible",
                 "Zilliz site knowledge collection is missing source fields",
             )
-        if id_field.get("type") != self.data_type.VARCHAR:
+        # Replay replaces the same site/source/chunk key; generated IDs cannot do that.
+        if (
+            id_field.get("type") != self.data_type.VARCHAR
+            or id_field.get("is_primary") is not True
+            or description.get("auto_id") is not False
+            or id_field.get("auto_id", False) is not False
+        ):
             raise SiteKnowledgeBackendError(
                 "site_knowledge.zilliz_schema_incompatible",
-                "Zilliz site knowledge collection must use a varchar primary id",
+                "Zilliz site knowledge collection must use a caller-supplied varchar primary id",
             )
         if vector_field.get("type") != self.data_type.FLOAT_VECTOR:
             raise SiteKnowledgeBackendError(
@@ -410,10 +416,18 @@ class ZillizCloudSiteKnowledgeBackend:
 def native_backend(
     settings: Settings, secret: Path, user: str, collection: str
 ) -> ZillizCloudSiteKnowledgeBackend:
-    """Use only the scoped development mount, never a draft or production credential."""
+    """Use only scoped credentials; never a draft or the generic client token."""
     unavailable = SiteKnowledgeBackendError(
         "site_knowledge.index_not_ready", "Native projection unavailable"
     )
+    if settings.environment == "production":
+        from app.domain.site_knowledge.native_zilliz import active_settings
+
+        try:
+            scoped = active_settings(settings, user, collection)
+            return ZillizCloudSiteKnowledgeBackend(scoped)
+        except Exception:
+            raise unavailable from None
     if settings.environment not in ("development", "test"):
         raise unavailable
     try:

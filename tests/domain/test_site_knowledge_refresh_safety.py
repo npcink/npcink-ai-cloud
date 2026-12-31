@@ -64,6 +64,7 @@ def service(tmp_path: Any) -> Iterator[SiteKnowledgeService]:
                     environment="test",
                     database_url=database_url,
                     site_knowledge_embedding_provider="deterministic",
+                    site_knowledge_vector_backend="postgres_json",
                 ),
                 account_id="account",
                 account_vector_document_limit=2,

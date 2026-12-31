@@ -50,7 +50,7 @@ Evidence date: 2026-12-31
 | `ai-resources` | ai-resources, model-references | 部分 | events:health、provider-calls；另授权 resources models 读托管实例、有效期内证据和目录报价，不代表所有供应商在售模型 |
 | `external-services` | provider-connections | 部分 | overview.provider_budget；另授权 resources providers 读连接状态、选择、目录交接、预算关联与来源价格，不开放完整配置、密钥及主动测试；智谱沿用此连接与预算读取，通用模型不支持不等于密钥失效。开发表单固定地址仅用于配置，不扩展令牌权限 |
 | `runtime-profiles` | runtime-profiles, capability-probes/summary | 部分 | diagnostics runs 的实际选择；另授权 resources profiles 读共享来源、配置和有效候选、策略摘要，不开放探测原文 |
-| `vector-settings` | site-knowledge-vector-profile | 部分 | 0.2.1 `resources bindings` 仅限另授权的全局模型和原生契约；events:knowledge-index 可见历史后端；固定配置与重建已退役，文章测试连接的 Endpoint 和 Token 存在性仅供有目录管理权限的 Admin 编辑；文章与媒体投递开关、报价、版本及阻塞原因属敏感配置，不扩展诊断 CLI 或验证编号读取权限 |
+| `vector-settings` | site-knowledge-vector-profile | 部分 | 0.2.1 `resources bindings` 仅限另授权的全局模型和原生契约；events:knowledge-index 可见历史后端；固定配置与重建已退役，文章测试连接的 Endpoint 和 Token 存在性仅供有目录管理权限的 Admin 编辑；文章与媒体投递开关、搜索授权与可管理状态、报价、版本及阻塞原因属敏感配置，不扩展诊断 CLI 或验证编号读取权限 |
 | `sites/[siteId]` | sites, sites/:id, operations | 部分 | 按站点读取运行、插件活动；归属、站点目录和授权状态隔离，活动不等于在线 |
 | `accounts` | accounts, portal-users, sites | 隔离 | 目录、身份、创建回执和用户审计需账户权限 |
 | `accounts/[accountId]` | accounts/:id, quota-summary, credit-ledger, subscription, payment-orders | 隔离 | 配额、账本、调整回执和订单需独立权限 |

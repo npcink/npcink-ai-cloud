@@ -36,7 +36,7 @@ def test_inactive_article_connection(tmp_path: Path) -> None:
         if expected == 200:
             data = response.json()["data"]
             assert data["article_draft"] == {"endpoint": endpoint, "token_configured": True}
-            assert data["runtime"]["backend"] == "postgres_json"
+            assert data["runtime"]["backend"] == "zilliz_cloud"
             assert "vector_store" not in data and "provider" not in data
             assert data["receipt"]["event_kind"].endswith(".article_draft.save")
     read = client.get(path.removesuffix("/vector-store"), headers=build_internal_headers())

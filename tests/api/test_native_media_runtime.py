@@ -12,6 +12,7 @@ from app.core.models import (
     SiteKnowledgeChunk,
 )
 from app.domain.media_artifacts.store import LocalVolumeArtifactStore
+from app.domain.site_knowledge.media_projection import _backend as real_media_backend
 from app.domain.site_knowledge.native_media import SURFACE
 from tests.api.test_site_knowledge_runtime import (
     _build_client,
@@ -29,6 +30,7 @@ def media(tmp_path, monkeypatch):
         tmp_path, settings_overrides={"artifact_store_root": str(root)}
     )
     sent, options = seed_media(url, settings, monkeypatch)
+    monkeypatch.setattr("app.domain.site_knowledge.native_zilliz.activated", lambda db: True)
     stored = LocalVolumeArtifactStore(root).put(BytesIO(JPEG), max_bytes=1024 * 1024)
     with get_session(url) as db:
         db.add(
@@ -471,7 +473,7 @@ def test_budget_refusal_is_not_a_dispatch_or_permission_to_replay(media, monkeyp
         assert claim.index_bucket == ("monthly" if case == "incremental" else "initial")
 
 
-def _customer_media(media, *, search=True):
+def _customer_media(media, *, search=True, deployment="production"):
     from app.core.models import Site
     from app.domain.site_knowledge.native_media import NEW_MEDIA_POLICY, bind_new_media_index
 
@@ -480,6 +482,7 @@ def _customer_media(media, *, search=True):
     client.app.state.services.settings.site_knowledge_vector_backend = "zilliz_cloud"
     # Existing development pins never grant production access.
     assert _execute(client, body("index"), idempotency_key="dev")["status_code"] == 403
+    client.app.state.services.settings.environment = deployment
     with get_session(url) as db:
         old = db.get(ServiceSetting, INDEX)
         policy = {k: old.config_json[k] for k in (
@@ -490,11 +493,11 @@ def _customer_media(media, *, search=True):
         db.flush()
         db.add(ServiceSetting(
             setting_id=NEW_MEDIA_POLICY, setting_kind=NEW_MEDIA_POLICY, status="ready",
-            config_json=dict(policy, deployment="production", retrieval="postgres_json",
+            config_json=dict(policy, deployment=deployment, retrieval="milvus",
                              incremental=True, native_search=search),
         ))
         db.flush()
-        bind_new_media_index(db, db.get(Site, SITE))
+        bind_new_media_index(db, db.get(Site, SITE), deployment=deployment)
         db.commit()
     assert not sent
 
@@ -508,11 +511,90 @@ def _media_state(client, key):
     return response["json"]["data"]["result"]["media_delivery"]
 
 
-def test_customer_media_lifecycle(media):
+@pytest.fixture(params=["production", "development"])
+def deployment(request, tmp_path, monkeypatch):
+    if request.param == "development":
+        from app.domain.site_knowledge import media_projection
+
+        mount = tmp_path / "media_mount"
+        mount.write_text("a" * 32)
+        monkeypatch.setattr(media_projection, "SECRET", mount)
+    return request.param
+
+
+def test_managed_image_environment_isolation(media, deployment):
+    from app.adapters.providers.base import ProviderExecutionError
+    from app.domain.site_knowledge import media_projection as mp
+    from tests.api.test_site_knowledge_runtime import _status_payload
+
+    _customer_media(media, deployment=deployment)
+    client, url, sent, options = media
+    settings = client.app.state.services.settings
+    coverage = _execute(client, _status_payload(), idempotency_key="coverage")
+    result = coverage["json"]["data"]["result"]
+    assert result["delivery_state"] == {"article": "unbound", "media": "ready"}
+    assert not result["article_delivery"]["enabled"]
+    assert not result["article_delivery"]["native_search"]
+    assert not sent and not options["flat"].calls
+    state = _media_state(client, "bound")
+    assert state["environment"] == deployment and state["enabled"]
+    request = body("index")
+    request["input"]["generation"] = state["generation"]
+    for operation in (mp.initialize_empty, mp.rebuild):
+        with pytest.raises(ProviderExecutionError):
+            operation(settings, SITE)
+    settings.environment = "development" if deployment == "production" else "production"
+    for action in (request, body("withdraw"), body("search")):
+        key = action["input"]["action"]
+        assert _execute(client, action, idempotency_key=key)["status_code"] == 403
+    with get_session(url) as db:
+        assert not db.query(ProviderBudgetClaim).count()
+        assert not db.query(SiteKnowledgeChunk).count()
+        assert not db.get(ServiceSetting, INDEX).metadata_json
+    assert not sent and not options["flat"].rows
+
+
+@pytest.mark.parametrize("fault", ["missing_mount", "mixed_host", "foreign_policy"])
+def test_development_managed_media_fails_closed(media, tmp_path, monkeypatch, fault):
+    from app.domain.site_knowledge import media_projection as mp
     from app.domain.site_knowledge.native_media import NEW_MEDIA_POLICY
 
-    _customer_media(media)
-    client, url, sent, _ = media
+    _customer_media(media, deployment="development")
+    client, url, sent, options = media
+    monkeypatch.setattr(mp, "SECRET", tmp_path / "not-mounted")
+    monkeypatch.setattr(mp, "_backend", real_media_backend)
+    with get_session(url) as db:
+        row = db.get(ServiceSetting, INDEX)
+        generation = row.config_json["generation"]
+        if fault == "mixed_host":
+            row.config_json = dict(row.config_json, host_sync_v1="a" * 64)
+        if fault == "foreign_policy":
+            policy = db.get(ServiceSetting, NEW_MEDIA_POLICY)
+            policy.config_json = dict(policy.config_json, deployment="production")
+        db.commit()
+    if fault == "missing_mount":
+        state = _media_state(client, "paused")
+        assert not state["enabled"] and state["generation"] == generation
+    request = body("index")
+    request["input"]["generation"] = generation
+    result = _execute(client, request, idempotency_key=fault)
+    if fault == "missing_mount":
+        assert result["json"]["data"]["status"] == "failed"
+    else:
+        assert result["status_code"] == 403
+    with get_session(url) as db:
+        assert not db.query(ProviderBudgetClaim).count()
+        assert not db.query(SiteKnowledgeChunk).count()
+        assert db.get(ServiceSetting, INDEX).config_json["items"] == {}
+    assert not sent and not options["flat"].rows
+
+
+def test_customer_media_lifecycle(media, deployment):
+    from app.domain.site_knowledge.native_media import NEW_MEDIA_POLICY
+
+    _customer_media(media, deployment=deployment)
+    client, url, sent, options = media
+    flat = options["flat"]
     state = _media_state(client, "empty")
     assert state["enabled"]
     assert state["items"] == [dict(attachment_id=7, sha256=None, indexed=False)]
@@ -525,6 +607,7 @@ def test_customer_media_lifecycle(media):
     assert _media_state(client, "not-pinned") == state
     result = _execute(client, request, idempotency_key="customer-add")
     assert result["json"]["data"]["status"] == "succeeded", result
+    assert flat.rows[7]["content_hash"] == DIGEST
     current = _media_state(client, "current")
     assert current["generation"] != state["generation"]
     assert current["items"] == [dict(attachment_id=7, sha256=DIGEST, indexed=True)]
@@ -534,6 +617,7 @@ def test_customer_media_lifecycle(media):
     assert same["json"]["data"]["status"] == "succeeded" and len(sent) == 1
     search = _execute(client, body("search"), idempotency_key="find")
     assert search["json"]["data"]["result"]["results"] == [dict(attachment_id=7, sha256=DIGEST)]
+    assert len(flat.calls) == 1
     with get_session(url) as db:
         db.get(ServiceSetting, NEW_MEDIA_POLICY).enabled = False
         db.commit()
@@ -543,6 +627,7 @@ def test_customer_media_lifecycle(media):
     withdraw["input"]["generation"] = current["generation"]
     removed = _execute(client, withdraw, idempotency_key="remove")
     assert removed["json"]["data"]["status"] == "succeeded"
+    assert not flat.rows
     assert not _media_state(client, "gone")["items"][0]["indexed"]
     assert len(sent) == 2
     with get_session(url) as db:
@@ -551,12 +636,12 @@ def test_customer_media_lifecycle(media):
         assert claims and all(claim.index_bucket == "monthly" for claim in claims)
 
 
-def test_customer_media_replacement_and_stale_withdrawal(media):
+def test_customer_media_replacement_and_stale_withdrawal(media, deployment):
     from hashlib import sha256
 
     from PIL import Image
 
-    _customer_media(media, search=False)
+    _customer_media(media, search=False, deployment=deployment)
     client, url, sent, _ = media
     change = body("index")
     change["input"]["generation"] = _media_state(client, "first")["generation"]
@@ -592,8 +677,8 @@ def test_customer_media_replacement_and_stale_withdrawal(media):
     assert len(sent) == 2
 
 
-def test_customer_media_uncertain_attempt_does_not_repeat(media):
-    _customer_media(media)
+def test_customer_media_uncertain_attempt_does_not_repeat(media, deployment):
+    _customer_media(media, deployment=deployment)
     client, _, sent, options = media
     options["usage"] = {"total_tokens": 1}
     change = body("index")
@@ -607,11 +692,11 @@ def test_customer_media_uncertain_attempt_does_not_repeat(media):
     assert second["json"]["data"]["status"] == "failed" and len(sent) == 1
 
 
-def test_customer_empty_and_orphan_media_never_charge(media):
+def test_customer_empty_and_orphan_media_never_charge(media, deployment):
     from app.core.models import SiteKnowledgeDocument
     from tests.api.test_site_knowledge_runtime import _status_payload
 
-    _customer_media(media)
+    _customer_media(media, deployment=deployment)
     client, url, sent, _ = media
 
     def empty(key):
@@ -648,8 +733,8 @@ def test_customer_empty_and_orphan_media_never_charge(media):
     empty("all-removed")
 
 
-def test_customer_status_lost_budget_blocks_new_image_without_losing_generation(media):
-    _customer_media(media)
+def test_customer_status_lost_budget_blocks_new_image_without_losing_generation(media, deployment):
+    _customer_media(media, deployment=deployment)
     client, url, sent, _ = media
     initial = _media_state(client, "budget-before")
     assert initial["enabled"]
@@ -664,3 +749,44 @@ def test_customer_status_lost_budget_blocks_new_image_without_losing_generation(
         db.commit()
     assert _media_state(client, "budget-restored") == initial
     assert not sent
+
+
+def test_customer_projection_repair_does_not_rebill(media, monkeypatch, deployment):
+    from app.adapters.providers.base import ProviderExecutionError
+    from app.domain.site_knowledge import media_projection as mp
+
+    _customer_media(media, deployment=deployment)
+    client, url, sent, options = media
+    flat = options["flat"]
+    settings = client.app.state.services.settings
+    change = body("index")
+    change["input"]["generation"] = _media_state(client, "before")["generation"]
+
+    def offline(**kwargs):
+        raise OSError("offline")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(flat, "upsert", offline)
+        result = _execute(client, change, idempotency_key="interrupt")
+        assert result["json"]["data"]["status"] == "succeeded"  # SQL receipt only
+    assert len(sent) == 1 and not flat.rows
+    with get_session(url) as db:
+        grant = db.get(ServiceSetting, INDEX)
+        token = grant.metadata_json[mp.STATE]
+        generation = grant.config_json["generation"]
+        claims = db.query(ProviderBudgetClaim).count()
+        assert token != "ready" and claims
+    search = _execute(client, body("search"), idempotency_key="blocked")
+    assert search["json"]["data"]["status"] == "failed" and len(sent) == 1
+    repair = dict(generation=generation, token=token, attachment=7)
+    for override in (dict(token="f" * 32), dict(generation="stale"), dict(attachment=8)):
+        with pytest.raises(ProviderExecutionError):
+            mp.repair_attachment(settings, SITE, **dict(repair, **override))
+        assert not flat.rows
+    mp.repair_attachment(settings, SITE, **repair)
+    assert flat.rows[7]["content_hash"] == DIGEST
+    with pytest.raises(ProviderExecutionError):
+        mp.repair_attachment(settings, SITE, **repair)
+    with get_session(url) as db:
+        assert db.get(ServiceSetting, INDEX).metadata_json[mp.STATE] == "ready"
+        assert len(sent) == 1 and db.query(ProviderBudgetClaim).count() == claims

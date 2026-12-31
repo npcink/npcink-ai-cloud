@@ -86,8 +86,7 @@ from app.domain.commercial.plan_catalog import (
 )
 from app.domain.commercial.site_write import lock_activation_site, lock_member_site
 from app.domain.service_settings import resolve_site_relink_policy
-from app.domain.site_knowledge.article_embedding import bind_new_article_index
-from app.domain.site_knowledge.native_media import bind_new_media_index
+from app.domain.site_knowledge.delivery_settings import bind_new_delivery
 
 WORDPRESS_ADDON_CONNECTION_PROVIDER = "wordpress_addon_connection"
 WORDPRESS_ADDON_CONNECTION_TTL_SECONDS = 10 * 60
@@ -2203,11 +2202,10 @@ class CommercialServiceSiteMixin(CommercialServiceAuditMixin):
                 site.status = SITE_STATUS_INACTIVE
 
             if (site_created and site.status == SITE_STATUS_ACTIVE
-                    and self.settings.environment == "production"
+                    and self.settings.environment in {"production", "development"}
                     and self.settings.site_knowledge_vector_backend == "zilliz_cloud"
                     and not self.settings.commercial_emergency_stop):
-                bind_new_article_index(session, site)
-                bind_new_media_index(session, site)
+                bind_new_delivery(session, self.settings, site)
 
             cloud_api_key = build_customer_api_key(
                 site_id=site.site_id,

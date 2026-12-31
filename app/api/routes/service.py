@@ -4844,7 +4844,11 @@ async def update_wordpress_delivery(request: Request) -> Any:
     data["receipt"] = _build_operator_receipt(
         event_kind="site_knowledge.delivery.save", scope_kind="service_setting",
         scope_id=DELIVERY_POLICIES[payload.kind], outcome="succeeded", audit_state="persisted",
-        effective_summary="Delivery enabled" if payload.enabled else "Delivery paused",
+        effective_summary=(
+            ("Search enabled" if payload.enabled else "Search paused")
+            if payload.operation == "search"
+            else ("Delivery enabled" if payload.enabled else "Delivery and search paused")
+        ),
         idempotency_key=request.headers.get("Idempotency-Key"),
     )
     return build_envelope(status="ok", message="Delivery settings saved", data=data, revision="m6")

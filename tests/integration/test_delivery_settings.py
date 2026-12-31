@@ -16,7 +16,8 @@ PATH = "/internal/admin/v1/site-knowledge-vector-profile"
 
 
 @pytest.mark.parametrize("existing", [False, True])
-def test_delivery_policy(tmp_path, existing):
+@pytest.mark.parametrize("environment", ["production", "development", "development_both"])
+def test_delivery_policy(tmp_path, existing, monkeypatch, environment):
     db, client = portal._build_client(tmp_path)
     account = register(client, "policy@example.com")
     settings = client.app.state.services.settings
@@ -50,6 +51,12 @@ def test_delivery_policy(tmp_path, existing):
         )
         return connection["site_id"]
 
+    def status():
+        with get_session(db) as session:
+            return SiteKnowledgeService(session, settings=settings).status(
+                site_id=site, input_payload={"include_coverage": True}
+            )
+
     body = dict(
         kind="article",
         enabled=True,
@@ -64,6 +71,9 @@ def test_delivery_policy(tmp_path, existing):
     settings.environment = "production"
     settings.browser_origin_allowlist = "https://cloud.example.com"
     client.headers.update({"origin": "https://cloud.example.com"})
+    settings.site_knowledge_vector_backend = "postgres_json"
+    assert read()["blocked"] == "environment"
+    settings.site_knowledge_vector_backend = "zilliz_cloud"
     assert read()["blocked"] == "provider"
     with get_session(db) as session:
         session.add(
@@ -98,6 +108,71 @@ def test_delivery_policy(tmp_path, existing):
         session.commit()
     before = read()
     assert before["blocked"] == ""
+    if environment == "development":
+        settings.environment = environment
+        mount = tmp_path / "milvus"
+        monkeypatch.setattr("app.domain.site_knowledge.media_projection.SECRET", mount)
+        article_mount = tmp_path / "article"
+        monkeypatch.setattr("app.domain.site_knowledge.article_projection.SECRET", article_mount)
+        assert read()["media"]["blocked"] == "media_mount"
+        media = dict(body, kind="media", image_price=1, revision=read()["media"]["revision"])
+        save(media, 409)
+        mount.write_text("a" * 32)
+        settings.allow_dev_admin_internal_token_fallback = True
+        assert read()["blocked"] == "environment"
+        settings.allow_dev_admin_internal_token_fallback = False
+        view = read()
+        assert not view["blocked"] and view["article"]["blocked"] == "article_mount"
+        save(dict(body, revision=view["article"]["revision"]), 409)
+        save(dict(media, revision=before["media"]["revision"]), 409)
+        old_site = connect(0) if existing else None
+        enabled = save(dict(media, revision=view["media"]["revision"]))
+        assert enabled["media"]["enabled"]
+        site = connect(1)
+        assert connect(2) == site
+        with get_session(db) as session:
+            assert _configured_reader(session, site) is None
+            assert not session.scalar(select(RunRecord))
+            assert (
+                session.get(ServiceSetting, NEW_MEDIA_POLICY).config_json["deployment"]
+                == environment
+            )
+            grant = session.get(ServiceSetting, media_index_id(site))
+            if existing:
+                assert old_site == site and grant is None
+            else:
+                assert grant.config_json["deployment"] == environment
+                assert grant.config_json["items"] == {} and not grant.config_json["native_search"]
+        if existing:
+            assert "delivery_state" not in status()
+        else:
+            result = status()
+            assert result["delivery_state"] == dict(article="unbound", media="ready")
+            assert not result["article_delivery"]["enabled"]
+            assert not result["article_delivery"]["native_search"]
+            assert result["media_delivery"]["enabled"]
+        settings.environment = "production"
+        assert read()["media"]["blocked"] == "environment"
+        pause = dict(kind="media", enabled=False, confirmed=True)
+        save(dict(pause, revision=read()["media"]["revision"]), 409)
+        settings.environment = environment
+        mount.unlink()
+        if not existing:
+            result = status()
+            assert result["delivery_state"] == dict(article="unbound", media="paused")
+            assert not result["media_delivery"]["enabled"]
+        assert not save(dict(pause, revision=read()["media"]["revision"]))["media"]["enabled"]
+        return
+    if environment == "development_both":
+        settings.environment = "development"
+        article_mount = tmp_path / "articles"
+        mount = tmp_path / "media"
+        monkeypatch.setattr("app.domain.site_knowledge.article_projection.SECRET", article_mount)
+        monkeypatch.setattr("app.domain.site_knowledge.media_projection.SECRET", mount)
+        article_mount.write_text("a" * 32)
+        assert not read()["article"]["blocked"] and read()["media"]["blocked"] == "media_mount"
+        mount.write_text("b" * 32)
+        before = read()
     body.update(revision=before["article"]["revision"])
     for bad in [
         dict(native_search=True),
@@ -125,12 +200,29 @@ def test_delivery_policy(tmp_path, existing):
         assert len(events) == 2 and all(e.payload_json["evidence_id"] == "8374621" for e in events)
     site = connect(1)
 
-    def status():
+    if environment == "development_both":
+        if existing:
+            assert "delivery_state" not in status()
+            with get_session(db) as session:
+                assert site == old_site and _configured_reader(session, site) is None
+                assert session.get(ServiceSetting, media_index_id(site)) is None
+            return
+        article_mount.unlink()
+        assert status()["delivery_state"] == dict(article="paused", media="ready")
+        article_mount.write_text("a" * 32)
+        mount.unlink()
+        assert status()["delivery_state"] == dict(article="ready", media="paused")
+        mount.write_text("b" * 32)
         with get_session(db) as session:
-            return SiteKnowledgeService(session, settings=settings).status(
-                site_id=site, input_payload={"include_coverage": True}
-            )
-
+            reader = _configured_reader(session, site)
+            assert reader.development_policy and not reader.available_in("production")
+            assert not reader.allows_surface("development", change=False, payload={})
+            assert not reader.allows_surface("development", change=False, payload={
+                "search_surface": "wordpress_native_articles_v1"
+            })
+    elif not existing:
+        assert status()["delivery_state"] == dict(article="paused", media="paused")
+    monkeypatch.setattr("app.domain.site_knowledge.native_zilliz.activated", lambda db: True)
     expected = "unbound" if existing else "ready"
     assert status()["delivery_state"] == dict(article=expected, media=expected)
     with get_session(db) as session:
@@ -148,11 +240,25 @@ def test_delivery_policy(tmp_path, existing):
             and not grant.config_json["items"]
         )
         generation = grant.config_json["generation"]
+    # Already bound without search: changing the shared policy must not upgrade this site.
+    search = dict(operation="search", kind="article", enabled=True, confirmed=True,
+                  revision=media["article"]["revision"])
+    for bad in (dict(text_price=1), dict(image_price=None), dict(evidence="1234"),
+                dict(confirmed=False), dict(native_search=True), dict(operation="other")):
+        save({**search, **bad}, 422)
+    authorized = save(search)
+    save(search, 409)
+    assert authorized["article"]["native_search"] and not authorized["media"]["native_search"]
+    assert connect(3) == site and not status()["article_delivery"]["native_search"]
+    with get_session(db) as session:
+        assert not _configured_reader(session, site).native_search
     pause = dict(
-        kind="article", enabled=False, confirmed=True, revision=media["article"]["revision"]
+        kind="article", enabled=False, confirmed=True, revision=authorized["article"]["revision"]
     )
     paused = save(pause)
     assert not paused["article"]["enabled"] and paused["media"]["enabled"]
+    assert not paused["article"]["native_search"]
+    save(dict(search, revision=paused["article"]["revision"]), 409)
     result = status()
     assert result["delivery_state"] == dict(article="paused", media="ready")
     assert result["article_delivery"]["enabled"] and result["media_delivery"]["enabled"]
@@ -165,6 +271,7 @@ def test_delivery_policy(tmp_path, existing):
         )
     resumed = save(dict(body, revision=paused["article"]["revision"], text_price=1.2))
     assert resumed["article"]["text_price"] == 1.2
+    assert not resumed["article"]["native_search"]
     assert status()["delivery_state"] == dict(article="ready", media="ready")
     settings.commercial_emergency_stop = True
     assert status()["delivery_state"] == dict(article="paused", media="paused")

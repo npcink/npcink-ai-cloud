@@ -44,8 +44,9 @@ def test_zilliz_collection_validation_rejects_wrong_metric() -> None:
     class FakeClient:
         def describe_collection(self, _collection: str) -> dict[str, object]:
             return {
+                "auto_id": False,
                 "fields": [
-                    {"name": "id", "type": "VARCHAR"},
+                    {"name": "id", "type": "VARCHAR", "is_primary": True},
                     {"name": "vector", "type": "FLOAT_VECTOR", "params": {"dim": 4096}},
                     {"name": "site_id", "type": "VARCHAR"},
                     {"name": "post_id", "type": "INT64"},

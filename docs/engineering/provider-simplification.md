@@ -4,6 +4,8 @@ Status: current
 Owner: Cloud provider configuration
 Authority: self; referenced by `AGENTS.md`.
 
+**生产向量连接（候选）**：`app.ops.native_zilliz` 复用 `native_zilliz_production_v1`，不是模型供应商或 Admin 草稿。`stage` 加密保存同目标两份不同凭据，`verify` 只检元数据，二者均不启用。获准后 `activate` 锁定同一行，复核两种身份及预置集合后原子启用；`deactivate` 只停止新客户端，不撤回在途请求。轮换须先停用，禁止借轮换换库。运行时只解密固定用途对应的凭据，不使用环境令牌或开发挂载。无新增模型配置、报价或账本。权限与数据核验见[向量切换记录](native-media-milvus.md)。
+
 ### 2026-12-31｜托管 Agent 账户配置（独立候选）
 
 基线 `53f084d5`。119 开发库只读检查没有智谱连接或相应预算。将账户配置与尚未合并的执行候选分开：外部能力顶层「托管 Agent」复用 `/admin/external-services?category=agent`、原供应商 API 和加密存储。固定一个 `zhipu` 账户和地址，不注册模型、运行路由、健康探测或计费。只允许开发或测试存储，生产拒绝；开发登录会话显示入口，开发连接目录提供固定地址。保存凭据不验证有效性，也不授权调用。预算在原服务设置页单独填写。

@@ -70,6 +70,7 @@ from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_SYNC_ABILITY,
     SiteKnowledgeContractViolation,
     coerce_positive_int,
+    is_reference_query,
     normalize_media_source_page,
     normalize_source_items,
     normalize_source_passages,
@@ -81,10 +82,7 @@ from app.domain.site_knowledge.contracts import (
 )
 from app.domain.site_knowledge.delivery_evidence import PUBLIC_TEXT_V3, normalize_delivery_evidence
 from app.domain.site_knowledge.delivery_settings import site_delivery_state
-from app.domain.site_knowledge.embedding import (
-    cosine_similarity,
-    embed_text_deterministic,
-)
+from app.domain.site_knowledge.embedding import embed_text_deterministic
 from app.domain.site_knowledge.internal_link_search_quality import (
     rank_internal_link_search_results,
 )
@@ -135,7 +133,6 @@ MAX_DOCUMENT_CONTENT_CHARS = 50000
 MAX_CHUNKS_PER_DOCUMENT = 64
 MAX_SEARCH_FILTER_ITEMS = 20
 MAX_SYNC_POST_IDS = 1000
-MAX_EXPLICIT_SQL_SEARCH_CHUNKS = 5000
 DEFAULT_EVIDENCE_MIN_SCORE = 0.45
 DEFAULT_REQUIRED_EVIDENCE_SOURCES = 1
 ALLOWED_NO_HIT_POLICIES = frozenset({"abstain", "fallback_to_general", "return_empty"})
@@ -829,6 +826,16 @@ class SiteKnowledgeService:
                 raise SiteKnowledgeBackendError(
                     "site_knowledge.refresh_incomplete", "incomplete remote refresh"
                 )
+            if article_change and article_projection.policy_projection(
+                self.settings, self._publication_binding()
+            ):
+                article_projection.prepare_write(
+                    self.repository.session,
+                    self.settings,
+                    source_site,
+                    self._publication_binding(),
+                    publish=False,
+                )
             self._embed_remote_refresh(site_id, source_site, run_id, pending)
             self._publish_remote_refresh(site_id, pending)
         if article_change and self.budget_run is not None:
@@ -1013,7 +1020,10 @@ class SiteKnowledgeService:
             "write_posture": "suggestion_only",
             "direct_wordpress_write": False,
         }
-        if self.settings.environment == "production" and (
+        managed_delivery = self.settings.environment == "production" or bool(
+            reader and reader.development_policy
+        )
+        if (managed_delivery or media_access) and (
             include_coverage or (media_access and (media_page or media_attachment_ids))
         ):
             # Keep the binding for free withdrawals and outstanding receipts. A temporary
@@ -1021,7 +1031,9 @@ class SiteKnowledgeService:
             delivery = site_delivery_state(
                 self.repository.session, self.settings, site_id, reader, media_access
             )
-            if include_coverage:
+            # A media-only development site can resolve a pre-grant article capture
+            # as unbound. Never make that claim on behalf of a legacy reader.
+            if include_coverage and (managed_delivery or reader is None):
                 result["delivery_state"] = delivery
             if media_access and delivery["media"] != "ready":
                 media_access.update(enabled=False, native_search=False)
@@ -1068,6 +1080,26 @@ class SiteKnowledgeService:
             }
         return result
 
+    def _reference_reader(
+        self, site_id: str, payload: dict[str, Any], query: str,
+    ) -> ArticleEmbeddingGrant:
+        run = self.budget_run
+        reader = self._text_reader(site_id)
+        if (not run or run.site_id != site_id or not reader or not reader.managed
+                or self.settings.environment not in {"development", "test"}
+                or not is_reference_query(payload) or reader.retrieval != "milvus"
+                or reader.binding != self._publication_binding()):
+            raise SiteKnowledgeBackendError("site_knowledge.index_not_ready", "Invalid reader")
+        policy = run.policy_json or {}
+        answer = (run.ability_name == "npcink-cloud/connector-runtime" and reader.site_answer
+                  and policy.get(ANSWER_QUERY) == hashlib.sha256(query.encode()).hexdigest())
+        reference = (run.ability_name == SITE_KNOWLEDGE_SEARCH_ABILITY and reader.reference_search
+                     and ANSWER_QUERY not in policy and not reader.development_policy)
+        price = reader.quote(self.repository.session, site_id)
+        if not (answer or reference) or not price or price != policy.get("embedding_price_cny"):
+            raise SiteKnowledgeBackendError("site_knowledge.scope_invalid", "Reader changed")
+        return reader
+
     def search(
         self,
         *,
@@ -1113,9 +1145,9 @@ class SiteKnowledgeService:
             index_site = self.article_index
         elif {"post", "page"}.intersection(source_types):
             index_site = self.text_site(site_id)
-            if index_site != site_id and (
-                set(source_types) - {"post", "page"} or self.vector_backend
-            ):
+            # An ungranted text-only query stops at scope_required below. Never
+            # construct a generic vector client to check a scoped permission.
+            if index_site != site_id and set(source_types) - {"post", "page"}:
                 raise SiteKnowledgeBackendError(
                     "site_knowledge.unsupported_search", "Incompatible source spaces"
                 )
@@ -1190,11 +1222,41 @@ class SiteKnowledgeService:
             self._require_sql_authority()
             self._require_embedding_pricing()
         binding = article_projection.search_binding(self.budget_run, native=native_articles)
+        reader = None
+        kinds: tuple[str, ...] = ("post",)
+        if (not native_articles and self.article_index
+                and self.embedding_provider_id == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
+                and self.settings.site_knowledge_vector_backend == "zilliz_cloud"):
+            reader = self._reference_reader(site_id, input_payload, query)
+            binding = reader.binding
+            kinds = tuple(k for k in ("post", "page") if k in source_types
+                          and (not post_types or k in post_types) and (k == "post" or reader.pages))
+            if not kinds:
+                raise SiteKnowledgeBackendError("site_knowledge.scope_invalid", "No allowed type")
+        if (native_articles and binding is not None and not indexed_embedding_models
+                and article_projection.policy_projection(self.settings, binding)):
+            article_projection.verify_empty_search(
+                self.repository.session, self.settings, site_id, binding
+            )
+            return self._native_article_response(
+                query=query, results=[], evidence_policy=evidence_policy, limit=max_results,
+            )
         projection = (
             article_projection.ready(self.repository.session, self.settings, site_id, binding)
             if binding is not None
             else None
         )
+        # Pin the read path before any query embedding can incur spend.
+        backend = self._search_backend() if projection is None else None
+
+        def verify_reference() -> None:
+            if reader is not None:
+                if reader != self._reference_reader(site_id, input_payload, query):
+                    raise SiteKnowledgeBackendError("site_knowledge.scope_invalid", "Stale grant")
+                article_projection.require_ready(
+                    self.repository.session, self.settings, site_id, reader.binding
+                )
+
         embedding_started = time.perf_counter()
         query_embedding = self._embed_text(
             query,
@@ -1204,50 +1266,29 @@ class SiteKnowledgeService:
         )
         embedding_ms = round((time.perf_counter() - embedding_started) * 1000, 1)
         retrieval_started = time.perf_counter()
-        results = None if projection is not None else self._search_vector_backend(
-            site_id=index_site,
-            query_embedding=query_embedding,
-            post_types=post_types,
-            statuses=statuses or ["publish"],
-            source_types=source_types,
-            current_post_id=current_post_id,
-            max_results=max_results,
-            intent=intent,
-            query=query,
-        )
-        if results is None:
+        if backend is not None:
+            results = self._search_vector_backend(
+                backend=backend, site_id=index_site,
+                query_embedding=query_embedding,
+                post_types=post_types,
+                statuses=statuses or ["publish"],
+                source_types=source_types,
+                current_post_id=current_post_id,
+                max_results=max_results,
+                intent=intent,
+                query=query,
+            )
+        else:
+            assert projection is not None
+            verify_reference()
+            chunks, scores = article_projection.candidates(
+                self.repository.session, projection, index_site, query_embedding,
+                query, _article_terms(query), current_post_id, kinds=kinds,
+            )
+            verify_reference()
             scored = []
-            if projection is not None:
-                chunks, scores = article_projection.candidates(
-                    self.repository.session, projection, index_site, query_embedding,
-                    query, _article_terms(query), current_post_id,
-                )
-            elif (self.settings.site_knowledge_vector_backend == "postgres_json"
-                  and (not native_articles or self.settings.environment == "test")):
-                chunks = self.repository.list_search_chunks(
-                    site_id=index_site,
-                    post_types=post_types,
-                    statuses=statuses or ["publish"],
-                    source_types=source_types,
-                    current_post_id=current_post_id,
-                    limit=MAX_EXPLICIT_SQL_SEARCH_CHUNKS,
-                    omit_vectors=False,
-                )
-                scores = None
-            else:
-                raise SiteKnowledgeBackendError(
-                    "site_knowledge.index_not_ready",
-                    "vector index is not ready",
-                )
             for chunk in chunks:
-                if scores is not None:
-                    score = scores[chunk.id]
-                else:
-                    embedding = chunk.embedding_json
-                    score = cosine_similarity(
-                        query_embedding,
-                        [float(v) for v in embedding] if isinstance(embedding, list) else [],
-                    )
+                score = scores[chunk.id]
                 lexical_bonus = (
                     0.0
                     if intent
@@ -1563,6 +1604,12 @@ class SiteKnowledgeService:
         self._require_sql_authority()
         self._require_embedding_pricing()
         source = run.site_id
+        if self.article_index and article_projection.policy_projection(
+            self.settings, self._publication_binding()
+        ):
+            article_projection.prepare_write(
+                session, self.settings, source, self._publication_binding(), publish=True
+            )
         before_docs, before_chunks = self.repository.site_storage(source, lock=True)
         for document in pending:
             # A WordPress ID has one current type. Replace its old root only at
@@ -2225,6 +2272,14 @@ class SiteKnowledgeService:
             extra={"run_id": run_id, "site_knowledge_timing": True},
         )
 
+    def _search_backend(self) -> SiteKnowledgeVectorBackend:
+        backend = self.vector_backend
+        if backend is None:
+            raise SiteKnowledgeBackendError(
+                "site_knowledge.index_not_ready", "vector index is not ready"
+            )
+        return backend
+
     def _search_vector_backend(
         self,
         *,
@@ -2237,10 +2292,10 @@ class SiteKnowledgeService:
         max_results: int,
         intent: str,
         query: str,
-    ) -> list[dict[str, object]] | None:
-        backend: SiteKnowledgeVectorBackend | None = self.vector_backend
+        backend: SiteKnowledgeVectorBackend | None = None,
+    ) -> list[dict[str, object]]:
         if backend is None:
-            return None
+            backend = self._search_backend()
         initial_limit = min(max(1, max_results * 4), 80)
         hits = backend.search(
             site_id=site_id,

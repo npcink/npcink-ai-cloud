@@ -3,41 +3,23 @@
 from __future__ import annotations
 
 import json
-import re
 from typing import Literal
 
 from app.core.config import Settings
 from app.core.db import get_session
 from app.core.models import ServiceSetting
-from app.core.secrets import decrypt_service_setting_secret, encrypt_service_setting_secret
-from app.domain.site_knowledge import article_projection, media_projection
+from app.core.secrets import encrypt_service_setting_secret
 from app.domain.site_knowledge.backends import (
     SiteKnowledgeBackendError,
     ZillizCloudSiteKnowledgeBackend,
 )
-from app.domain.site_knowledge.vector_profile import validated_zilliz_endpoint
-from app.domain.site_knowledge.vector_profile_contract import VL_DIMENSIONS, VL_METRIC
-
-SETTING = "native_zilliz_production_v1"
-COLLECTIONS = {"article": article_projection.COLLECTION, "media": media_projection.COLLECTION}
-
-
-def _invalid() -> SiteKnowledgeBackendError:
-    return SiteKnowledgeBackendError(
-        "site_knowledge.zilliz_config_missing", "Invalid production vector binding"
-    )
-
-
-def _binding(settings: Settings, endpoint: str, database: str) -> dict[str, str]:
-    if (
-        settings.environment != "production"
-        or not endpoint
-        or not endpoint.isascii()
-        or validated_zilliz_endpoint(endpoint) != endpoint
-        or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", database)
-    ):
-        raise _invalid()
-    return {"endpoint": endpoint, "database": database, **COLLECTIONS}
+from app.domain.site_knowledge.native_zilliz import (
+    COLLECTIONS,
+    SETTING,
+    _binding,
+    _invalid,
+    scoped_settings,
+)
 
 
 def _check_owner(row: ServiceSetting) -> None:
@@ -68,6 +50,9 @@ def stage(
             session.add(row)
         else:
             _check_owner(row)
+            if row.config_json != binding:
+                # Moving a dataset requires separate migration and readiness evidence.
+                raise _invalid()
         row.config_json = binding
         row.secret_ciphertext_json = secrets
         session.commit()
@@ -85,32 +70,10 @@ def verify(
         if row is None or row.config_json != binding:
             raise _invalid()
         _check_owner(row)
-        secrets = row.secret_ciphertext_json
-        if not isinstance(secrets, dict) or set(secrets) != set(COLLECTIONS):
-            raise _invalid()
-        try:
-            value = json.loads(decrypt_service_setting_secret(secrets[scope], settings=settings))
-        except (ValueError, RuntimeError, TypeError):
-            raise _invalid() from None
-        if (
-            not isinstance(value, dict)
-            or value.get("scope") != scope
-            or value.get("binding") != binding
-        ):
-            raise _invalid()
-        token = value.get("token")
-        if not isinstance(token, str) or not token.strip():
-            raise _invalid()
-    scoped = settings.model_copy(
-        update={
-            "site_knowledge_zilliz_uri": endpoint,
-            "site_knowledge_zilliz_database": database,
-            "site_knowledge_zilliz_token": token,
-            "site_knowledge_zilliz_collection": COLLECTIONS[scope],
-            "site_knowledge_embedding_dimensions": VL_DIMENSIONS,
-            "site_knowledge_vector_metric_type": VL_METRIC,
-        }
-    )
+        _probe(scoped_settings(settings, row, binding, scope))
+
+
+def _probe(scoped: Settings) -> None:
     try:
         backend = ZillizCloudSiteKnowledgeBackend(scoped)
         backend.client.close()
@@ -120,3 +83,45 @@ def verify(
         raise SiteKnowledgeBackendError(
             "site_knowledge.zilliz_connection_failed", "Production metadata probe failed"
         ) from None
+
+
+def activate(settings: Settings, *, endpoint: str, database: str) -> None:
+    """Explicit operator action after independent RBAC and dataset acceptance.
+
+    Probe both staged identities under the same row lock. A successful verify()
+    alone is never authorization, and no probe performs a data write.
+    """
+    binding = _binding(settings, endpoint, database)
+    if (
+        settings.site_knowledge_vector_backend != "zilliz_cloud"
+        or settings.commercial_emergency_stop
+    ):
+        raise _invalid()
+    with get_session(settings.database_url) as session, session.begin():
+        row = session.get(ServiceSetting, SETTING, with_for_update=True)
+        if not row:
+            raise _invalid()
+        _check_owner(row)
+        article = scoped_settings(settings, row, binding, "article")
+        media = scoped_settings(settings, row, binding, "media")
+        if article.site_knowledge_zilliz_token == media.site_knowledge_zilliz_token:
+            raise _invalid()
+        _probe(article)
+        _probe(media)
+        row.enabled, row.status = True, "ready"
+
+
+def deactivate(settings: Settings, *, endpoint: str, database: str) -> None:
+    """Stop new clients without deleting encrypted credentials or calling the cluster."""
+    binding = _binding(settings, endpoint, database)
+    with get_session(settings.database_url) as session, session.begin():
+        row = session.get(ServiceSetting, SETTING, with_for_update=True)
+        if (
+            not row
+            or row.setting_kind != SETTING
+            or row.config_json != binding
+            or not row.enabled
+            or row.status != "ready"
+        ):
+            raise _invalid()
+        row.enabled, row.status = False, "staged"

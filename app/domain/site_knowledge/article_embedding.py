@@ -64,6 +64,7 @@ class ArticleEmbeddingGrant:
     retrieval: str = "postgres_json"
     deployment: str = ""
     native_search: bool = False
+    development_policy: bool = False
 
 
     def available_in(self, environment: str) -> bool:
@@ -75,7 +76,7 @@ class ArticleEmbeddingGrant:
     def allows_surface(self, environment: str, *, change: bool, payload: dict) -> bool:
         if not self.available_in(environment):
             return False
-        if environment != "production":
+        if environment != "production" and not self.development_policy:
             return True
         if change:
             # permits_refresh validates the full change before dispatch.
@@ -90,6 +91,8 @@ class ArticleEmbeddingGrant:
         binding = {"space": VL_SPACE_ID, "account": self.account_revision}
         if self.read_index:
             binding.update(index=self.read_index, manifest=self.manifest)
+        if self.development_policy:
+            binding["policy"] = NEW_ARTICLE_POLICY
         if self.deployment:
             binding["deployment"] = self.deployment
         if self.retrieval == "milvus":
@@ -225,14 +228,15 @@ def reader_key(site_id: str) -> str:
 NEW_ARTICLE_POLICY = "new_wordpress_article_delivery"
 
 
-def _article_policy(session: Session) -> dict | None:
+def _article_policy(session: Session, deployment: str = "production") -> dict | None:
     row = session.get(ServiceSetting, NEW_ARTICLE_POLICY, populate_existing=True)
     if not (row and row.setting_kind == NEW_ARTICLE_POLICY and row.enabled
             and row.status == "ready" and isinstance(row.config_json, dict)):
         return None
     cfg = row.config_json
-    if not (cfg.get("deployment") == "production" and cfg.get("incremental") is True
-            and cfg.get("retrieval") in ("postgres_json", "milvus")
+    if not (deployment in {"production", "development"} and cfg.get("deployment") == deployment
+            and cfg.get("incremental") is True
+            and cfg.get("retrieval") == "milvus"
             and cfg.get("probe_revision") == VL_PROBE_REVISION
             and all(isinstance(cfg.get(k), str) and cfg[k].strip()
                     for k in ("account_revision", "price_revision"))
@@ -241,9 +245,11 @@ def _article_policy(session: Session) -> dict | None:
     return cfg
 
 
-def bind_new_article_index(session: Session, site: Site) -> None:
+def bind_new_article_index(
+    session: Session, site: Site, *, deployment: str = "production"
+) -> None:
     """Only from a new, activated Addon exchange, under the account lock."""
-    cfg = _article_policy(session)
+    cfg = _article_policy(session, deployment)
     if not cfg or not site.account_id or site.status != "active":
         return
     key = reader_key(site.site_id)
@@ -261,7 +267,7 @@ def bind_new_article_index(session: Session, site: Site) -> None:
     session.add(ServiceSetting(
         setting_id=key, setting_kind="native_article_reader", enabled=True, status="ready",
         config_json={"site_id": site.site_id, "index": index, "manifest": digest,
-                     "deployment": "production", "retrieval": "milvus",
+                     "deployment": deployment, "retrieval": "milvus",
                      "policy": NEW_ARTICLE_POLICY, "account_revision": cfg["account_revision"],
                      "incremental": True, "native_search": cfg.get("native_search") is True},
     ))
@@ -286,6 +292,7 @@ def _reader(
     site_answer: bool,
     deployment: str,
     native_search: bool,
+    development_policy: bool,
 ) -> ArticleEmbeddingGrant:
     return ArticleEmbeddingGrant(
         site,
@@ -300,6 +307,7 @@ def _reader(
         site_answer=site_answer,
         deployment=deployment,
         native_search=native_search,
+        development_policy=development_policy,
         retrieval=retrieval,
         read_index=index,
         manifest=digest,
@@ -316,10 +324,12 @@ def _configured_reader(session: Session, site_id: str) -> ArticleEmbeddingGrant 
     cfg = row.config_json
     policy_ready = True
     if isinstance(cfg, dict) and "policy" in cfg:
-        if (cfg["policy"] != NEW_ARTICLE_POLICY or cfg.get("deployment") != "production"
+        if (cfg["policy"] != NEW_ARTICLE_POLICY
+                or cfg.get("deployment") not in ("production", "development")
+                or cfg.get("retrieval") != "milvus"
                 or not isinstance(cfg.get("account_revision"), str) or not cfg["account_revision"]):
             raise RuntimeErrorBase(503, "site_knowledge.index_not_ready", "Invalid binding")
-        policy = _article_policy(session)
+        policy = _article_policy(session, cfg["deployment"])
         # Preserve storage and free withdrawals, but never fall back to a cached quote.
         if not policy or policy["account_revision"] != cfg["account_revision"]:
             policy_ready = False
@@ -380,6 +390,7 @@ def _configured_reader(session: Session, site_id: str) -> ArticleEmbeddingGrant 
         cfg.get("site_answer_internal_query") is True,
         cfg.get("deployment", ""),
         policy_ready and cfg.get("native_search") is True,
+        "policy" in cfg and cfg.get("deployment") == "development",
     )
 
 

@@ -13,10 +13,14 @@ from sqlalchemy.orm import Session, defer
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.core.config import Settings
-from app.core.models import RunRecord, Site
+from app.core.models import RunRecord, Site, SiteKnowledgeDocument
 from app.core.models import SiteKnowledgeChunk as Chunk
 from app.domain.runtime.errors import RuntimeErrorBase
-from app.domain.site_knowledge.article_embedding import ARTICLE_SPACE, _configured_reader
+from app.domain.site_knowledge.article_embedding import (
+    ARTICLE_SPACE,
+    NEW_ARTICLE_POLICY,
+    _configured_reader,
+)
 from app.domain.site_knowledge.backends import (
     SiteKnowledgeBackendError,
     ZillizCloudSiteKnowledgeBackend,
@@ -48,7 +52,9 @@ def _backend(settings: Settings) -> ZillizCloudSiteKnowledgeBackend:
 
 def _stamp(row: Chunk) -> str:
     # No post text, title, URL or provider credentials in the projection.
-    return sha256(f"{row.embedding_model}:{row.content_hash}:{row.chunk_text}".encode()).hexdigest()
+    prefix = "page:" if row.source_type == "page" else ""
+    data = f"{prefix}{row.embedding_model}:{row.content_hash}:{row.chunk_text}"
+    return sha256(data.encode()).hexdigest()
 
 
 def _scope(session: Session, source: str, binding: dict[str, str], *, lock: bool = False) -> Site:
@@ -72,6 +78,91 @@ def _scope(session: Session, source: str, binding: dict[str, str], *, lock: bool
     return site
 
 
+def policy_projection(settings: Settings, binding: dict[str, str]) -> bool:
+    return (
+        settings.environment == "production"
+        or binding.get("deployment") == "production"
+        or binding.get("policy") == NEW_ARTICLE_POLICY
+    )
+
+
+def _authorized_write(
+    session: Session, settings: Settings, source: str, binding: dict[str, str]
+) -> None:
+    reader = _configured_reader(session, source)
+    if (
+        settings.commercial_emergency_stop
+        or (
+            settings.site_knowledge_vector_backend != "zilliz_cloud"
+            and not (
+                settings.environment == "test"
+                and settings.site_knowledge_vector_backend == "postgres_json"
+                and not policy_projection(settings, binding)
+            )
+        )
+        or not reader
+        or not reader.available_in(settings.environment)
+        or reader.binding != binding
+        or not reader.quote(session, source, sync=True)
+    ):
+        raise _invalid()
+
+
+def prepare_write(
+    session: Session, settings: Settings, source: str, binding: dict[str, str], *, publish: bool
+) -> None:
+    """Probe before dispatch; persist readiness only in the SQL publication transaction."""
+    if (not policy_projection(settings, binding)
+            or binding.get("deployment") != settings.environment):
+        raise _invalid()
+    site = _scope(session, source, binding, lock=True)
+    _authorized_write(session, settings, source, binding)
+    meta = site.metadata_json or {}
+    if "milvus_manifest" in meta or PENDING in meta:
+        ready(session, settings, source, binding).client.close()
+        return
+    _require_empty_sql(session, site.site_id)
+    _require_empty_remote(_backend(settings), site.site_id)
+    if publish:
+        site.metadata_json = {**meta, "milvus_manifest": binding["manifest"], PENDING: []}
+        session.flush()
+
+
+def _require_empty_sql(session: Session, index: str) -> None:
+    for model in (SiteKnowledgeDocument, Chunk):
+        if (
+            session.scalar(select(model.id).where(model.site_id == index).limit(1))
+            is not None
+        ):
+            raise _invalid()
+
+
+def _require_empty_remote(backend: ZillizCloudSiteKnowledgeBackend, index: str) -> None:
+    try:
+        rows = backend.client.query(
+            collection_name=backend.collection,
+            filter=f'site_id == "{_escape_expr_string(index)}"',
+            output_fields=["site_id"],
+            limit=1,
+            consistency_level="Strong",
+        )
+    except Exception:
+        raise _invalid() from None
+    finally:
+        backend.client.close()
+    if not isinstance(rows, list) or rows:
+        raise _invalid()
+
+
+def verify_empty_search(
+    session: Session, settings: Settings, source: str, binding: dict[str, str]
+) -> None:
+    """Missing model labels alone do not prove an empty, healthy projection."""
+    index = require_ready(session, settings, source, binding).site_id
+    _require_empty_sql(session, index)
+    _require_empty_remote(_backend(settings), index)
+
+
 def reconcile(
     session: Session, settings: Settings, source: str, binding: dict[str, str], post: int
 ) -> None:
@@ -79,24 +170,47 @@ def reconcile(
     if type(post) is not int or post <= 0:
         raise _invalid()
     site = _scope(session, source, binding, lock=True)
+    # New-site policies only admit Posts. Legacy scoped readers may explicitly
+    # admit Pages, which share the same WordPress ID and revision fence.
+    typed = (not policy_projection(settings, binding)
+             and settings.environment in {"development", "test"})
     rows = list(
         session.scalars(
             select(Chunk)
             .where(
                 Chunk.site_id == site.site_id,
-                Chunk.source_type == "post",
+                Chunk.source_type.in_(("post", "page") if typed else ("post",)),
                 Chunk.source_id == post,
             )
             .order_by(Chunk.chunk_index)
         )
     )
+    if policy_projection(settings, binding):
+        meta = site.metadata_json or {}
+        if binding.get("deployment") != settings.environment or post not in meta.get(PENDING, []):
+            raise _invalid()
+        if rows and meta.get("milvus_manifest") != binding["manifest"]:
+            raise _invalid()
+    if rows:
+        # Repair can run long after SQL publication. Revocation blocks uploads,
+        # but must not prevent deletion of a withdrawn document.
+        _authorized_write(session, settings, source, binding)
+    kind = rows[0].source_type if rows else None
+    if kind == "page":
+        reader = _configured_reader(session, source)
+        meta = site.metadata_json or {}
+        if (not reader or not reader.pages or not reader.available_in(settings.environment)
+                or settings.site_knowledge_vector_backend != "zilliz_cloud"
+                or meta.get("milvus_manifest") != binding["manifest"]
+                or post not in meta.get(PENDING, [])):
+            raise _invalid()
     chunks = []
     for i, row in enumerate(rows):
         vector = row.embedding_json
         if (
             row.post_id != post
             or row.chunk_index != i
-            or row.post_type != "post"
+            or row.post_type != kind or row.source_type != kind
             or row.post_status != "publish"
             or row.embedding_model != VL_SPACE_ID
             or not isinstance(vector, list)
@@ -108,7 +222,7 @@ def reconcile(
         chunks.append(
             dict(
                 post_id=post,
-                post_type="post",
+                post_type=kind,
                 post_status="publish",
                 chunk_index=i,
                 content_hash=_stamp(row),
@@ -121,10 +235,15 @@ def reconcile(
     backend = _backend(settings)
     if chunks:
         backend.upsert_chunks(site_id=site.site_id, chunks=chunks)
-    else:
+    if kind != "post":
         backend.delete_source_index(site.site_id, "post", post)
+    if typed and kind != "page":
+        backend.delete_source_index(site.site_id, "page", post)
     meta = dict(site.metadata_json or {})
     meta[PENDING] = [p for p in meta.get(PENDING, []) if p != post]
+    if policy_projection(settings, binding) and not meta[PENDING] and "milvus_manifest" not in meta:
+        # A withdrawal before the first publication proves neither import nor readiness.
+        del meta[PENDING]
     site.metadata_json = meta
     session.flush()
 
@@ -181,14 +300,23 @@ def search_binding(run: RunRecord | None, *, native: bool) -> dict[str, str] | N
     return None
 
 
-def ready(
+def require_ready(
     session: Session, settings: Settings, source: str, binding: dict[str, str]
-) -> ZillizCloudSiteKnowledgeBackend:
+) -> Site:
+    if policy_projection(settings, binding) and binding.get("deployment") != settings.environment:
+        raise _invalid()
     site = _scope(session, source, binding)
     # A successful incremental write is not proof of a verified initial import.
     meta = site.metadata_json or {}
     if meta.get("milvus_manifest") != binding["manifest"] or meta.get(PENDING) != []:
         raise _invalid()
+    return site
+
+
+def ready(
+    session: Session, settings: Settings, source: str, binding: dict[str, str]
+) -> ZillizCloudSiteKnowledgeBackend:
+    require_ready(session, settings, source, binding)
     return _backend(settings)
 
 
@@ -200,17 +328,24 @@ def candidates(
     query: str,
     pairs: list[tuple[str, str]],
     current_post_id: int = 0,
+    *,
+    kinds: tuple[str, ...] = ("post",),
 ) -> tuple[list[Chunk], dict[int, float]]:
     if len(vector) != VL_DIMENSIONS or not 0 < math.hypot(*vector) < math.inf:
         raise _invalid()
     exclude = f" and post_id != {current_post_id}" if current_post_id > 0 else ""
+    if not kinds or not set(kinds) <= {"post", "page"}:
+        raise _invalid()
+    scope = " or ".join(
+        f'(source_type == "{kind}" and post_type == "{kind}")' for kind in kinds
+    )
     result = search_batches(
         backend,
         data=[vector],
         limit=80,
         strong=True,
-        expression=f'site_id == "{_escape_expr_string(index)}" and source_type == "post" '
-        'and post_type == "post" and post_status == "publish"' + exclude,
+        expression=f'site_id == "{_escape_expr_string(index)}" and ({scope}) '
+        'and post_status == "publish"' + exclude,
         output_fields=["site_id", "post_id", "source_id", "chunk_index", "content_hash"],
     )
     scores = {}
@@ -239,8 +374,8 @@ def candidates(
         select(Chunk)
         .where(
             Chunk.site_id == index,
-            Chunk.source_type == "post",
-            Chunk.post_type == "post",
+            Chunk.source_type.in_(kinds),
+            Chunk.post_type == Chunk.source_type,
             Chunk.post_status == "publish",
             Chunk.source_id == Chunk.post_id,
             Chunk.embedding_model == VL_SPACE_ID,

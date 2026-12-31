@@ -208,14 +208,9 @@ def _hits(service, site="alpha"):
             limit=100,
         )
     else:
-        rows = service.repository.list_search_chunks(
-            site_id=site,
-            post_types=[],
-            statuses=["publish"],
-            source_types=[],
-            current_post_id=0,
-            limit=100,
-        )
+        rows = service.repository.session.scalars(select(SiteKnowledgeChunk).where(
+            SiteKnowledgeChunk.site_id == site, SiteKnowledgeChunk.post_status == "publish",
+        ))
     return {(row.source_type, row.source_id) for row in rows}
 
 

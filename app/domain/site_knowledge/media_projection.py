@@ -192,35 +192,83 @@ def _verify(backend: Backend, site: str, rows: dict[int, SiteKnowledgeChunk]) ->
         _check(entities, site, page)
 
 
+def _empty(session: Session, site: str, settings: Settings) -> Backend:
+    for model in (SiteKnowledgeDocument, SiteKnowledgeChunk):
+        if session.scalar(select(model.id).where(model.site_id == site).limit(1)) is not None:
+            raise _invalid()
+    backend = _backend(settings)
+    # Check the entire derived site, not only rows matching the current media schema.
+    try:
+        rows = backend.client.query(
+            collection_name=backend.collection,
+            filter=f'site_id == "{_escape_expr_string(site)}"',
+            output_fields=["site_id"],
+            limit=1,
+            consistency_level="Strong",
+        )
+    except Exception:
+        raise _invalid() from None
+    if not isinstance(rows, list) or rows:
+        raise _invalid()
+    return backend
+
+
 def ready(session: Session, settings: Settings, index: Site, items: dict[str, str]) -> Backend:
-    if (_grant(session, index).metadata_json or {}).get(STATE) != "ready":
+    grant = _grant(session, index)
+    meta = grant.metadata_json or {}
+    from app.domain.site_knowledge.native_media import managed_binding
+
+    if managed_binding(settings, grant.config_json or {}) and not items and STATE not in meta:
+        # Only the already authorized first request may initialize a truly empty scope.
+        from app.domain.site_knowledge.native_media import _deployed, _manifest
+
+        cfg = _manifest(session, index)
+        _deployed(session, settings, cfg, "index")
+        if cfg["items"]:
+            raise _invalid()
+        backend = _empty(session, index.site_id, settings)
+        grant.metadata_json = {**meta, STATE: "ready"}
+        session.flush()
+        return backend
+    if meta.get(STATE) != "ready":
         raise _invalid()
     backend = _backend(settings)
     _verify(backend, index.site_id, _rows(session, index, items))
     return backend
 
 
-def commit_changes(session: Session, settings: Settings, index: Site, changed: set[int]) -> None:
+def mark_pending(grant: ServiceSetting, changed: set[int]) -> str:
+    token = uuid4().hex
+    meta = grant.metadata_json or {}
+    grant.metadata_json = {**meta, STATE: token, "media_pending_ids": sorted(
+        changed.union(meta.get("media_pending_ids", []))
+    )}
+    return token
+
+
+def commit_changes(
+    session: Session, settings: Settings, index: Site, changed: set[int],
+    *, replacement: str | None = None,
+) -> None:
     """Commit SQL even if Milvus is down. Concurrent changes force explicit repair."""
-    if not changed or settings.environment == "production":
+    if not changed:
         session.commit()
         return
     source = (index.metadata_json or {})["media_source_site"]
     session.flush()
     grant = _grant(session, index)
     meta = grant.metadata_json or {}
-    token = uuid4().hex
-    grant.metadata_json = {**meta, STATE: token}
+    token = mark_pending(grant, changed)
     session.commit()
     try:
-        _project(settings, source, changed, token, meta.get(STATE) == "ready")
+        _project(settings, source, changed, token, meta.get(STATE) == (replacement or "ready"))
     except Exception:
         logging.getLogger(__name__).warning("Media projection pending repair")
 
 
 def initialize_empty(settings: Settings, source: str) -> None:
     """Trusted host only: verify a new scope without deleting or repairing any rows."""
-    from app.domain.site_knowledge.native_media import _index, _manifest
+    from app.domain.site_knowledge.native_media import _index, _manifest, managed_binding
 
     if (
         settings.environment not in ("development", "test")
@@ -229,36 +277,20 @@ def initialize_empty(settings: Settings, source: str) -> None:
         raise _invalid()
     with get_session(settings.database_url) as session:
         index = _index(session, source)
-        _manifest(session, index)
+        if managed_binding(settings, _manifest(session, index)):
+            raise _invalid()
         grant = _grant(session, index)
         meta = grant.metadata_json or {}
         if STATE in meta:
             raise _invalid()
-        site = index.site_id
-        for model in (SiteKnowledgeDocument, SiteKnowledgeChunk):
-            if session.scalar(select(model.id).where(model.site_id == site).limit(1)) is not None:
-                raise _invalid()
-        backend = _backend(settings)
-        # Check the entire derived site, not only rows matching the current media schema.
-        try:
-            rows = backend.client.query(
-                collection_name=backend.collection,
-                filter=f'site_id == "{_escape_expr_string(site)}"',
-                output_fields=["site_id"],
-                limit=1,
-                consistency_level="Strong",
-            )
-        except Exception:
-            raise _invalid() from None
-        if not isinstance(rows, list) or rows:
-            raise _invalid()
+        _empty(session, index.site_id, settings)
         grant.metadata_json = {**meta, STATE: "ready"}
         session.commit()
 
 
 def rebuild(settings: Settings, source: str) -> None:
     """Explicit authorized host import/repair. No model, network fallback or new grant."""
-    from app.domain.site_knowledge.native_media import MEDIA, _index
+    from app.domain.site_knowledge.native_media import MEDIA, _index, managed_binding
 
     if (
         settings.environment not in ("development", "test")
@@ -267,6 +299,8 @@ def rebuild(settings: Settings, source: str) -> None:
         raise _invalid()
     with get_session(settings.database_url) as session:
         grant = _grant(session, _index(session, source))
+        if managed_binding(settings, grant.config_json or {}):
+            raise _invalid()
         if grant.setting_kind != MEDIA or not grant.enabled or grant.status != "ready":
             raise _invalid()
         token = uuid4().hex
@@ -275,15 +309,32 @@ def rebuild(settings: Settings, source: str) -> None:
     _project(settings, source, None, token, True)
 
 
-def _project(
-    settings: Settings, source: str, changed: set[int] | None, token: str, can_publish: bool
+def repair_attachment(
+    settings: Settings, source: str, *, generation: str, token: str, attachment: int
 ) -> None:
-    from app.domain.site_knowledge.native_media import MEDIA, _index, _manifest, _manifest_valid
+    """Trusted operator: replay one pending SQL projection, never a model call or rebuild."""
+    if (settings.environment not in ("production", "development")
+            or type(attachment) is not int or attachment <= 0
+            or not generation or not isinstance(token, str) or len(token) != 32):
+        raise _invalid()
+    _project(settings, source, {attachment}, token, True, generation=generation)
 
-    if (
-        settings.environment not in ("development", "test")
-        or settings.site_knowledge_vector_backend not in {"postgres_json", "zilliz_cloud"}
-    ):
+
+def _project(
+    settings: Settings, source: str, changed: set[int] | None, token: str, can_publish: bool,
+    *, generation: str | None = None,
+) -> None:
+    from app.domain.site_knowledge.native_media import (
+        MEDIA,
+        _deployed,
+        _index,
+        _manifest,
+        _manifest_valid,
+        managed_binding,
+    )
+
+    if (settings.environment not in {"production", "development", "test"}
+            or settings.site_knowledge_vector_backend not in {"postgres_json", "zilliz_cloud"}):
         raise _invalid()
     with get_session(settings.database_url) as session:
         index = _index(session, source)
@@ -295,6 +346,19 @@ def _project(
         if changed is None and (not grant.enabled or grant.status != "ready"):
             raise _invalid()
         cfg = grant.config_json or {}
+        managed = managed_binding(settings, cfg)
+        if managed and (
+            changed is None or settings.site_knowledge_vector_backend != "zilliz_cloud"
+        ):
+            raise _invalid()
+        if generation is not None and (
+            not managed or cfg.get("generation") != generation
+            or not grant.enabled
+            or grant.status != "ready"
+            or not changed
+            or not changed.issubset(meta.get("media_pending_ids", []))
+        ):
+            raise _invalid()
         # Revocation must work even when the last item was removed or the grant disabled.
         if (
             not grant.enabled
@@ -307,6 +371,30 @@ def _project(
             rows = {}
         else:
             rows = _rows(session, index, _manifest(session, index)["items"])
+        if generation is not None and changed:
+            for aid in changed:
+                if aid not in rows:
+                    for model in (SiteKnowledgeDocument, SiteKnowledgeChunk):
+                        if (
+                            session.scalar(
+                                select(model.id)
+                                .where(
+                                    model.site_id == site,
+                                    model.source_type == "media",
+                                    model.source_id == aid,
+                                )
+                                .limit(1)
+                            )
+                            is not None
+                        ):
+                            raise _invalid()
+                if aid in rows and not any(published_pixels(session, index, cfg["items"], [aid])):
+                    raise _invalid()
+        if managed and changed and changed.intersection(rows):
+            # A withdrawal may still delete after revocation, but cannot republish.
+            _deployed(session, settings, dict(cfg), "index")
+            if settings.commercial_emergency_stop:
+                raise _invalid()
         backend = _backend(settings)
 
         def batches() -> Iterator[list[dict[str, Any]]]:
@@ -335,7 +423,9 @@ def _project(
             backend.upsert_chunks(site_id=site, chunks=chunks)
         _verify(backend, site, rows)
         if can_publish:
-            grant.metadata_json = {**meta, STATE: "ready"}
+            updated = {**meta, STATE: "ready"}
+            updated.pop("media_pending_ids", None)
+            grant.metadata_json = updated
             session.commit()
 
 
@@ -346,6 +436,7 @@ def search(
     items: dict[str, str],
     vector: list[float],
     center: list[float] | None,
+    *, published: set[int] | None = None,
 ) -> list[int]:
     from app.domain.site_knowledge.native_media import _rank_media
 
@@ -382,14 +473,15 @@ def search(
                     or not -1.00001 <= score <= 1.00001
                 ):
                     raise _invalid()
-                scores[batch].append((score, aid))
+                if published is None or aid in published:
+                    scores[batch].append((score, aid))
     return _rank_media(*scores)
 
 
 def published_pixels(
     session: Session, index: Site, items: dict[str, str], ids: list[int] | None = None,
 ) -> Generator[tuple[int, list[float]], None, None]:
-    """One publication test for status, deduplication, preflight and SQL ranking."""
+    """One publication test for status, deduplication, preflight and hit visibility."""
     if not items:
         return
     c, d = SiteKnowledgeChunk, SiteKnowledgeDocument
@@ -413,14 +505,3 @@ def published_pixels(
             yield row.source_id, _chunk(row)["embedding"]
     finally:
         rows.close()
-
-
-def search_sql(
-    session: Session, index: Site, items: dict[str, str], vector: list[float]
-) -> list[int]:
-    """Use the already published vectors, not the development Milvus credential."""
-    from app.domain.site_knowledge.embedding import cosine_similarity
-    from app.domain.site_knowledge.native_media import _rank_media
-
-    return _rank_media([(cosine_similarity(vector, v), aid)
-                        for aid, v in published_pixels(session, index, items)], [])

@@ -92,7 +92,8 @@ def test_media_space_change_reembeds_pixels_and_failure_preserves_index(tmp_path
             session.add(Account(account_id="account", name="Account"))
             session.add(Site(site_id="site", account_id="account", name="Site"))
             session.commit()
-            settings = Settings(_env_file=None, environment="test", database_url=database)
+            settings = Settings(_env_file=None, environment="test", database_url=database,
+                                site_knowledge_vector_backend="postgres_json")
             old = SiteKnowledgeService(session, settings=settings)
             old.sync(site_id="site", input_payload=payload, run_id="old")
             session.commit()

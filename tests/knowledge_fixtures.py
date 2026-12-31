@@ -52,3 +52,37 @@ def seed_historical(service, site_id, docs):
                 "post_status", "title", "url", "modified_gmt", "content_hash",
             )},
         )
+
+
+class HistoricalVectorHits:
+    """Offline read-only hits for pre-existing fixture rows, without a live index."""
+
+    def __init__(self, session):
+        self.session = session
+
+    def search(self, *, site_id, query_embedding, post_types, statuses, source_types,
+               current_post_id, limit):
+        from math import hypot, sumprod
+
+        from sqlalchemy import select
+
+        from app.core.models import SiteKnowledgeChunk as Chunk
+        from app.domain.site_knowledge.backends import VectorSearchHit
+
+        statement = select(Chunk).where(Chunk.site_id == site_id, Chunk.post_status.in_(statuses))
+        if source_types:
+            statement = statement.where(Chunk.source_type.in_(source_types))
+        if post_types:
+            statement = statement.where(Chunk.post_type.in_(post_types))
+        if current_post_id > 0:
+            statement = statement.where(Chunk.post_id != current_post_id)
+        hits = []
+        for row in self.session.scalars(statement):
+            vector = row.embedding_json
+            score = sumprod(vector, query_embedding) / (hypot(*vector) * hypot(*query_embedding))
+            hits.append(VectorSearchHit(
+                row.post_id, row.source_type, row.source_id, row.parent_post_id or 0,
+                row.chunk_index, row.post_type, row.post_status, row.title, row.url,
+                row.chunk_text, min(1.0, max(0.0, (score + 1) / 2)),
+            ))
+        return sorted(hits, key=lambda h: (-h.score, h.post_id, h.chunk_index))[:limit]

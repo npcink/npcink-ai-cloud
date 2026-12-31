@@ -8,11 +8,12 @@ from sqlalchemy import select
 from app.core.config import Settings
 from app.core.db import get_session, init_schema
 from app.core.models import Site, SiteKnowledgeChunk, SiteKnowledgeDocument
+from app.domain.site_knowledge.backends import SiteKnowledgeBackendError
 from app.domain.site_knowledge.contracts import SiteKnowledgeContractViolation
 from app.domain.site_knowledge.delivery_evidence import normalize_delivery_evidence
 from app.domain.site_knowledge.service import SiteKnowledgeService, _normalize_public_document
 from app.domain.site_knowledge.source_evidence import reconcile_source_evidence
-from tests.knowledge_fixtures import article_change, seed_historical
+from tests.knowledge_fixtures import HistoricalVectorHits, article_change, seed_historical
 
 
 def _document(post_id, text="public text", post_type="post"):
@@ -49,6 +50,7 @@ def seeded(tmp_path):
         environment="test",
         database_url=database,
         site_knowledge_embedding_provider="deterministic",
+        site_knowledge_vector_backend="postgres_json",
         site_knowledge_embedding_dimensions=32,
     )
     init_schema(database)
@@ -85,8 +87,23 @@ def seeded(tmp_path):
     return settings, snapshot
 
 
-def test_apply_preserves_records_vectors_and_other_site_and_is_idempotent(seeded):
+@pytest.mark.parametrize("environment", ["development", "test"])
+def test_apply_preserves_records_vectors_and_other_site_and_is_idempotent(
+    seeded, environment, monkeypatch,
+):
     settings, snapshot = seeded
+    settings = settings.model_copy(
+        update={"environment": environment, "site_knowledge_vector_backend": "zilliz_cloud"}
+    )
+    mirrored = []
+
+    class Mirror:
+        def upsert_chunks(self, *, site_id, chunks):
+            mirrored.extend((site_id, chunk["post_id"], chunk["post_status"]) for chunk in chunks)
+
+    monkeypatch.setattr(
+        "app.domain.site_knowledge.source_evidence.build_vector_backend", lambda _: Mirror()
+    )
     with get_session(settings.database_url) as session:
         before = [
             (c.id, c.embedding_json, c.chunk_text, c.indexed_at)
@@ -96,6 +113,7 @@ def test_apply_preserves_records_vectors_and_other_site_and_is_idempotent(seeded
         second = reconcile_source_evidence(
             session, settings=settings, snapshot=snapshot, apply=True
         )
+        assert mirrored and set(mirrored) == {("own", 2, "stale")}
         assert first["newly_isolated_documents"] == 1
         assert second["newly_isolated_documents"] == 0
         assert first["retained_content_unchanged"]
@@ -115,7 +133,9 @@ def test_apply_preserves_records_vectors_and_other_site_and_is_idempotent(seeded
             ("own", 3): "publish",
             ("other", 2): "publish",
         }
-        result = SiteKnowledgeService(session, settings=settings).search(
+        service = SiteKnowledgeService(session, settings=settings)
+        service.vector_backend = HistoricalVectorHits(session)
+        result = service.search(
             site_id="own",
             input_payload={
                 "query": "Article 2",
@@ -134,6 +154,38 @@ def test_apply_preserves_records_vectors_and_other_site_and_is_idempotent(seeded
         assert row.metadata_json["delivery_truncated"] is True
         assert row.metadata_json["content_truncated"] is False
         assert row.metadata_json["truncated"] is True
+
+
+@pytest.mark.parametrize(
+    "environment,backend",
+    [
+        ("test", ""),
+        ("development", None),
+        ("development", "postgres_json"),
+        ("production", "postgres_json"),
+        ("staging", "postgres_json"),
+    ],
+)
+def test_apply_rejects_implicit_or_non_dev_sql_before_mutation(
+    seeded, monkeypatch, environment, backend
+):
+    settings, snapshot = seeded
+    settings = settings.model_copy(
+        update={"environment": environment, "site_knowledge_vector_backend": backend}
+    )
+    monkeypatch.setattr(
+        "app.domain.site_knowledge.backends.ZillizCloudSiteKnowledgeBackend",
+        lambda _: pytest.fail("invalid selection must not construct a client"),
+    )
+    with get_session(settings.database_url) as session:
+        with pytest.raises(SiteKnowledgeBackendError) as exc:
+            reconcile_source_evidence(session, settings=settings, snapshot=snapshot, apply=True)
+        assert exc.value.error_code == "site_knowledge.vector_backend_unsupported"
+        assert not session.dirty
+        assert all(
+            d.post_status == "publish" for d in session.scalars(select(SiteKnowledgeDocument))
+        )
+        assert session.get(Site, "own").metadata_json is None
 
 
 def test_dry_run_never_constructs_vector_store_or_changes_state(seeded, monkeypatch):
@@ -330,6 +382,7 @@ def test_long_body_tail_is_searchable_and_completeness_is_retained(seeded):
         service = SiteKnowledgeService(session, settings=settings, article_index="own")
         service.sync(site_id="own", input_payload=article_change(_document(44, text)),
                      run_id="long-body")
+        service.vector_backend = HistoricalVectorHits(session)
         result = service.search(site_id="own", input_payload={
             "query": "蓝鲸计划", "intent": "writing_context", "max_results": 10,
             "evidence_policy": {"min_score": 0, "required_sources": 1, "no_hit_policy": "abstain"},
