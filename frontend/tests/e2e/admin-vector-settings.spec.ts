@@ -110,3 +110,24 @@ test('delivery requires attestation and a fresh read after conflicting writes', 
   await expect(pause).toBeEnabled();
   expect(writes).toHaveLength(2);
 });
+
+test('development media enrollment leaves articles read-only and requires a mount', async ({ page }, testInfo) => {
+  await installAdminMocks(page);
+  const off = { enabled: false, configured: false, revision: 'd'.repeat(64), blocked: '', text_price: null, image_price: null };
+  const delivery = { model: 'Qwen/Qwen3-VL-Embedding-8B', blocked: 'media_mount', article: { ...off, blocked: 'environment' }, media: off };
+  await page.route('**/api/admin/site-knowledge-vector-profile**', route => route.fulfill({
+    json: buildAdminApiEnvelope({ runtime: { ...baseVectorProfile.runtime, backend: 'zilliz_cloud' }, article_draft: { endpoint: '', token_configured: false }, delivery })
+  }));
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await page.goto('/admin/vector-settings');
+  await expect(page.getByText(/开发环境缺少 Milvus|Development Milvus/)).toBeVisible();
+  const media = page.getByRole('button', { name: /启用媒体投递|Enable Media delivery/ });
+  await expect(media).toBeDisabled();
+  await expect(page.getByRole('button', { name: /启用文章投递|Enable Article delivery/ })).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await expect(page.getByRole('heading', { name: /文章搜索|Article search/ })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('media-mount.png'), fullPage: true, animations: 'disabled' });
+  delivery.blocked = '';
+  await page.reload();
+  await expect(media).toBeEnabled();
+});

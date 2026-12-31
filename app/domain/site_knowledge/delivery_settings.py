@@ -36,6 +36,7 @@ from app.domain.site_knowledge.native_media import (
     NEW_MEDIA_POLICY,
     _media_policy,
     _ready_provider,
+    bind_new_media_index,
     media_index_id,
 )
 from app.domain.site_knowledge.vector_profile_contract import (
@@ -77,10 +78,15 @@ class DeliveryConflict(ValueError):
 
 def _source(db: Session, settings: Settings, lock: bool) -> tuple[str, str, dict[str, Any]]:
     if (
-        settings.environment != "production"
+        settings.environment not in {"production", "development"}
+        or (settings.environment == "development" and (
+            not settings.internal_auth_token or settings.allow_dev_admin_internal_token_fallback
+        ))
         or settings.site_knowledge_vector_backend != "zilliz_cloud"
     ):
         return "", "environment", {}
+    if settings.environment == "development" and not media_projection.SECRET.is_file():
+        return "", "media_mount", {}
     return _provider_budget(db, settings, lock)
 
 
@@ -119,9 +125,17 @@ def _view(db: Session, settings: Settings, *, lock: bool = False) -> tuple[dict[
         row = db.get(ServiceSetting, key)
         cfg = row.config_json if row and isinstance(row.config_json, dict) else {}
         enabled = bool(row and row.enabled)
-        valid = (_article_policy if kind == "article" else _media_policy)(db) if enabled else None
+        valid = None
+        if enabled:
+            valid = (_article_policy(db) if kind == "article"
+                     else _media_policy(db, settings.environment))
         reason = ""
-        if cfg.get("native_search") is True:
+        if (kind == "article" and settings.environment == "development") or (
+            row and cfg.get("deployment") != settings.environment
+        ):
+            reason = "environment"
+            valid = None
+        elif cfg.get("native_search") is True:
             reason = "search_policy"
         elif row and (
             row.setting_kind != key
@@ -135,6 +149,7 @@ def _view(db: Session, settings: Settings, *, lock: bool = False) -> tuple[dict[
         elif row and account and cfg.get("account_revision") != account:
             reason = "account_changed"
         material = [
+            settings.environment,
             key,
             account,
             limits,
@@ -155,6 +170,18 @@ def _view(db: Session, settings: Settings, *, lock: bool = False) -> tuple[dict[
             "image_price": cfg.get("image_price") if valid and kind == "media" else None,
         }
     return result, account
+
+
+def bind_new_delivery_media(db: Session, settings: Settings, site: Site) -> None:
+    """Use the exchange transaction; no bootstrapping of policy or existing sites."""
+    if settings.environment == "development":
+        policy = _media_policy(db, settings.environment)
+        if not policy:
+            return
+        account, blocked, _ = _source(db, settings, False)
+        if blocked or policy["account_revision"] != account:
+            return
+    bind_new_media_index(db, site, deployment=settings.environment)
 
 
 def site_delivery_state(
@@ -223,7 +250,7 @@ def save_delivery(
             view["blocked"] == "environment"
             or old["revision"] != change.revision
             or old["enabled"] == change.enabled
-            or old["blocked"] in ("invalid", "search_policy")
+            or old["blocked"] in ("invalid", "search_policy", "environment")
             or (change.enabled and (view["blocked"] or old["blocked"]))
         ):
             raise DeliveryConflict
@@ -234,7 +261,7 @@ def save_delivery(
             price_revision = uuid4().hex
             cfg = dict(row.config_json or {})
             cfg.update(
-                deployment="production",
+                deployment=settings.environment,
                 retrieval="milvus",
                 incremental=True,
                 account_revision=account,

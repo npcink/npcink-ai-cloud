@@ -3,6 +3,10 @@
 Status: current
 Owner: Cloud Admin
 
+## 2026-12-31 · 站点向量服务投递限制（本地候选）
+
+常显环境阻塞、当前价格和费用影响；按需展开报价编辑和确认。开发缺媒体挂载时不能启用，已启用仍可暂停；开发文章及异环境策略只读，不展示无效操作。替换过时的 PostgreSQL 限制提示，未移走状态或异常信息。技术证据留在 `admin-vector-settings.spec.ts`，敏感策略仍按 CLI 覆盖清单隔离。PC 本地模拟接口 4 项通过，1024px 查缺挂载与已保存状态，1440px 查报价；未做现场或人工验收。
+
 ## 2026-12-29 · 概览告警与任务定位（改前归档）
 
 基线 `b89b4cb9`。119 前端 `e2c2bc35`、API `f2730501` 的概览将 `runtime_error` 一律解释为回调失败。`app/api/routes/service.py` 的 `operator_projection` 同时接收回调与遥测异常，`/admin` 在 `frontend/src/app/admin/page.tsx` 另维护 `overviewRuntimeAlertTitle`、`overviewRuntimeAlertSummary` 两份映射，漏掉计量异常；第一条标题使用所有告警类别数。现场三类分别为计量缺失 3 次运行、失败 1 次运行、供应商错误 1 次调用，不能相加。

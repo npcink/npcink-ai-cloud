@@ -37,7 +37,7 @@ from tests.integration.test_connection_credit_lifecycle import register
 PROFILE = "/internal/admin/v1/site-knowledge-vector-profile"
 
 
-def setup_site(tmp_path, kind):
+def setup_site(tmp_path, kind, environment):
     db, client = portal._build_client(
         tmp_path, settings_overrides={"artifact_store_root": str(tmp_path / "storage")}
     )
@@ -45,10 +45,11 @@ def setup_site(tmp_path, kind):
     services = client.app.state.services
     services.runtime_queue = InMemoryRuntimeQueue()
     settings = services.settings
-    settings.environment = "production"
+    settings.environment = environment
     settings.site_knowledge_vector_backend = "zilliz_cloud"
-    ops.stage(settings, **TARGET, **TOKENS)
-    ops.activate(settings, **TARGET)
+    if environment == "production":
+        ops.stage(settings, **TARGET, **TOKENS)
+        ops.activate(settings, **TARGET)
     settings.browser_origin_allowlist = "https://cloud.example.com"
     client.headers.update({"origin": "https://cloud.example.com"})
     with get_session(db) as session:
@@ -115,7 +116,7 @@ def setup_site(tmp_path, kind):
     return client, connection["cloud_api_key"], index
 
 
-def track_projection(monkeypatch, sdk, kind, index):
+def track_projection(monkeypatch, sdk, kind, index, environment):
     source, item = ("post", 42) if kind == "article" else ("media", 7)
     events = []
     media = Flat(index) if kind == "media" else None
@@ -123,7 +124,10 @@ def track_projection(monkeypatch, sdk, kind, index):
     target = f'{scope} and source_type == "{source}" and source_id == {item}'
 
     def check(client, collection):
-        assert client.token == TOKENS[kind + "_token"]
+        expected = (
+            TOKENS[kind + "_token"] if environment == "production" else "media_runtime:" + "b" * 32
+        )
+        assert client.token == expected
         assert collection == ops.COLLECTIONS[kind]
 
     def query(self, *, collection_name, filter, output_fields, limit, consistency_level):
@@ -164,11 +168,17 @@ def track_projection(monkeypatch, sdk, kind, index):
     return events
 
 
-@pytest.mark.parametrize("kind", ["article", "media"])
-def test_signed_delivery_lost_reply_and_withdraw(tmp_path, monkeypatch, kind):
-    addon = os.environ.get("NPCINK_TEST_ADDON_DIR")
+@pytest.mark.parametrize(
+    ("kind", "environment"),
+    [("article", "production"), ("media", "production"), ("media", "development")],
+)
+def test_signed_delivery_lost_reply_and_withdraw(tmp_path, monkeypatch, kind, environment):
+    variable = (
+        "NPCINK_TEST_DEV_ADDON_DIR" if environment == "development" else "NPCINK_TEST_ADDON_DIR"
+    )
+    addon = os.environ.get(variable)
     if not addon:
-        pytest.skip("set NPCINK_TEST_ADDON_DIR to a trusted Addon checkout with PHP and GD")
+        pytest.skip(f"set {variable} to a trusted Addon checkout with PHP and GD")
     fixture = Path(addon).resolve() / "tests/fixtures/cloud-delivery.php"
     assert fixture.is_file()
     calls = []
@@ -198,9 +208,17 @@ def test_signed_delivery_lost_reply_and_withdraw(tmp_path, monkeypatch, kind):
         original(self, **kwargs)
 
     monkeypatch.setattr(SiliconFlowProviderAdapter, "__init__", init)
-    sdk, _ = install_sdk(monkeypatch)
-    client, key, index = setup_site(tmp_path, kind)
-    events = track_projection(monkeypatch, sdk, kind, index)
+    sdk, sdk_calls = install_sdk(monkeypatch)
+    if environment == "development":
+        mount = tmp_path / "mount"
+        mount.write_text("b" * 32)
+        monkeypatch.setattr(media_projection, "SECRET", mount)
+        monkeypatch.setattr(
+            sdk, "describe_index",
+            lambda self, **kwargs: dict(metric_type="COSINE", index_type="FLAT"),
+        )
+    client, key, index = setup_site(tmp_path, kind, environment)
+    events = track_projection(monkeypatch, sdk, kind, index, environment)
     services = client.app.state.services
     settings = services.settings
     worker = RuntimeService(
@@ -214,7 +232,7 @@ def test_signed_delivery_lost_reply_and_withdraw(tmp_path, monkeypatch, kind):
     recovered_by_key = False
     # PHP receives only the synthetic key and the real Cloud responses on stdin.
     with subprocess.Popen(
-        ["php", str(fixture), kind],
+        ["php", str(fixture), kind, environment],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
@@ -271,6 +289,8 @@ def test_signed_delivery_lost_reply_and_withdraw(tmp_path, monkeypatch, kind):
             )
         assert peer.wait(timeout=10) == 0
     assert recovered_by_key == (kind == "article")
+    if environment == "development":
+        assert {c["uri"] for c in sdk_calls if isinstance(c, dict)} == {"http://milvus:19530"}
     assert events == ["upsert", "withdraw"]
     assert writes == 2 and uploads == int(kind == "media")
     assert calls == [kind] and services.runtime_queue.consume(0) is None

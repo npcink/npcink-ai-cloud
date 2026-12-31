@@ -14,7 +14,7 @@ export function readVectorProfile(value: unknown): VectorProfile {
   if (!['environment', 'provider_id', 'model_id', 'backend'].every(key => typeof runtime[key] === 'string' && runtime[key])
     || typeof runtime.dimensions !== 'number' || !Number.isSafeInteger(runtime.dimensions) || runtime.dimensions <= 0) throw new Error('Invalid runtime');
   if (draft !== undefined && (!isRecord(draft) || typeof draft.endpoint !== 'string' || typeof draft.token_configured !== 'boolean'
-    || !['development', 'test'].includes(String(runtime.environment)) || runtime.backend !== 'postgres_json')) throw new Error('Invalid article draft');
+    || !['development', 'test'].includes(String(runtime.environment)) || !['postgres_json', 'zilliz_cloud'].includes(String(runtime.backend)))) throw new Error('Invalid article draft');
   if (value.delivery !== undefined) readDelivery(value.delivery);
   return value as VectorProfile;
 }

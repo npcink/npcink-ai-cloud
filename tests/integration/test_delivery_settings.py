@@ -16,7 +16,8 @@ PATH = "/internal/admin/v1/site-knowledge-vector-profile"
 
 
 @pytest.mark.parametrize("existing", [False, True])
-def test_delivery_policy(tmp_path, existing, monkeypatch):
+@pytest.mark.parametrize("environment", ["production", "development"])
+def test_delivery_policy(tmp_path, existing, monkeypatch, environment):
     db, client = portal._build_client(tmp_path)
     account = register(client, "policy@example.com")
     settings = client.app.state.services.settings
@@ -101,6 +102,47 @@ def test_delivery_policy(tmp_path, existing, monkeypatch):
         session.commit()
     before = read()
     assert before["blocked"] == ""
+    if environment == "development":
+        settings.environment = environment
+        mount = tmp_path / "milvus"
+        monkeypatch.setattr("app.domain.site_knowledge.media_projection.SECRET", mount)
+        assert read()["blocked"] == "media_mount"
+        media = dict(body, kind="media", image_price=1, revision=read()["media"]["revision"])
+        save(media, 409)
+        mount.write_text("a" * 32)
+        settings.allow_dev_admin_internal_token_fallback = True
+        assert read()["blocked"] == "environment"
+        settings.allow_dev_admin_internal_token_fallback = False
+        view = read()
+        assert not view["blocked"] and view["article"]["blocked"] == "environment"
+        save(dict(body, revision=view["article"]["revision"]), 409)
+        save(dict(media, revision=before["media"]["revision"]), 409)
+        old_site = connect(0) if existing else None
+        enabled = save(dict(media, revision=view["media"]["revision"]))
+        assert enabled["media"]["enabled"]
+        site = connect(1)
+        assert connect(2) == site
+        with get_session(db) as session:
+            assert _configured_reader(session, site) is None
+            assert not session.scalar(select(RunRecord))
+            assert (
+                session.get(ServiceSetting, NEW_MEDIA_POLICY).config_json["deployment"]
+                == environment
+            )
+            grant = session.get(ServiceSetting, media_index_id(site))
+            if existing:
+                assert old_site == site and grant is None
+            else:
+                assert grant.config_json["deployment"] == environment
+                assert grant.config_json["items"] == {} and not grant.config_json["native_search"]
+        settings.environment = "production"
+        assert read()["media"]["blocked"] == "environment"
+        pause = dict(kind="media", enabled=False, confirmed=True)
+        save(dict(pause, revision=read()["media"]["revision"]), 409)
+        settings.environment = environment
+        mount.unlink()
+        assert not save(dict(pause, revision=read()["media"]["revision"]))["media"]["enabled"]
+        return
     body.update(revision=before["article"]["revision"])
     for bad in [
         dict(native_search=True),
