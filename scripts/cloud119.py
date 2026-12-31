@@ -228,6 +228,17 @@ def main(argv=None):
         ops.require_capacity(capacity, change, reuse)
         for kind in change:
             print(kind, "复用镜像" if kind in reuse else "需要构建", flush=True)
+        if not args.apply and req["action"] == "sync":
+            print("本次切换的回退基线为上述 119 当前版本，不是 previous。", flush=True)
+            try:
+                require_current_master(head)
+            except (OSError, subprocess.SubprocessError):
+                print("只读计划：无法核实 GitHub 主线，不能更新常驻 119")
+            except ValueError as exc:
+                print(f"只读计划：{exc}；不能更新常驻 119")
+            else:
+                print("只读计划：已核对 GitHub master；另核查 CI、镜像安全、在途和授权后加 --apply")
+            return
         req.update(
             target=head,
             archives={k: archive(head, k) for k in change},

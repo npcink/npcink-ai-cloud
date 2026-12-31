@@ -119,6 +119,10 @@ Cloud 提供事实，CLI 负责只读取数，Web 供人发现异常和确认操
 
 ## 119 共享开发服务器（当前）
 
+用户要求“更新到 119”时，默认目标是常驻 Cloud 18010 和涉及的 WordPress 18020，
+不默认另起测试站。按[日常整合分工](docs/development-validation-operating-model-v1.md#119-daily-integration)
+先核对 PR、部署差异和现场；受阻时明确报告原因，不能以页面模拟代替联调或把主线身份当成安全放行。
+
 WordPress 开发网关变更前先读[职责、现有授权及退出条件](docs/engineering/wp119-edge.md#119-开发网关职责与退出条件2026-12-24变更前归档)。比对实际挂载与主线，复用正式契约，不按功能加特例。`node tests/contract/wp119-edge.mjs` 必须同时证明原有通道可用和未授权请求被拒；离线通过不授权切换。
 
 仅在含 `scripts/cloud119.py` 的干净工作树使用 `pnpm run dev119:sync` 查看计划，仅整合会话获准后可从与 GitHub `origin/master` 最新 SHA 一致的干净检出加 `--apply` 更新常驻服务。候选和历史目录不得更新常驻；闲置工作树不构成 119 独占理由。缺少工具不要回退到 M4。

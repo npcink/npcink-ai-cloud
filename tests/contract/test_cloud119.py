@@ -67,7 +67,7 @@ def test_plan_targets_only_changed_group(monkeypatch, kind):
     monkeypatch.setattr(cli, "frontend_inputs", lambda _: cli.IMAGE_INPUTS)
     monkeypatch.setattr(cli, "git", git)
     monkeypatch.setattr(cli, "remote", remote)
-    monkeypatch.setattr(cli, "archive", lambda *_: "test")
+    monkeypatch.setattr(cli, "archive", lambda *_: pytest.fail("read-only plan packaged sources"))
     monkeypatch.setattr(cli, "require_paired_templates", lambda *_: None)
     assert cli.check_source(HEAD, CURRENT) == ([kind] if kind else [])
     cli.main(["sync"] if kind else ["sync", "--", "--apply"])
@@ -856,3 +856,30 @@ def test_paired_resource_transition(monkeypatch, drift):
                 cli.check_source(HEAD, current, preparing=preparing)
         else:
             assert cli.check_source(HEAD, current, preparing=preparing) == ["api", "frontend"]
+
+
+@pytest.mark.parametrize("case", ["master", "candidate", "offline"])
+def test_sync_plan_checks_mainline_without_packaging(monkeypatch, capsys, case):
+    def remote(req, read):
+        assert read and req == {"action": "status", "target": HEAD}
+        return json.dumps(
+            {"current": CURRENT, "budget": {"summary": "ok", "fits": ["api"], "reuse": []}}
+        )
+
+    def verify(head):
+        assert head == HEAD
+        if case == "candidate":
+            raise ValueError("版本不一致")
+        if case == "offline":
+            raise OSError()
+
+    monkeypatch.setattr(cli, "remote", remote)
+    monkeypatch.setattr(cli, "git", lambda *_: HEAD.encode())
+    monkeypatch.setattr(cli, "check_source", lambda *a, **kw: ["api"])
+    monkeypatch.setattr(cli, "require_current_master", verify)
+    monkeypatch.setattr(cli, "archive", lambda *_: pytest.fail("unexpected archive"))
+    cli.main(["sync"])
+    output = capsys.readouterr().out
+    assert "api 需要构建" in output and "回退基线" in output
+    assert ("--apply" in output) == (case == "master")
+    assert ("不能更新常驻" in output) == (case != "master")
