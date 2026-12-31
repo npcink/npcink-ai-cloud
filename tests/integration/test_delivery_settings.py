@@ -51,6 +51,12 @@ def test_delivery_policy(tmp_path, existing, monkeypatch, environment):
         )
         return connection["site_id"]
 
+    def status():
+        with get_session(db) as session:
+            return SiteKnowledgeService(session, settings=settings).status(
+                site_id=site, input_payload={"include_coverage": True}
+            )
+
     body = dict(
         kind="article",
         enabled=True,
@@ -137,12 +143,24 @@ def test_delivery_policy(tmp_path, existing, monkeypatch, environment):
             else:
                 assert grant.config_json["deployment"] == environment
                 assert grant.config_json["items"] == {} and not grant.config_json["native_search"]
+        if existing:
+            assert "delivery_state" not in status()
+        else:
+            result = status()
+            assert result["delivery_state"] == dict(article="unbound", media="ready")
+            assert not result["article_delivery"]["enabled"]
+            assert not result["article_delivery"]["native_search"]
+            assert result["media_delivery"]["enabled"]
         settings.environment = "production"
         assert read()["media"]["blocked"] == "environment"
         pause = dict(kind="media", enabled=False, confirmed=True)
         save(dict(pause, revision=read()["media"]["revision"]), 409)
         settings.environment = environment
         mount.unlink()
+        if not existing:
+            result = status()
+            assert result["delivery_state"] == dict(article="unbound", media="paused")
+            assert not result["media_delivery"]["enabled"]
         assert not save(dict(pause, revision=read()["media"]["revision"]))["media"]["enabled"]
         return
     if environment == "development_both":
@@ -181,12 +199,6 @@ def test_delivery_policy(tmp_path, existing, monkeypatch, environment):
         ).all()
         assert len(events) == 2 and all(e.payload_json["evidence_id"] == "8374621" for e in events)
     site = connect(1)
-
-    def status():
-        with get_session(db) as session:
-            return SiteKnowledgeService(session, settings=settings).status(
-                site_id=site, input_payload={"include_coverage": True}
-            )
 
     if environment == "development_both":
         if existing:

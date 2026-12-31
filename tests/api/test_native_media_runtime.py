@@ -525,10 +525,17 @@ def deployment(request, tmp_path, monkeypatch):
 def test_managed_image_environment_isolation(media, deployment):
     from app.adapters.providers.base import ProviderExecutionError
     from app.domain.site_knowledge import media_projection as mp
+    from tests.api.test_site_knowledge_runtime import _status_payload
 
     _customer_media(media, deployment=deployment)
     client, url, sent, options = media
     settings = client.app.state.services.settings
+    coverage = _execute(client, _status_payload(), idempotency_key="coverage")
+    result = coverage["json"]["data"]["result"]
+    assert result["delivery_state"] == {"article": "unbound", "media": "ready"}
+    assert not result["article_delivery"]["enabled"]
+    assert not result["article_delivery"]["native_search"]
+    assert not sent and not options["flat"].calls
     state = _media_state(client, "bound")
     assert state["environment"] == deployment and state["enabled"]
     request = body("index")

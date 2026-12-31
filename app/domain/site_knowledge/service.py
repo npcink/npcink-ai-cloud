@@ -1034,7 +1034,9 @@ class SiteKnowledgeService:
             delivery = site_delivery_state(
                 self.repository.session, self.settings, site_id, reader, media_access
             )
-            if include_coverage and managed_delivery:
+            # A media-only development site can resolve a pre-grant article capture
+            # as unbound. Never make that claim on behalf of a legacy reader.
+            if include_coverage and (managed_delivery or reader is None):
                 result["delivery_state"] = delivery
             if media_access and delivery["media"] != "ready":
                 media_access.update(enabled=False, native_search=False)
