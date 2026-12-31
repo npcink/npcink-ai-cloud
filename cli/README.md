@@ -54,6 +54,7 @@ npcink capabilities --format json
 | `npcink audit summary` | Aggregated audit counts |
 | `npcink resources providers` | 需 `resource_read`：连接、所选模型、目录交接、预算标识与来源报价 |
 | `npcink resources models` | 需 `resource_read`：托管实例、能力验证、报价和不可用原因 |
+| `npcink resources bindings` | 0.2.1，需 `resource_read`：全局模型与原生知识库契约，不代表单站授权或实际调用 |
 | `npcink resources profiles` | 需 `resource_read`：已配顺序、有效候选、阻塞项和绑定修订 |
 
 ```bash
@@ -64,7 +65,7 @@ npcink audit events --event-kind runtime.called --limit 10
 npcink audit summary --window-minutes 60
 ```
 
-### 0.2.1：知识库模型配置（本地候选）
+### 0.2.1：知识库模型配置（需配套服务端）
 
 `npcink --format contract resources bindings` 使用下述资源只读权限，需配套 Cloud。一次 GET 返回 embedding、rerank 两行。`global_runtime` 是按当前连接重新解析的全局配置，`source` 区分 settings、connection 和 disabled。`native_contract` 只说明原生链路约定的模型，即使未开通也会显示。`site_binding: not_inspected` 表示未读取单站绑定，不是未绑定。不能根据全局重排关闭推断原生文章没有重排。查询失败不返回默认配置，不接受站点参数。
 
