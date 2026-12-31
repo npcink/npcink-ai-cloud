@@ -10,6 +10,8 @@ Authority: self; referenced by `AGENTS.md`.
 
 本地合成账户创建、启用、清除停用各一次，API 不回显密钥，预算读写同一 ID；未生成预算预占。错误类型、地址、别名、角色和能力等拒绝。未发供应商请求，未部署。回退先停用账户，退回入口基线，保留已有预算和记录。执行候选后续整合须复用本账户，不重复注册。
 
+`cf3d1338` 主线联合测试暴露旧智谱模型连接无法停用并清除凭据。先按托管账户类型隔离，再让非托管旧行沿用原有同供应商、类型与地址的只停用路径；其余智谱身份仍拒绝。旧行不转为托管账户、不覆盖名称或配置、不请求目录。回归：`test_provider_entry`、`test_zhipu_account_settings`。回退只撤本次判断顺序变更，不恢复已清除的凭据。
+
 ### 2026-12-30｜托管智能体签名 HTTP 证据（仅测试候选）
 
 这份变更只保存联合测试，不启用供应商或路由。原候选基线 Cloud `b89b4cb9`、Addon `a3b5b23`、Toolbox `d7b3fabb` 含各仓未提交差异，Toolkit `a66114f`。复用 P7.3–P7.7 的隔离执行和 120 项定向结果，不把旧结果计作本分支通过。仅在含 Cloud 托管运行时、`test_managed_agent`、`test_managed_agent_account`、`test_zhipu_managed` 测试依赖及插件候选的检出中，把 `PILOT_ADDON`、`PILOT_TOOLBOX`、`PILOT_TOOLKIT` 指向可信本机目录，运行 `python -m pytest -q tests/api/test_managed_agent_shared.py -k loopback`。缺省不执行跨仓测试，显式启用但缺依赖应失败。

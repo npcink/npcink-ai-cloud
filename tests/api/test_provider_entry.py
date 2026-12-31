@@ -93,6 +93,15 @@ def test_model_entry_blocks_writes_and_old_rows(tmp_path: Path, provider, kind, 
     assert service.list_connections()["connections"][0]["status"] == "unsupported"
     with pytest.raises(ProviderConnectionAdminError):
         service.save_connection({**body, "enabled": False}, operation="update")
+    # A blank secret is not permission to change the endpoint or reactivate a legacy row.
+    for patch in ({"base_url": "https://different.example.test/v1"}, {"enabled": True}):
+        with pytest.raises(ProviderConnectionAdminError):
+            service.save_connection(
+                {**body, "enabled": False, "credential": "", **patch}, operation="update"
+            )
+    with get_session(db) as session:
+        legacy = session.get(ProviderConnection, "custom_slot")
+        assert legacy.enabled and legacy.base_url == url and legacy.secret_ciphertext == "invalid"
     disabled = service.save_connection(
         {**body, "enabled": False, "credential": "", "display_name": "overwrite"},
         operation="update",
