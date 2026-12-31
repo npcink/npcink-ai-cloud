@@ -3,7 +3,7 @@
 Status: current
 Owner: Cloud Admin and CLI
 Authority: self；[运行观测与诊断开发规范](diagnostics-development-standard-v1.md)
-Evidence date: 2026-12-30
+Evidence date: 2026-12-31
 
 适用于 Cloud Admin 的可读业务事实和只读 CLI。**人能在 Admin 查看、且允许本地 AI 读取的事实，原则上都应能由 CLI 取得。** 这是开发要求，不是对所有 GET、所有历史令牌或所有字段的授权。旧版 [CLI 交付记录](../cli-contract-and-admin-simplification-v1.md) 的命令列表是当时的快照。
 
@@ -50,7 +50,7 @@ Evidence date: 2026-12-30
 | `ai-resources` | ai-resources, model-references | 部分 | events:health、provider-calls；另授权 resources models 读托管实例、有效期内证据和目录报价，不代表所有供应商在售模型 |
 | `external-services` | provider-connections | 部分 | overview.provider_budget；另授权 resources providers 读连接状态、选择、目录交接、预算关联与来源价格，不开放完整配置、密钥及主动测试；智谱沿用此连接与预算读取，通用模型不支持不等于密钥失效。开发表单固定地址仅用于配置，不扩展令牌权限 |
 | `runtime-profiles` | runtime-profiles, capability-probes/summary | 部分 | diagnostics runs 的实际选择；另授权 resources profiles 读共享来源、配置和有效候选、策略摘要，不开放探测原文 |
-| `vector-settings` | site-knowledge-vector-profile | 部分 | 0.2.1 候选 `resources bindings` 仅限另授权的全局模型和原生契约；events:knowledge-index 可见历史后端；固定配置与重建已退役，文章测试连接的 Endpoint 和 Token 存在性仅供有目录管理权限的 Admin 编辑；文章与媒体投递开关、报价、版本及阻塞原因属敏感配置，不扩展诊断 CLI 或验证编号读取权限 |
+| `vector-settings` | site-knowledge-vector-profile | 部分 | 0.2.1 `resources bindings` 仅限另授权的全局模型和原生契约；events:knowledge-index 可见历史后端；固定配置与重建已退役，文章测试连接的 Endpoint 和 Token 存在性仅供有目录管理权限的 Admin 编辑；文章与媒体投递开关、报价、版本及阻塞原因属敏感配置，不扩展诊断 CLI 或验证编号读取权限 |
 | `sites/[siteId]` | sites, sites/:id, operations | 部分 | 按站点读取运行、插件活动；归属、站点目录和授权状态隔离，活动不等于在线 |
 | `accounts` | accounts, portal-users, sites | 隔离 | 目录、身份、创建回执和用户审计需账户权限 |
 | `accounts/[accountId]` | accounts/:id, quota-summary, credit-ledger, subscription, payment-orders | 隔离 | 配额、账本、调整回执和订单需独立权限 |
@@ -72,6 +72,18 @@ Evidence date: 2026-12-30
 - “最近一天有多少次运行、多少条供应商调用，计量是否完整？”核对实际窗口、`totals` 和 `evidence_limits`。摘要截断时，只有同一范围、同一口径且可续查的明细才能用于复核；技术计量不能替代商业全量。
 - “某站点的失败是否有对应调用？”用同站点、同 `run_id` 复核。运行、调用、计量的时间点不同；未匹配不等于从未调用。无编辑采用上报不能推断用户拒绝。
 - “现在是否积压？”核对队列计数、最老等待时间及生成时间。历史心跳不能证明此刻存活。以上是验收问题，不规定 AI 查询顺序。
+
+### 2026-12-31｜主线配套与未验项
+
+- **版本。** `8821579f` 包含 #1672、#1677 和 #1676。安装器一致性及清单摘要通过；对比两个实际客户端的 `capabilities`，0.2.1 保留 0.2.0 的 10 个 GET 命令，仅增加 `resources bindings`。本地并行安装不改变默认入口或令牌；主线支持不等于目标服务已部署。旧服务拒绝时保留错误，不换管理接口。
+- **一次检索能证明什么？** 复核独立候选 `115a8abc` 留存期内的脱敏响应，父运行仍在途，同站子运行与搜索事件 ID 一致，检索成功命中 1 条，指标为 Qwen3-VL-Embedding-8B、Milvus。父子投影各有 0 条调用，子运行没有计量标记；不能据此证明真实外发、免费、最终结算或父任务完成。该绑定依赖托管运行写入，不在上述主线，客户端升级不能补出关联。
+- **有计量却没有供应商调用？** 以 12 月 23 日的 4 次同步失败为问题来源，本地合成两次运行，只对照读取口径，不模拟历史根因。同站同窗、均无调用记录，分别仅写入 `runs` 或 `vector_chunks`。4 次本地 CLI GET 均成功，两次运行的[计量标记](../../app/domain/runtime/telemetry_evidence.py)均为真，[技术明细](../../app/domain/observability/cli_events.py)分别为 1 条和 0 条。[索引计量](../../app/domain/site_knowledge/metrics.py)不在该明细范围内。不能据此推断历史 4 次的计量类型、外发或收费。已补 CLI 用法，不扩展账本权限。
+- **失败阶段复核（取代仅凭适配器建议新增字段的结论）。** `cf3d1338` 上直接调用[适配器](../../app/adapters/providers/siliconflow.py)，输入含多余字段与模拟 HTTP 400 经过通用异常转换都可显示 `provider.invalid_request`。但知识库搜索的远程嵌入实际先经[预算校验](../../app/domain/runtime/provider_budget.py)，再由[分段执行器](../../app/domain/runtime/provider_execution.py)记录调用，不走该通用转换。使用搜索用途、SQLite、模拟传输及现有 CLI 事件投影复核两例：
+  - 多余字段在调用前被拒绝，执行器报 `provider.budget_configuration_missing`；模拟发送、预占、调用及计量均为 0。这个错误码不单指预算缺失。
+  - 合法输入收到模拟 HTTP 400，执行器报 `provider.invalid_request`；模拟发送 1 次，`provider-calls` 1 条、`meters` 中 `provider_calls` 1 条。日、月两条预算记录实际成本未知，未写 `cost_cny`，不是免费。适配器收到的 HTTP 状态未写入该路径的计量，不能从调用记录还原具体响应码。
+  - 现有证据可以区分这对样本，无需新增命令或阶段字段。此为分段执行到事件投影的离线复核，不是整次搜索、真实 CLI 鉴权或历史 10 次失败的根因证明。其他路径不能从缺少调用记录倒推未发送。仅在新的实际故障确因缺少响应阶段而无法定位时重开。
+- **为何未做现场读取？** [签发接口](../../app/api/routes/admin_cli_auth.py)只接受标签及资源读取开关；[普通令牌](../../app/api/admin_cli_auth.py)固定允许 7 个 GET，[有效期](../../app/core/config.py)由服务端统一设置（默认 30 天、最短 300 秒）。不能逐令牌限定本次两个路径、站点及短时窗口。未签发、未访问现场；旧父运行窗口已过。下次获准联调前先确认隔离构建、授权范围、撤销方式与窗口，任一不符即停。仅用 `runtime-telemetry/runs` 与 `diagnostic-events`，先核对有效父子，再按独立运行核对增量、撤回、失败与未命中、恢复及重放计量。不延长留存、不补跑。
+- **Web 保留。** 26 个页面的源码清单仍为已接 2、部分 10、隔离 12、排除 2。运行诊断、用量、向量观测和反馈均只部分覆盖。优先对照运行及调用明细；[计量](../../app/domain/observability/cli_events.py)仅按同站运行和匹配的调用 ID 关联，不能替代积分账本。反馈聚合不能证明单次编辑采用或保存。未获同范围现场及人工证据，不移除页面或操作入口。
 
 ## 接口审查清单
 
@@ -189,7 +201,7 @@ service can_review_diagnostics ^audit-events(?:/summary)?$
 - 24 日 05:43–05:45，10 次搜索各有一条 Qwen3-VL-Embedding-8B 错误记录，延迟、输入输出和重试值均零，不说明已外发或免费。对照 Toolbox `docs/platform/workspace-knowledge-p1.md` 及归档 P3.3 样本，失败 `run_2638afb1…` 与 06:29 后语义、混合成功 `run_774dd758…`、`run_85f66e0c…` 一致。当时语义失败后使用关键词，不是未命中。后续同站同能力 13 次成功均有向量记录，其中 10 次有重排。原始上游状态缺失，根因未知。
 - 23 日 01:53:34–36，4 次同步有技术计量，未匹配到调用、索引事件或按运行精查的审计。后续 41 次成功中 40 次 delete、1 次 refresh，均无匹配供应商记录。无同对象同版本重放证明，不认定修复，不重建或重试。
 
-**0.2.1 本地候选。** 上述 10 次失败的搜索指标均写 `deterministic-v1`，和调用记录不同。[指标](../../app/domain/site_knowledge/metrics.py)取全局设置，不能当成单次调用。`resources bindings` 用[现有解析器](../../app/domain/provider_connections/runtime_settings.py)处理连接清单和设置副本，重排复用原构造器；数据库失败直接报错，不走启动容错。原生模型只引用[统一契约](../../app/domain/site_knowledge/vector_profile_contract.py)，不读单站授权，`not_inspected` 不等于无绑定。具体站点当前采用哪条路径仍未核实；不另建绑定表或改向量后端。旧管理入口和诊断消费者保留。
+**0.2.1 合并前记录（现状见取数验收）。** 上述 10 次失败的搜索指标均写 `deterministic-v1`，和调用记录不同。[指标](../../app/domain/site_knowledge/metrics.py)取全局设置，不能当成单次调用。`resources bindings` 用[现有解析器](../../app/domain/provider_connections/runtime_settings.py)处理连接清单和设置副本，重排复用原构造器；数据库失败直接报错，不走启动容错。原生模型只引用[统一契约](../../app/domain/site_knowledge/vector_profile_contract.py)，不读单站授权，`not_inspected` 不等于无绑定。具体站点当前采用哪条路径仍未核实；不另建绑定表或改向量后端。旧管理入口和诊断消费者保留。
 
 [本地夹具](../../tests/api/test_cli_resources.py)四个数据集各 1 GET、各 1 条授权审计，运行、供应商请求、预算预占均无新增。普通令牌拒绝，站点参数拒绝，关闭重排连接后不残留旧值。未改调度或在途回执。独立于文章与 Milvus 会话，未在 119 安装或切换 0.2.1，非生产或人工验收。
 
