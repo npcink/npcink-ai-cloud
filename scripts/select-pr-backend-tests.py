@@ -12,6 +12,7 @@ ALL_API_PATHS = {
     "app/api/__init__.py",
     "app/api/envelope.py",
     "app/api/main.py",
+    "app/api/managed_local.py",
     "app/api/routes/__init__.py",
 }
 

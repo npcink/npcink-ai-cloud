@@ -65,6 +65,7 @@ def create_app(
     *,
     setup_service: SetupService | None = None,
     managed_approval: ManagedApproval | None = None,
+    _local_supervisor: bool = False,
 ) -> FastAPI:
     settings: Settings = services.settings if services is not None else get_settings()
 
@@ -75,8 +76,15 @@ def create_app(
 
         warm_native_sdk()
 
+    lifespan = managed_approval.lifespan if managed_approval is not None else None
+    if _local_supervisor and settings.environment == "development":
+        from app.api.managed_local import supervised
+
+        if managed_approval is not None:
+            raise ValueError("Cannot combine supervised and startup approvals")
+        lifespan = supervised
     app = FastAPI(
-        lifespan=managed_approval.lifespan if managed_approval is not None else None,
+        lifespan=lifespan,
         # Custom HTTP tracing owns propagation and redaction.
         telemetry={
             "tracing": False,
@@ -606,7 +614,7 @@ class InstallAwareApplication:
 
 def create_deployment_app() -> FastAPI | InstallAwareApplication:
     if not production_runtime_enabled():
-        return create_app()
+        return create_app(_local_supervisor=True)
     public_origins = {
         normalized
         for item in str(os.environ.get("NPCINK_CLOUD_BROWSER_ORIGIN_ALLOWLIST") or "").split(",")
