@@ -1905,6 +1905,7 @@ def test_production_article_first_worker(pilot, monkeypatch, mode, environment):
         db.commit()
     writes = []
     queries = []
+    probe = ""
 
     class Store:
         collection = az.COLLECTION
@@ -1915,6 +1916,10 @@ def test_production_article_first_worker(pilot, monkeypatch, mode, environment):
 
         def query(self, **kwargs):
             queries.append(kwargs)
+            if probe == "timeout":
+                raise TimeoutError
+            if probe == "drift":
+                return [{"site_id": "site_beta"}]
             return [{"site_id": "site_beta"}] if mode == "remote_rows" else []
 
         def close(self):
@@ -1969,3 +1974,36 @@ def test_production_article_first_worker(pilot, monkeypatch, mode, environment):
     assert _execute(client, remove, idempotency_key="remove")["status_code"] == 200
     assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
     assert writes[-1] == ("site_beta", "post", 123) and len(sent) == 1
+
+    # Delivery did not grant search. Enable it explicitly only for this fixture.
+    with get_session(url) as db:
+        keys = [reader_key("site_alpha")]
+        if environment == "development":
+            keys.append(NEW_ARTICLE_POLICY)
+        for key in keys:
+            row = db.get(ServiceSetting, key)
+            row.config_json = dict(row.config_json, native_search=True)
+        db.commit()
+
+    for probe in ("pending", "timeout", "drift", "empty"):
+        if probe in {"pending", "timeout"}:
+            with get_session(url) as db:
+                index = db.get(Site, "site_beta")
+                index.metadata_json = {**index.metadata_json,
+                                       az.PENDING: [123] if probe == "pending" else []}
+                db.commit()
+        count = len(queries)
+        response = _execute(client, safe(_native_articles()), idempotency_key=f"search-{probe}")
+        data = response["json"]["data"]
+        assert len(sent) == 1
+        assert queries[count:] == ([] if probe == "pending" else [queries[0]])
+        with get_session(url) as db:
+            for model in (ProviderCallRecord, ProviderBudgetClaim):
+                assert not db.query(model).filter_by(run_id=data["run_id"]).count()
+            metric = db.query(SiteKnowledgeSearchMetric).filter_by(run_id=data["run_id"]).one()
+            assert metric.no_hit is (probe == "empty")
+            if probe == "empty":
+                assert data["status"] == "succeeded" and data["result"]["results"] == []
+            else:
+                assert data["status"] == "failed"
+                assert metric.error_code == "site_knowledge.index_not_ready"

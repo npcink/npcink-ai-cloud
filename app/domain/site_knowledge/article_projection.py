@@ -112,17 +112,27 @@ def prepare_write(
     if "milvus_manifest" in meta or PENDING in meta:
         ready(session, settings, source, binding).client.close()
         return
+    _require_empty_sql(session, site.site_id)
+    _require_empty_remote(_backend(settings), site.site_id)
+    if publish:
+        site.metadata_json = {**meta, "milvus_manifest": binding["manifest"], PENDING: []}
+        session.flush()
+
+
+def _require_empty_sql(session: Session, index: str) -> None:
     for model in (SiteKnowledgeDocument, Chunk):
         if (
-            session.scalar(select(model.id).where(model.site_id == site.site_id).limit(1))
+            session.scalar(select(model.id).where(model.site_id == index).limit(1))
             is not None
         ):
             raise _invalid()
-    backend = _backend(settings)
+
+
+def _require_empty_remote(backend: ZillizCloudSiteKnowledgeBackend, index: str) -> None:
     try:
         rows = backend.client.query(
             collection_name=backend.collection,
-            filter=f'site_id == "{_escape_expr_string(site.site_id)}"',
+            filter=f'site_id == "{_escape_expr_string(index)}"',
             output_fields=["site_id"],
             limit=1,
             consistency_level="Strong",
@@ -133,9 +143,15 @@ def prepare_write(
         backend.client.close()
     if not isinstance(rows, list) or rows:
         raise _invalid()
-    if publish:
-        site.metadata_json = {**meta, "milvus_manifest": binding["manifest"], PENDING: []}
-        session.flush()
+
+
+def verify_empty_search(
+    session: Session, settings: Settings, source: str, binding: dict[str, str]
+) -> None:
+    """Missing model labels alone do not prove an empty, healthy projection."""
+    index = _ready_site(session, settings, source, binding).site_id
+    _require_empty_sql(session, index)
+    _require_empty_remote(_backend(settings), index)
 
 
 def reconcile(
@@ -258,9 +274,9 @@ def search_binding(run: RunRecord | None, *, native: bool) -> dict[str, str] | N
     return None
 
 
-def ready(
+def _ready_site(
     session: Session, settings: Settings, source: str, binding: dict[str, str]
-) -> ZillizCloudSiteKnowledgeBackend:
+) -> Site:
     if policy_projection(settings, binding) and binding.get("deployment") != settings.environment:
         raise _invalid()
     site = _scope(session, source, binding)
@@ -268,6 +284,13 @@ def ready(
     meta = site.metadata_json or {}
     if meta.get("milvus_manifest") != binding["manifest"] or meta.get(PENDING) != []:
         raise _invalid()
+    return site
+
+
+def ready(
+    session: Session, settings: Settings, source: str, binding: dict[str, str]
+) -> ZillizCloudSiteKnowledgeBackend:
+    _ready_site(session, settings, source, binding)
     return _backend(settings)
 
 

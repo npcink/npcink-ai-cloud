@@ -1203,6 +1203,14 @@ class SiteKnowledgeService:
             self._require_sql_authority()
             self._require_embedding_pricing()
         binding = article_projection.search_binding(self.budget_run, native=native_articles)
+        if (binding is not None and not indexed_embedding_models
+                and article_projection.policy_projection(self.settings, binding)):
+            article_projection.verify_empty_search(
+                self.repository.session, self.settings, site_id, binding
+            )
+            return self._native_article_response(
+                query=query, results=[], evidence_policy=evidence_policy, limit=max_results,
+            )
         projection = (
             article_projection.ready(self.repository.session, self.settings, site_id, binding)
             if binding is not None
