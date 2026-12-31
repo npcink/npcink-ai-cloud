@@ -1045,7 +1045,6 @@ class ProviderConnectionAdminService:
         # Storage only. Never admit this credential to catalog previews or model adapters.
         if (
             zhipu_account.KIND in (kind, draft["provider_type"])
-            or draft["provider_id"] == zhipu_account.ACCOUNT
             or (row is not None and row.provider_type == zhipu_account.KIND)
         ):
             if (
@@ -1076,6 +1075,9 @@ class ProviderConnectionAdminService:
                 raise _unsupported_connection()
             if not same_provider and row.secret_ciphertext and draft["credential"] is None:
                 raise _unsupported_connection()
+        # Legacy model rows may only reach the disable/clear return above.
+        if draft["provider_id"] == zhipu_account.ACCOUNT:
+            raise _unsupported_connection()
         if draft["enabled"] and (
             "audio_generation" in draft["config_json"]["capability_ids"]
             or any(
