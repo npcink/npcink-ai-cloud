@@ -1,3 +1,4 @@
+import { supplierName } from '../supplier-name';
 export type SettingStatus = 'ready' | 'disabled' | 'missing_config' | 'error' | string;
 
 export type ServiceSetting = {
@@ -388,14 +389,14 @@ export function projectServiceSettingsForms(
 }
 
 /** Budget keys are runtime Provider IDs; several connections may share a counter. */
-export function providerBudgetOptions(connections: ProviderBudgetRuntime['connections']) {
+export function providerBudgetOptions(connections: ProviderBudgetRuntime['connections'], zh = false) {
   const groups = new Map<string, string[]>();
   for (const connection of connections) {
     if (connection.budget_selectable !== true || connection.provider_id === 'deepseek_search') continue;
     const id = connection.provider_id;
     if (!id) continue;
     const labels = groups.get(id) || [];
-    const name = connection.display_name || connection.connection_id || id;
+    const name = supplierName(id, connection.display_name || connection.connection_id || id, zh);
     if (!labels.includes(name)) labels.push(name);
     groups.set(id, labels);
   }

@@ -20,6 +20,7 @@ import {
   BackofficeSectionPanel,
 } from '@/components/backoffice/BackofficeScaffold';
 import { BackofficeStatusBadge } from '@/components/backoffice/BackofficeStatusBadge';
+import { supplierName } from '@/features/admin/supplier-name';
 import { useLocale } from '@/contexts/LocaleContext';
 import { useAdminNavigationGuard } from '@/hooks/useAdminNavigationGuard';
 import { createApiClient } from '@/lib/api-client';
@@ -209,7 +210,7 @@ export default function ExternalServicesPage() {
     return options;
   }, [category, connections, agentEndpoint]);
   const editingOption = visibleOptions.find(option => option.id === editingId);
-  const providerName = (option: ServiceOption) => zh && option.id === 'zhipu' ? '智谱' : zh && option.id === 'zhihu' ? '知乎开放平台' : option.label;
+  const providerName = (option: ServiceOption) => supplierName(option.id, option.label, zh);
   const credentialLabel = editingOption?.id === 'zhihu' && editingOption.credentialName
     ? editingOption.credentialName : copy('admin.external_services.credential', 'API Key / Token', 'API key / token');
   const sharedKey = editingId === 'deepseek_search';

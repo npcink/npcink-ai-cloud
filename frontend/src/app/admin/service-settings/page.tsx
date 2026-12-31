@@ -20,6 +20,7 @@ import { AdminWorkbenchDialog } from '@/components/admin/AdminWorkbenchDialog';
 import { ConfirmModal } from '@/components/ui/Modal';
 import { useToast } from '@/components/ui/Toast';
 import { useAdminNavigationGuard } from '@/hooks/useAdminNavigationGuard';
+import { supplierName } from '@/features/admin/supplier-name';
 import { useLocale } from '@/contexts/LocaleContext';
 import { createApiClient } from '@/lib/api-client';
 import { adminWriteOutcomeUnknown } from '@/lib/admin-write-outcome';
@@ -1006,7 +1007,12 @@ export default function AdminServiceSettingsPage() {
     alipayPublicKey: Boolean(data?.settings.alipay_payment.secrets.public_key?.configured),
   };
   const budgetRows = providerBudgetReadRows(data?.settings.provider_budget);
-  const budgetOptions = providerBudgetOptions(data?.settings.provider_budget.runtime?.connections || []);
+  const zh = locale.startsWith('zh');
+  const budgetOptions = providerBudgetOptions(data?.settings.provider_budget.runtime?.connections || [], zh);
+  function budgetIdentity(id: string) {
+    const name = supplierName(id, id, zh);
+    return name === id ? id : `${name} (${id})`;
+  }
   const budgetDraftStale = Boolean(savedForms && savedForms.providerBudget.expected_revision !== providerBudgetForm.expected_revision);
 
   const activeGroupDirty = (() => {
@@ -1387,13 +1393,13 @@ export default function AdminServiceSettingsPage() {
         <ul data-ui="provider-budget-configuration-issues" className="space-y-1 text-sm text-amber-800 dark:text-amber-200">
           {budgetIssues.map((issue) => (
             <li key={`${issue.provider_id}-${issue.unit}-${issue.status}`}>
-              {[issue.provider_id, issue.unit].filter(Boolean).join(' · ')}{issue.provider_id || issue.unit ? ' — ' : ''}{providerBudgetIssueLabel(issue.status, t)}
+              {[issue.provider_id && budgetIdentity(issue.provider_id), issue.unit].filter(Boolean).join(' · ')}{issue.provider_id || issue.unit ? ' — ' : ''}{providerBudgetIssueLabel(issue.status, t)}
             </li>
           ))}
         </ul>
       ) : null}
       {budgetMissing.length ? (
-        <p className="text-sm text-amber-800 dark:text-amber-200">{t('admin.service_settings.provider_budget_missing_detail', { ids: budgetMissing.join(', ') }, 'These enabled suppliers need budget configuration: {{ids}}')}</p>
+        <p className="text-sm text-amber-800 dark:text-amber-200">{t('admin.service_settings.provider_budget_missing_detail', { ids: budgetMissing.map(budgetIdentity).join(', ') }, 'These enabled suppliers need budget configuration: {{ids}}')}</p>
       ) : null}
       {budgetRows.length ? (
         <div className="overflow-x-auto">
@@ -1410,7 +1416,7 @@ export default function AdminServiceSettingsPage() {
             <tbody>
               {budgetRows.map(({ provider_id, unit, period_kind, reserved, limit, remaining, evidence }) => (
                 <tr key={`${provider_id}-${unit}-${period_kind}`} className="border-t border-slate-100 dark:border-slate-800">
-                  <th scope="row" className="py-2 pr-3 font-medium text-slate-800 dark:text-slate-100">{provider_id} <span className="text-slate-500 dark:text-slate-400">· {unit}</span></th>
+                  <th scope="row" className="py-2 pr-3 font-medium text-slate-800 dark:text-slate-100">{budgetIdentity(provider_id)} <span className="text-slate-500 dark:text-slate-400">· {unit}</span></th>
                   <td className="py-2 pr-3 text-slate-600 dark:text-slate-300">{period_kind === 'day' ? t('admin.service_settings.provider_budget_day', {}, 'Today (UTC)') : t('admin.service_settings.provider_budget_month', {}, 'This month (UTC)')}</td>
                   <td className="whitespace-nowrap py-2 pr-3 text-right tabular-nums text-slate-700 dark:text-slate-200">{formatBudgetAmount(unit, reserved)} / {formatBudgetAmount(unit, limit)}</td>
                   <td className="whitespace-nowrap py-2 pr-3 text-right tabular-nums text-slate-700 dark:text-slate-200">{formatBudgetAmount(unit, remaining)}</td>
@@ -1740,7 +1746,7 @@ export default function AdminServiceSettingsPage() {
                   <p className="text-sm text-slate-600 dark:text-slate-300">{t('admin.service_settings.provider_budget_empty', {}, 'Add a supplier and set both limits.')}</p>
                 ) : providerBudgetForm.providers.map((provider, index) => (
                   <div key={provider.row_id} className="grid gap-3 border-b border-slate-200 pb-3 last:border-b-0 dark:border-slate-800 lg:grid-cols-[1.2fr_1fr_1fr_auto] lg:items-end">
-                    <div className="text-sm font-medium">{budgetOptions.find((option) => option.value === provider.provider_id)?.label ?? provider.provider_id}
+                    <div className="text-sm font-medium">{budgetOptions.find((option) => option.value === provider.provider_id)?.label ?? budgetIdentity(provider.provider_id)}
                       {!budgetOptions.some((option) => option.value === provider.provider_id) ? <p className="text-xs text-amber-700 dark:text-amber-300">{t('admin.service_settings.provider_budget_unlisted_provider', {}, 'Execution connection unavailable')}</p> : null}
                     </div>
                     {(['daily_cny', 'monthly_cny'] as const).map((field) => {
