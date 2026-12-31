@@ -18,13 +18,20 @@ from app.core.models import (
     ProviderCallRecord,
     ProviderConnection,
     ServiceSetting,
+    Site,
     SiteKnowledgeChunk,
 )
 from app.core.secrets import encrypt_provider_connection_secret
 from app.domain.runtime.service import RuntimeService
+from app.domain.site_knowledge import article_projection, media_projection
+from app.domain.site_knowledge.article_embedding import reader_key
+from app.domain.site_knowledge.native_media import media_index_id
 from app.domain.site_knowledge.vector_profile_contract import VL_MODEL
+from app.ops import native_zilliz as ops
 from tests.api import test_portal_routes as portal
 from tests.conftest import build_internal_headers
+from tests.domain.media_projection_fake import Flat
+from tests.domain.test_native_zilliz import TARGET, TOKENS, install_sdk
 from tests.integration.test_connection_credit_lifecycle import register
 
 PROFILE = "/internal/admin/v1/site-knowledge-vector-profile"
@@ -39,6 +46,9 @@ def setup_site(tmp_path, kind):
     services.runtime_queue = InMemoryRuntimeQueue()
     settings = services.settings
     settings.environment = "production"
+    settings.site_knowledge_vector_backend = "zilliz_cloud"
+    ops.stage(settings, **TARGET, **TOKENS)
+    ops.activate(settings, **TARGET)
     settings.browser_origin_allowlist = "https://cloud.example.com"
     client.headers.update({"origin": "https://cloud.example.com"})
     with get_session(db) as session:
@@ -97,7 +107,61 @@ def setup_site(tmp_path, kind):
     )
     client.headers.clear()
     client.cookies.clear()
-    return client, connection["cloud_api_key"]
+    site = connection["site_id"]
+    index = media_index_id(site)
+    if kind == "article":
+        with get_session(db) as session:
+            index = session.get(ServiceSetting, reader_key(site)).config_json["index"]
+    return client, connection["cloud_api_key"], index
+
+
+def track_projection(monkeypatch, sdk, kind, index):
+    source, item = ("post", 42) if kind == "article" else ("media", 7)
+    events = []
+    media = Flat(index) if kind == "media" else None
+    scope = f'site_id == "{index}"'
+    target = f'{scope} and source_type == "{source}" and source_id == {item}'
+
+    def check(client, collection):
+        assert client.token == TOKENS[kind + "_token"]
+        assert collection == ops.COLLECTIONS[kind]
+
+    def query(self, *, collection_name, filter, output_fields, limit, consistency_level):
+        check(self, collection_name)
+        if media:
+            return media.query(
+                collection_name=collection_name,
+                filter=filter,
+                output_fields=output_fields,
+                limit=limit,
+                consistency_level=consistency_level,
+            )
+        assert filter == scope and output_fields == ["site_id"]
+        assert limit == 1 and consistency_level == "Strong" and not events
+        return []
+
+    def upsert(self, *, collection_name, data):
+        check(self, collection_name)
+        (row,) = data
+        assert (row["site_id"], row["source_type"], row["source_id"]) == (index, source, item)
+        assert len(row["vector"]) == 4096
+        if media:
+            media.upsert(collection_name=collection_name, data=data)
+        events.append("upsert")
+
+    def delete(self, *, collection_name, filter):
+        check(self, collection_name)
+        if filter == target + " and chunk_index >= 1":
+            assert events == ["upsert"]
+            return
+        assert filter == target
+        if media:
+            media.delete(collection_name=collection_name, filter=filter)
+        events.append("withdraw")
+
+    for method in (query, upsert, delete):
+        monkeypatch.setattr(sdk, method.__name__, method, raising=False)
+    return events
 
 
 @pytest.mark.parametrize("kind", ["article", "media"])
@@ -134,7 +198,9 @@ def test_signed_delivery_lost_reply_and_withdraw(tmp_path, monkeypatch, kind):
         original(self, **kwargs)
 
     monkeypatch.setattr(SiliconFlowProviderAdapter, "__init__", init)
-    client, key = setup_site(tmp_path, kind)
+    sdk, _ = install_sdk(monkeypatch)
+    client, key, index = setup_site(tmp_path, kind)
+    events = track_projection(monkeypatch, sdk, kind, index)
     services = client.app.state.services
     settings = services.settings
     worker = RuntimeService(
@@ -205,7 +271,13 @@ def test_signed_delivery_lost_reply_and_withdraw(tmp_path, monkeypatch, kind):
             )
         assert peer.wait(timeout=10) == 0
     assert recovered_by_key == (kind == "article")
+    assert events == ["upsert", "withdraw"]
     assert writes == 2 and uploads == int(kind == "media")
     assert calls == [kind] and services.runtime_queue.consume(0) is None
     with get_session(settings.database_url) as db:
         assert db.query(ProviderCallRecord).count() == 1
+        if kind == "media":
+            meta = db.get(ServiceSetting, index).metadata_json
+            assert meta[media_projection.STATE] == "ready" and not meta.get("media_pending_ids")
+        else:
+            assert not db.get(Site, index).metadata_json.get(article_projection.PENDING)

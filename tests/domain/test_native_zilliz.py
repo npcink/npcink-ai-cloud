@@ -21,6 +21,10 @@ def managed(tmp_path, monkeypatch):
     )
     init_schema(settings.database_url)
     settings.environment = "production"
+    return settings, *install_sdk(monkeypatch)
+
+
+def install_sdk(monkeypatch):
     calls = []
 
     class Client:
@@ -28,6 +32,7 @@ def managed(tmp_path, monkeypatch):
         metric = "COSINE"
 
         def __init__(self, **kwargs):
+            self.token = kwargs["token"]
             calls.append(kwargs)
 
         def has_collection(self, name):
@@ -71,7 +76,7 @@ def managed(tmp_path, monkeypatch):
             DataType=SimpleNamespace(VARCHAR="str", FLOAT_VECTOR="float"), MilvusClient=Client
         ),
     )
-    return settings, Client, calls
+    return Client, calls
 
 
 def test_separate_credentials_and_explicit_metadata_only_checks(managed):
