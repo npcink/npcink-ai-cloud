@@ -1,5 +1,9 @@
 # Cloud 全仓简化：单一进度表
 
+Status: current
+Owner: Cloud 工程与简化治理负责人
+Authority: self（简化流程与停止条件）；产品范围见 [Phase 1](phase-1-scope.md)。
+
 > M4 专用命令与自动晋升流程已退役，下文相关内容仅供追溯。开发环境以[119 操作说明](../119-development-migration-v1.md)为准；[移除记录](../paused-capabilities/engineering-closeout-v39.md)。
 
 <a id="simplification-stop"></a>
@@ -20,6 +24,95 @@
 决策入口：[简化决策](simplification-decisions.md) · [插件事件归档](../paused-capabilities/plugin-event-facts.md)。
 
 **配置入口与编辑器收尾（2026-12-18）。** 密钥从「AI 资源」维护，Search / Fetch 报价在「搜索与图片」，知乎 Access Secret 也在该页；每日和每月上限在「服务设置 → 供应商预算」。核查顺序：账户凭据 → 服务开关和分项价格 → 共享预算 → 对应能力的实际回执。见[后台落实台账](../admin-information-hierarchy-implementation-ledger.md)。Toolbox #490 去掉多张选择，合并树在中文合成编辑器经 Addon 签名、Cloud 真实适配器和模拟上游，仅请求一张、显示预览、无直接写入。没有用真实站点或真实供应商重跑。
+
+## 第七轨道：六项开发工作的清理候选（2026-12-30，待审）
+
+**本节是候选快照，不是移除授权、已提交的移除归档或上线记录。** 2026-12-30 复核 GitHub Cloud `master`（`b94855ca`）与相关 PR；下列为当时的源码及评审记录，不代表部署、生产使用或人工验收。执行前重新核对合并版本、交付包及实际消费者。后续决策回填原专项记录，不恢复全仓轮扫。
+
+**交接顺序与缺口**（各行末列对应下方命令，不能替代场景验证）：
+
+1. **C2 进入观察期。** Toolbox #559（`f380824e`）已合并，给本地和 Workspace 共用的公开文章搜索补充有界输出描述，不授予 MCP 执行权。保留现有工具与授权，不扩建平台；未验证真实 MCP 客户端。仅有可复现的客户端不兼容、任务失败或消费者变化时重开。
+2. **C5 向量事务失败归因更正（#1676）。** `5cacf837` 的 [Cloud CI 三次尝试](https://github.com/npcink/npcink-ai-cloud/actions/runs/52683352730)中，分片 1 的 JUnit 均记录 `tests/domain/test_embedding_transactions.py::test_sql_refresh_is_published_only_after_all_segments[sqlite-backend]` 失败，并非 Connector 超时。`b10b3ed5` 修复 SQL 发布与作用域投影前的校验，[该版本 CI](https://github.com/npcink/npcink-ai-cloud/actions/runs/52714827178) 通过。`09094fcd` [同步后验证](https://github.com/npcink/npcink-ai-cloud/actions/runs/52717261724)通过，#1676 以相同文件树合入 `b94855ca`，[主线 CI](https://github.com/npcink/npcink-ai-cloud/actions/runs/52724597964) 通过。应用默认值已改为 `zilliz_cloud`，原生文章旧检索实现已退出。
+   - **生产切换另行决策。** [生产 Compose](../../docker-compose.prod.yml) 的 API、Worker 和 Ops Worker 在未指定后端时仍传入 `postgres_json`；[原生投影后端](../../app/domain/site_knowledge/backends.py) `native_backend()` 只接受开发和测试环境，拒绝生产。仅改默认值不能切换生产文章与媒体链路。这是源码边界，不是生产现场配置或部署回执。
+   - **待验证。** 本基线的 119 隔离 Milvus 仍需核对文章与媒体增量、首建、撤回、失败恢复、实际派发及费用。#1680 的向量快速检查仅作内部反馈，生产镜像门禁单独处理；不把候选命令列为主线入口，不替代完整 CI 或现场验证。
+3. **C6 本地已核对同任务检索关联，119 待验。** Cloud #1677（`aed774bc`）合入的是同站不同运行的 CLI 归因回归和[逐任务对照要求](admin-cli-read-coverage-v1.md)，不是整页替代。本地候选 `115a8abc` 在 SDK 模拟下通过只读 CLI 从托管父运行的 `managed_search_run_id` 查到同站检索子运行，再按子运行的 `run_id` 读到对应搜索指标。读取时父运行仍为 `running`，子运行和搜索指标均为 `succeeded`，不能据此认定父任务已完成。该样本未验证 119 现场、账本、索引版本或 Web 替代。索引和搜索按各自 `run_id` 关联，`unknown` 或投影 `null` 不能证明零调用。未核对同窗口真实样本、重放计量、独有操作及 PC 异常发现前保留 Web。
+4. **C4 受限测试与决策记录已合并，正式托管集成未验证。** Cloud #1679（`f0320a00`）和 Addon #462（`caa1736f`）只合入[签名 HTTP 回环测试与说明](provider-simplification.md)，不含托管运行时或插件执行入口。原候选用 WordPress HTTP 替身和模拟智谱通过两例，覆盖账本关联与紧停拒绝；默认跳过不算通过，显式启用但缺依赖应失败。
+   - **G2 冻结组合仅验证离线回环。** Cloud `b94855ca` 上的智谱候选（应用文件与本地 `b8e33ce3` 一致）、Addon `fa91a4c2`、Toolbox `8c722b50` 的对应入口及 Toolkit 冻结夹具，用 PHP 测试宿主、SQLite 和模拟供应商完成 3 个场景，6 次检索请求指纹匹配。正常双任务检索 2 次、工具结果转发 4 次，无串单；互换同内容回执的两次提交均返回 409，零转发，已发生的检索不撤销。恢复场景中，A 丢失提交响应后仍只检索、读取正文各 1 次并完成；B 在检索执行期间撤权，已检索 1 次，之后无提交、正文读取或工具转发。
+   - **保留边界。** 上述结果不覆盖其他版本、七牛分支或 #1679 全套共享测试，不证明普通安装的原生 HTTP、PostgreSQL 并发、真实供应商费用或 WordPress 审核采用与最终保存。正式替代和消费者核销前，保留临时宿主、授权拦截、在途和交付回执及 WordPress 采用入口，不为取证触发付费。
+
+### 保留：仍有独立用途或消费者
+
+| 入口与调用方 | 保留原因和可用入口 | 改判前置证据；恢复条件 | 核验 |
+| --- | --- | --- | --- |
+| WordPress AI → Addon → Cloud 文本、ALT、编辑检查 | 普通文本走 `text_generation`；`alt_text_suggest` 与 `editorial_notes` 仍有契约，后者有 Addon 请求保护与模型适配 | 先对照客户端实发字段、图片输入、结构化输出及拒绝行为；替代丢失可访问性或审阅语义时恢复最小适配 | W |
+| Smart Ask、Workspace 和现有工具客户端 | 保留宿主入口、`workspace_readonly` 限制和简单任务直调；复用 Toolkit，不强制经过 Agent | 核对独立安装、授权身份、工具范围和返回格式；用户无法从原入口完成任务时恢复兼容入口 | I、W |
+| 媒体消费者、历史结果读取者 | 单图另存、视觉 ALT、受权文件交付、过期清理；开发 WebP 预览只走默认关闭的签名例外 | 核对旧回执读取、交付、过期和越权拒绝；结果不可取或无法清理时恢复交付链，不复活批处理 | M |
+| 客户和运营人员 | 账户、试用、订阅、积分、人工处置继续走 Portal/Admin；技术 CLI 不替代商业操作 | 先核对独有操作、账单可见范围及权限；客户无法核账或运营无法处置时恢复原业务入口 | B |
+
+### 冻结：不扩建，不关闭现有服务
+
+| 原入口或需求方 | 替代入口与停止原因 | 重开前置证据与恢复条件 | 核验 |
+| --- | --- | --- | --- |
+| 已退役的运营顾问、Portal 洞察、巡检执行、定时分析及专用统计消费者 | 查[批次 A、B、F–I](../paused-capabilities/README.md)；复用通用运行记录、授权业务查询和本地 AI | 先证实新的必要操作或异常无法由现有入口承接，经新范围决定仅恢复缺口；历史记录不是调用授权 | H、D |
+| 原文章朗读、音频摘要、媒体批处理与治理调用方 | 查[批次 C、D](../paused-capabilities/media-batch-audio-governance.md)；现有单图交付不等于支持音频或批处理 | 先证明真实需求及成熟服务不能承接，补费用、授权和历史结果验证后再决定是否重开 | H、M |
+| SEO/AEO/GEO 旧专项请求、图片编辑和高级媒体请求 | 旧专项不恢复；普通文本、图片生成与签名预览各守原边界，不能绕过暂停 | 先核对三仓拒绝及共享执行类型隔离；仅新产品决定和完整回归允许恢复专项，不开旧开关 | W、M |
+| Toolbox #559、MCP 客户端及复杂任务 | 工具范围收敛后停止逐题路由、专用提示和平台扩张；由模型选现有业务工具 | 提供真实客户端不兼容或无法完成的最小任务，确认不是数据或权限问题才补工具 | I |
+| 模型运营、商业运营及开发者 | 不扩建自动路由、模型竞技、经营预测、第二套预算和无新失败的重复评测；用现有配置、账务和定向验证 | 有可复现的派发、核账或质量缺口并获相应范围批准，才重开对应部分 | P、B |
+
+### 待替代后移除：只审具体重复实现
+
+| 原链路与消费者 | 拟替代入口及理由 | 移除前必须证明 | 停止或恢复条件 | 核验 |
+| --- | --- | --- | --- | --- |
+| C1 供应商配置 → 模型选择 → Admin/CLI 重复判断 | 复用[供应商事实](provider-simplification.md)与实际派发记录，避免把配置当执行 | 同一请求区分已接入、启用、报价、预算、可派发、实际调用、交付和结算；缺价或超额零派发 | 专有契约、价格或交付状态失真，恢复必要适配，不自动换供应商 | P、D |
+| C2 Smart Ask/MCP 逐题包装和重复工具定义 | 既有工具描述与模型自主选择；只退无独有语义的包装 | 对照 #559 合并范围、已发工具名称、参数、拒绝及空结果，核销外部客户端 | 仍有调用方或权限语义不同则保留；已退出后出现真实兼容回归才恢复 | I、W |
+| C3 Smart Ask、Workspace、Agent 的重复查询或独立采集 | Toolkit/WordPress 统一事实；精确列表不用向量前几名代替 | 同站同身份核对分页、排序、来源、截断和读取次数；不同授权分别验证，无重复采集或收费 | 数据缺失、授权串用或独立安装受损时回退调用方，不长期双写 | I、K |
+| C4 临时 Agent 宿主、测试转发、演示协议及被覆盖的编排 | Smart Ask → Addon 签名 HTTP → Cloud → 托管 Agent → 获准工具 → WordPress 采用 | 普通安装无需手工开窗；按 `run_id` 关联工具、供应商、计量、账本、回执；验证撤权、中断、回执丢失、拒绝与手动保存。演示成功不算正式闭环 | 缺任一环先保留；安全或交付回归只恢复获准的隔离验证路径，不放开正式授权 | A、R、W |
+| C5 剩余 `postgres_json` 兼容、迁移与生产媒体 SQL 召回依赖 | 不重复清理已退出的文章实现；分别核销通用后端选择和媒体读写消费者 | 核对实际后端、排序和正文对应、版本冲突、真实 Worker、失败关闭及在途回执；开发 Milvus 不能证明生产 Zilliz 可用 | 迁移或恢复受阻即停；保留未替代路径、SQL 权威检查和 `embedding_json` 恢复事实，仅获准后按恢复点回退，不静默切换或删数据 | K、D |
+| C6 运行诊断、用量、反馈、向量、媒体页面的重复分析 | Web 发现异常，本地 AI 经只读 CLI 查证；[覆盖清单](admin-cli-read-coverage-v1.md)中五项均为部分覆盖 | 同窗口逐字段对照范围、异常、影响数、证据时效及操作；保留未覆盖项，检查 PC 失败态与权限，不给 CLI 扩权 | 漏报异常、丢失处置或独有证据时恢复相应视图，不整体删页 | D |
+| C7 开发网关特例、测试旁路或临时兼容消费者 | 正式契约及[既有网关保护](wp119-edge.md)，避免复制业务校验 | 核对实际挂载版本、合法请求与越权拒绝、脚本引用、旧客户端和在途回执；测试夹具不等于旁路 | 保护或必要通道缺失即停，按原范围恢复隔离，不靠关闭防护通过 | G、R |
+
+### 不得移除：职责必须连续，不以第三方成功替代
+
+| 责任与消费者 | 权威入口（无可取消的替代项） | 任何重构的前置证明；失败时恢复 | 核验 |
+| --- | --- | --- | --- |
+| Cloud 调用者、供应商和付费账户 | 身份、站点、能力、外发、报价、预算、权益、实际调用及账本 | 越权和超额不派发，重放不重扣；不一致即停止相关执行，恢复校验并核账 | P、B、R |
+| 站长、编辑及业务工具 | WordPress 预览、审核、采用、最终保存；统一信息来源不继承授权 | 拒绝不写入，查询失败、空集、截断和撤权分别可见；异常即停止写入并恢复宿主检查 | W、I |
+| 文章、媒体、索引 Worker | PostgreSQL 权威对象、版本、SQL 校验、`embedding_json` 恢复事实和向量生命周期 | 重放先增量后首建并夹历史媒体回执，核对补漏、停付撤回、失败恢复、健康及在途；异常保全数据、恢复原处理，不擅自重建 | K、R |
+| 异步任务、交付方和审计读取者 | `run_id`、取消、撤权、未知结果、失败、回调、历史回执及恢复机制 | 区分未调用、失败、未知和已交付，核对撤权时点；证据缺失先查账和回执，不清记录、不盲重试 | R、D |
+
+### 核验命令与归档交接
+
+从 Cloud 根目录按行选用，不是要求重跑整套验证。`git grep` 只定位已跟踪引用，退出码 1 表示无匹配，其他错误不能当作无调用方。I、W 需对应兄弟仓；A 仅适用于已备齐配套测试、PHP curl 和三个 PILOT 路径的原托管候选环境。测试需已准备的隔离环境；以下是后续核验入口，不是本次执行回执。
+
+```bash
+# H 历史退役范围
+git grep -nE '运营顾问|巡检|音频|批处理|分析' -- docs/paused-capabilities/README.md
+# W 宿主请求及 Cloud 契约
+git -C ../npcink-cloud-addon grep -nE 'editorial_notes|alt_text_suggest|text_generation' -- includes
+uv run pytest -q tests/api/test_wordpress_ai_connector_runtime.py
+# I 信息入口及工具消费者
+git -C ../npcink-workflow-toolbox grep -inE 'wpab__npcink-workspace|smart_ask|mcp' -- includes
+# M 共享媒体边界
+git grep -nE 'advanced_media|wordpress_image_editing|BATCH_PROFILE' -- app/domain/runtime/availability.py
+uv run pytest -q tests/domain/test_media_artifact_lifecycle.py
+# P 派发与预算
+uv run pytest -q tests/domain/test_model_capability_budget.py tests/domain/test_provider_budget.py
+# B 权益和账本
+uv run pytest -q tests/api/test_entitlement_routes.py tests/domain/test_commercial_credit_ledger_queries.py
+# A 仅托管候选，模拟供应商；不能替代正式环境验收
+uv run pytest -q tests/api/test_managed_agent_shared.py -k loopback
+# K 后端引用及生命周期
+git grep -nE 'postgres_json|embedding_json|zilliz_cloud' -- app
+uv run pytest -q tests/domain/test_site_knowledge_backends.py tests/domain/test_site_knowledge_typed_source_lifecycle.py tests/domain/test_site_knowledge_refresh_safety.py
+# D 只读投影与权限
+uv run pytest -q tests/api/test_cli_event_facts.py tests/api/test_cli_runtime_pages.py tests/api/test_admin_cli_tokens.py
+# R 失败及在途证据
+uv run pytest -q tests/domain/test_runtime_failure_evidence.py tests/domain/test_runtime_run_lifecycle.py
+# G 开发网关离线契约，不授权切换
+node tests/contract/wp119-edge.mjs
+```
+
+获准移除前，在原专项记录补齐版本、旧入口和专用依赖、剩余消费者、同任务实际读取/投递/计费次数、在途处置与可恢复的 Git 基线，**先独立提交归档，再改实现**。有独有调用或证据不足即停。移除后复查旧引用、保留链路、权限及失败场景；涉及界面补相关 PC 核对。分记本地、CI、合并、119 候选与验收、生产和人工结果。触发恢复时按批准范围回退对应实现变更并重验，不覆盖混合工作区、不删除历史数据。
 
 ## 供应商配置收敛（2026-12-18，批准范围）
 
