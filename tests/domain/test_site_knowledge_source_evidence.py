@@ -8,6 +8,7 @@ from sqlalchemy import select
 from app.core.config import Settings
 from app.core.db import get_session, init_schema
 from app.core.models import Site, SiteKnowledgeChunk, SiteKnowledgeDocument
+from app.domain.site_knowledge.backends import SiteKnowledgeBackendError
 from app.domain.site_knowledge.contracts import SiteKnowledgeContractViolation
 from app.domain.site_knowledge.delivery_evidence import normalize_delivery_evidence
 from app.domain.site_knowledge.service import SiteKnowledgeService, _normalize_public_document
@@ -85,8 +86,12 @@ def seeded(tmp_path):
     return settings, snapshot
 
 
-def test_apply_preserves_records_vectors_and_other_site_and_is_idempotent(seeded):
+@pytest.mark.parametrize("environment", ["development", "test"])
+def test_apply_preserves_records_vectors_and_other_site_and_is_idempotent(seeded, environment):
     settings, snapshot = seeded
+    settings = settings.model_copy(
+        update={"environment": environment, "site_knowledge_vector_backend": "postgres_json"}
+    )
     with get_session(settings.database_url) as session:
         before = [
             (c.id, c.embedding_json, c.chunk_text, c.indexed_at)
@@ -134,6 +139,37 @@ def test_apply_preserves_records_vectors_and_other_site_and_is_idempotent(seeded
         assert row.metadata_json["delivery_truncated"] is True
         assert row.metadata_json["content_truncated"] is False
         assert row.metadata_json["truncated"] is True
+
+
+@pytest.mark.parametrize(
+    "environment,backend",
+    [
+        ("test", ""),
+        ("development", None),
+        ("production", "postgres_json"),
+        ("staging", "postgres_json"),
+    ],
+)
+def test_apply_rejects_implicit_or_non_dev_sql_before_mutation(
+    seeded, monkeypatch, environment, backend
+):
+    settings, snapshot = seeded
+    settings = settings.model_copy(
+        update={"environment": environment, "site_knowledge_vector_backend": backend}
+    )
+    monkeypatch.setattr(
+        "app.domain.site_knowledge.backends.ZillizCloudSiteKnowledgeBackend",
+        lambda _: pytest.fail("invalid selection must not construct a client"),
+    )
+    with get_session(settings.database_url) as session:
+        with pytest.raises(SiteKnowledgeBackendError) as exc:
+            reconcile_source_evidence(session, settings=settings, snapshot=snapshot, apply=True)
+        assert exc.value.error_code == "site_knowledge.vector_backend_unsupported"
+        assert not session.dirty
+        assert all(
+            d.post_status == "publish" for d in session.scalars(select(SiteKnowledgeDocument))
+        )
+        assert session.get(Site, "own").metadata_json is None
 
 
 def test_dry_run_never_constructs_vector_store_or_changes_state(seeded, monkeypatch):
