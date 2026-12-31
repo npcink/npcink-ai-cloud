@@ -350,10 +350,16 @@ class ZillizCloudSiteKnowledgeBackend:
                 "site_knowledge.zilliz_schema_incompatible",
                 "Zilliz site knowledge collection is missing source fields",
             )
-        if id_field.get("type") != self.data_type.VARCHAR:
+        # Replay replaces the same site/source/chunk key; generated IDs cannot do that.
+        if (
+            id_field.get("type") != self.data_type.VARCHAR
+            or id_field.get("is_primary") is not True
+            or description.get("auto_id") is not False
+            or id_field.get("auto_id", False) is not False
+        ):
             raise SiteKnowledgeBackendError(
                 "site_knowledge.zilliz_schema_incompatible",
-                "Zilliz site knowledge collection must use a varchar primary id",
+                "Zilliz site knowledge collection must use a caller-supplied varchar primary id",
             )
         if vector_field.get("type") != self.data_type.FLOAT_VECTOR:
             raise SiteKnowledgeBackendError(

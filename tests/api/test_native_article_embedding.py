@@ -1454,8 +1454,9 @@ def test_projection_requires_prepared_collection(pilot, monkeypatch, tmp_path, f
                 "post_type post_status title url chunk_text content_hash indexed_at"
             )
             return dict(
+                auto_id=False,
                 fields=[
-                    dict(name="id", type="str"),
+                    dict(name="id", type="str", is_primary=True),
                     dict(
                         name="vector",
                         type="float",

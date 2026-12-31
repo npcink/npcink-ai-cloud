@@ -48,6 +48,7 @@ def install_sdk(monkeypatch):
                 "post_type post_status title url chunk_text content_hash indexed_at"
             )
             return dict(
+                auto_id=False,
                 fields=[
                     dict(name="id", type="str", is_primary=True),
                     dict(name="vector", type="float", params={"dim": 4096}),
@@ -129,6 +130,36 @@ def test_no_provision_or_retry(managed, exists, metric, code):
         *(["schema", "indexes", "metric"] if exists is True else []),
         "close",
     ]
+
+
+@pytest.mark.parametrize("fault", ["other_primary", "auto", "field_auto", "unknown"])
+def test_activation_requires_stable_chunk_ids(managed, monkeypatch, fault):
+    settings, client, calls = managed
+    describe = client.describe_collection
+
+    def drift(self, name):
+        schema = describe(self, name)
+        if name == ops.COLLECTIONS["media"]:
+            if fault == "other_primary":
+                schema["fields"][0].pop("is_primary")
+                schema["fields"][2]["is_primary"] = True
+            elif fault == "auto":
+                schema["auto_id"] = True
+            elif fault == "field_auto":
+                schema["fields"][0]["auto_id"] = True
+            else:
+                schema.pop("auto_id")
+        return schema
+
+    monkeypatch.setattr(client, "describe_collection", drift)
+    ops.stage(settings, **TARGET, **TOKENS)
+    with pytest.raises(SiteKnowledgeBackendError) as caught:
+        ops.activate(settings, **TARGET)
+    assert caught.value.error_code == "site_knowledge.zilliz_schema_incompatible"
+    assert calls.count("close") == 2 and calls.count("indexes") == 1
+    with get_session(settings.database_url) as db:
+        row = db.get(ServiceSetting, ops.SETTING)
+        assert not row.enabled and row.status == "staged"
 
 
 def test_no_implicit_or_rebound_credentials(managed):
