@@ -193,6 +193,26 @@ function check(p, expected, key = headers['Idempotency-Key'], extra = {}, overri
   checks++;
 }
 try {
+  const fragment = fs.readFileSync(new URL('../../deploy/wp119/managed-agent.conf', import.meta.url), 'utf8');
+  assert.match(fragment, /location = \/v1\/runtime\/managed-agent \{/);
+  assert.match(fragment, /client_max_body_size 96k;/);
+  assert.match(fragment, /js_content articles.gate;/);
+  assert.doesNotMatch(fragment, /proxy_pass|listen |server \{/);
+  const uri = '/v1/runtime/managed-agent';
+  const request = { variables: { request_uri: uri } };
+  const signed = { 'X-Npcink-Signature': sha, traceparent: '00-' + 'b'.repeat(32) + '-' + 'c'.repeat(16) + '-01' };
+  const task = { action: 'poll', actor: sha, task_id: 'a'.repeat(32) };
+  const id = 'ma_poll_' + sha;
+  check(task, true, id, signed, request);
+  check(task, false, id, signed);
+  for (const name of [...Object.keys(headers), 'traceparent'])
+    check(task, false, id, { ...signed, [name]: '' }, request);
+  for (const extra of [{ 'X-Npcink-Site-Id': 'other' }, { 'Content-Encoding': 'gzip' },
+    { 'Content-Type': 'text/plain' }, { 'X-Npcink-Signature': 'malformed' },
+    { 'Idempotency-Key': 'article_' + uuid }]) check(task, false, id, { ...signed, ...extra }, request);
+  for (const change of [{ method: 'GET' }, { variables: { request_uri: uri + '?x' } },
+    { variables: { request_uri: uri + '/' } }, { requestBuffer: Buffer.alloc(0) },
+    { requestBuffer: Buffer.alloc(96 * 1024 + 1) }]) check(task, false, id, signed, { ...request, ...change });
   const document = {
     post_id: 2, post_type: 'post', post_status: 'publish', title: 'test', content_excerpt: 'test',
     url: 'https://example.test/2', modified_gmt: '2026-12-23 00:00:00',

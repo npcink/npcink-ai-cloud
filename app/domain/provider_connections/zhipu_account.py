@@ -1,5 +1,7 @@
 """Storage only: this account is not a model route or a catalog source."""
 
+from hashlib import sha256
+
 from app.core.models import ProviderConnection
 
 ACCOUNT = "zhipu"
@@ -33,3 +35,10 @@ def stored_account(row: ProviderConnection) -> bool:
     return account_shape(
         row.connection_id, row.provider_type, row.base_url, row.source_role, row.config_json
     )
+
+
+def revision(row: ProviderConnection) -> str:
+    # Even disable/re-enable requires a new host attestation.
+    return sha256(
+        f"{row.connection_id}:{row.updated_at}:{row.secret_ciphertext}".encode()
+    ).hexdigest()

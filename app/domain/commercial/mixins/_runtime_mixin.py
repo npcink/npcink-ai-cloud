@@ -7,7 +7,10 @@ from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy.orm import Session
 
+from app.adapters.repositories.commercial_credit_repository import CommercialCreditRepository
+from app.adapters.repositories.commercial_plan_queries import CommercialPlanQueries
 from app.adapters.repositories.commercial_repository import CommercialRepository
+from app.adapters.repositories.commercial_subscription_queries import CommercialSubscriptionQueries
 from app.core.db import get_session
 from app.core.models import (
     ACCOUNT_STATUS_ACTIVE,
@@ -938,6 +941,12 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
             metadata_json=metadata_json,
             created_at=getattr(event, "created_at", None),
         )
+        self.allocate_runtime_credit(repository, ledger_entry)
+
+    def allocate_runtime_credit(
+        self, repository: CommercialCreditRepository, ledger_entry: object | None
+    ) -> None:
+        """Apply a newly recorded debit to package, connection bonus and paid grants."""
         if ledger_entry is None or not getattr(ledger_entry, "account_id", None):
             return
         entry = cast(Any, ledger_entry)
@@ -946,14 +955,20 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
         if self._coerce_float(entry_metadata.get("paid_credit_consumed")) > 0:
             return
         subscription_id = str(getattr(entry, "subscription_id", "") or "")
-        subscription = repository.get_subscription(subscription_id) if subscription_id else None
+        subscription = (
+            CommercialSubscriptionQueries(repository.session).get_subscription(subscription_id)
+            if subscription_id
+            else None
+        )
         if subscription is None:
             return
         now = cast(Any, self)._normalize_datetime(
             getattr(entry, "created_at", None) or cast(Any, self).now_factory()
         )
         period_start_at, period_end_at = cast(Any, self)._resolve_period(subscription, now)
-        plan_version = repository.get_plan_version(subscription.plan_version_id)
+        plan_version = CommercialPlanQueries(repository.session).get_plan_version(
+            subscription.plan_version_id
+        )
         budgets = cast(Any, self)._resolve_effective_subscription_budgets(
             plan_version=plan_version,
             subscription=subscription,
@@ -1011,7 +1026,8 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
             ai_credits=paid_credits,
             now=now,
             allocations=(
-                allocations if source_type == "runs" and metadata_json["execution_kind"] == "text"
+                allocations
+                if entry.source_type == "runs" and entry_metadata.get("execution_kind") == "text"
                 else None
             ),
         )

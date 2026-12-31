@@ -1,5 +1,7 @@
 """Optional offline cross-repository replay with real PHP tool and signing code."""
 
+import hashlib
+import hmac
 import json
 import os
 import socket
@@ -37,13 +39,11 @@ REPORT = (
 )
 
 
-def _loopback(app, request):
+def _loopback(app, request, sock):
     import uvicorn
 
-    sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
     server = uvicorn.Server(
-        uvicorn.Config(app, lifespan="off", ws="none", access_log=False, log_config=None)
+        uvicorn.Config(app, lifespan="on", ws="none", access_log=False, log_config=None)
     )
     thread = Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
 
@@ -70,6 +70,11 @@ def _loopback(app, request):
         for z in (True, False)
     ]
     + [
+        ("signed_delivery", True),
+        ("dispatch", True),
+        ("dispatch_http", True),
+        ("dispatch_unready", True),
+        ("dispatch_lost_ack", True),
         ("report", True),
         ("unsupported", True),
         ("report_recreate", True),
@@ -78,10 +83,23 @@ def _loopback(app, request):
         ("loopback_denied", True),
     ],
 )
-def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request):
+def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, historical_vector_hits):
+    unready = case == "dispatch_unready"
+    lost_ack = case == "dispatch_lost_ack"
+    direct = case == "dispatch_http"
+    check_edge = case == "dispatch"
+    dispatch = direct or unready or lost_ack or check_edge
+    if dispatch:
+        case = "answer"
+    signed = case == "signed_delivery"
+    if signed:
+        case = "answer"
     denied = case == "loopback_denied"
-    loopback = denied or case == "loopback"
+    loopback = direct or denied or case == "loopback"
     if loopback:
+        sock = socket.socket()
+        request.addfinalizer(sock.close)
+        sock.bind(("127.0.0.1", 0))
         case = "answer"
     recreate = case == "report_recreate"
     if recreate:
@@ -91,10 +109,12 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request):
         pytest.skip("Set PILOT_ADDON, PILOT_TOOLBOX and PILOT_TOOLKIT to trusted local checkouts")
     assert all(roots)
     # The pilot runtime and its wire fixtures are not part of the production tree.
-    from tests.api.test_managed_agent import PATH, Offline, configured, qiniu
+    from tests.api.test_managed_agent import PATH, configured
 
     harness = Path(roots[0]) / "tests/managed-agent-harness.php"
-    url, settings, queue, client = _build_client(tmp_path)
+    url, settings, queue, client = _build_client(
+        tmp_path, settings_overrides={"environment": "development"} if dispatch else None
+    )
     seed_site_auth(
         url,
         site_id="site_test",
@@ -116,14 +136,69 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request):
             }
         )
     if zhipu:
-        from dataclasses import replace
+        if dispatch:
+            from contextlib import ExitStack
 
-        from tests.api.test_managed_agent_account import setup_replay
+            import httpx
 
-        _, client, adapter, offline = setup_replay(url, settings, client, "site_test", task)
-        adapter.grant = replace(adapter.grant, rehearsal_credits=20)
+            from app.api.routes.managed_agent import ManagedApproval
+            from tests.api.test_zhipu_dispatch import configure_dispatch_account
+            from tests.api.test_zhipu_managed import ZhipuWire
+
+            offline = ZhipuWire()
+            account_revision = configure_dispatch_account(client, url)
+            assert client.post(PATH).status_code == 404
+
+            def transport(req):
+                assert req.headers["authorization"] == "Bearer synthetic-only-key"
+                req.headers["authorization"] = "Bearer offline"
+                return offline.handle(req)
+
+            monkeypatch.setattr(httpx, "HTTPTransport", lambda **kw: httpx.MockTransport(transport))
+            host = ExitStack()
+            request.addfinalizer(host.close)
+            base = (
+                f"http://127.0.0.1:{sock.getsockname()[1]}"
+                if direct
+                else "https://cloud.example.test"
+            )
+            scope = hashlib.sha256(f"{base}|site_test|key_test".encode()).hexdigest()
+            approval = ManagedApproval(
+                site_id="site_test",
+                key_id="key_test",
+                # Fixed helpers.php test identity; never authorize from the incoming body.
+                actor=hmac.digest(
+                    b"maca-test-auth-salt", f"managed-agent:{scope}:1:1".encode(), "sha256"
+                ).hex(),
+                approved_task=task,
+                agent_id="agt_pilot",
+                environment_id="env_pilot",
+                account_revision=account_revision,
+                delivery_credits=5,
+                max_cny=0.2,
+            )
+            client = TestClient(create_app(client.app.state.services, managed_approval=approval))
+            if not direct:
+                host.enter_context(client)
+        else:
+            from dataclasses import replace
+
+            from tests.api.test_managed_agent_account import setup_replay
+
+            _, replay_client, adapter, offline = setup_replay(
+                url, settings, client, "site_test", task
+            )
+            adapter.grant = replace(
+                adapter.grant, rehearsal_credits=5 if signed else 20, signed_delivery=signed
+            )
+            client = replay_client
     else:
-        offline = Offline()
+        from tests.api import test_managed_agent as legacy
+
+        qiniu = getattr(legacy, "qiniu", None)
+        if not callable(qiniu):
+            pytest.fail("Qiniu cases require the original multi-provider fixture")
+        offline = legacy.Offline()
         client = configured(client, qiniu(offline.handle))
     offline.target = 1
     if case != "empty":
@@ -148,16 +223,49 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request):
                 ],
             )
             db.commit()
+    if unready:
+        # No live SDK or collection: exercise the real missing-index path.
+        monkeypatch.setattr(
+            "app.domain.site_knowledge.service.build_vector_backend", lambda _: None
+        )
+    elif dispatch:
+        from types import SimpleNamespace
+
+        from app.domain.site_knowledge.backends import VectorSearchHit
+
+        def search_index(**kwargs):
+            assert kwargs["site_id"] == "site_test" and kwargs["statuses"] == ["publish"]
+            return [
+                VectorSearchHit(
+                    1,
+                    "post",
+                    1,
+                    0,
+                    0,
+                    "post",
+                    "publish",
+                    articles[1]["title"],
+                    "https://wordpress.example.test/1",
+                    articles[1]["text"],
+                    0.9,
+                )
+            ]
+
+        monkeypatch.setattr(
+            "app.domain.site_knowledge.service.build_vector_backend",
+            lambda _: SimpleNamespace(search=search_index),
+        )
+    edge_packets = []
     paths = []
     receipts = []
-    port = [_loopback(client.app, request)] if loopback else []
+    port = [_loopback(client.app, request, sock)] if loopback else []
     with subprocess.Popen(
         [
             "php",
             str(harness),
             "--shared",
             *roots[1:],
-            "loopback" if loopback else case,
+            "direct" if direct else "loopback" if loopback else case,
             json.dumps(articles, ensure_ascii=False),
             *port,
         ],
@@ -166,9 +274,9 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request):
         text=True,
     ) as php:
 
-        def step(**args):
-            packet = {"task_id": "a" * 32, "action": "poll", **args}
-            for _ in range(5):
+        def step(question=None, **args):
+            packet = question or {"task_id": "a" * 32, "action": "poll", **args}
+            for _ in range(10 if question else 5):
                 print(json.dumps(packet), file=php.stdin, flush=True)
                 msg = json.loads(php.stdout.readline())
                 if loopback:
@@ -178,11 +286,28 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request):
                         msg = json.loads(php.stdout.readline())
                     assert "http" not in msg  # no Python request relay
                 if "http" not in msg:
-                    assert set(msg.get("result", {})) <= {"task_id", "status", "code", "answer"}
+                    if question and "error" not in msg:
+                        assert set(msg.get("result", {})) == {"action", "message", "run_id"}, msg
+                    else:
+                        assert set(msg.get("result", {})) <= {"task_id", "status", "code", "answer"}
                     return msg
                 request = msg["http"]
                 paths.append(request["path"])
                 assert paths[-1] in (PATH, "/v1/runtime/execute")
+                if check_edge:
+                    if not edge_packets:
+                        # Identical JSON semantics but different bytes: Cloud must reject
+                        # before task creation and still accept the original signed packet.
+                        rejected = client.post(
+                            PATH,
+                            headers=request["headers"],
+                            content=request["body"].encode() + b" ",
+                        )
+                        assert rejected.status_code in {401, 403}
+                        assert not offline.created
+                        with get_session(url) as db:
+                            assert db.scalar(select(RunRecord)) is None
+                    edge_packets.append(request)
                 caller = client
                 if recreate:
                     # Rebuild the app and queue, not the one-use authorized adapter.
@@ -197,10 +322,16 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request):
                 )
                 assert response.status_code == 200, response.text
                 packet = response.json()
+                if lost_ack and json.loads(request["body"]).get("action") == "delivered":
+                    # Server committed, but the signed caller did not receive confirmation.
+                    packet = {}
             pytest.fail("unexpected dispatch loop")
 
         assert step(task_id="b" * 32) == {"error": "agent_forbidden", "reads": []}
         assert not paths and not offline.created
+        if direct:
+            assert step(action="start", task="other")["error"] == "managed_agent_denied"
+            assert not paths and not offline.created
         if denied:
             from app.core.models import ProviderBudgetClaim
 
@@ -215,9 +346,49 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request):
                 for model in (RunRecord, ProviderBudgetClaim, UsageMeterEvent, CreditLedgerEntry):
                     assert db.scalar(select(model)) is None
             return
-        assert step(action="start", task=task)["result"]["status"] == "running"
-        search = step()
-        if case == "expired":
+        if not dispatch or unready:
+            assert step(action="start", task=task)["result"]["status"] == "running"
+            search = step()
+        if unready:
+            assert search == {"error": "managed_agent_tool_unavailable", "reads": []}, search
+            assert offline.posts == ["user.message"]
+            with get_session(url) as db:
+                failed = db.scalars(select(RunRecord).filter_by(execution_kind="knowledge")).one()
+                assert failed.error_code == "site_knowledge.index_not_ready"
+                entries = db.scalars(select(CreditLedgerEntry)).all()
+                assert all(e.run_id == failed.run_id for e in entries)
+                # The attempted tool is billed separately.
+                assert [e.ai_credit_delta for e in entries] == [-1]
+            php.stdin.close()
+            assert php.wait(timeout=5) == 0
+            return
+        elif dispatch:
+            # The actual Smart Ask handler, not a script driving individual tool steps.
+            reply = step(question=task)
+            if check_edge:
+                assert len(edge_packets) == 8
+                subprocess.run(
+                    ["node", str(Path(__file__).parents[1] / "contract/wp119-agent-packets.mjs")],
+                    input=json.dumps(edge_packets),
+                    text=True,
+                    check=True,
+                    timeout=10,
+                )
+            if lost_ack:
+                assert reply == {"error": "agent_pending", "reads": [1]}
+                before = len(paths)
+                reply = step(question=task)
+                assert paths[before:] == [PATH]
+            assert reply["reads"] == [1] and reply["result"]["action"] == "managed"
+            answer = reply["result"]["message"]
+            assert answer.count("本次范围") == 1 and "#1 正文" in answer
+            assert answer.endswith("文章 1 的建议")
+            assert offline.posts == [
+                "user.message",
+                "user.custom_tool_result",
+                "user.custom_tool_result",
+            ]
+        elif case == "expired":
             assert search["result"]["status"] == "running"
             fresh = offline.adapter(task=task)
             fresh.grant = replace(adapter.grant, tested_scope=fresh.session_scope)
@@ -306,7 +477,7 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request):
             assert all(r["status"] == 200 and not r["error"] for r in receipts)
             search_receipt = receipts[2]
             for kind, key, trace in (
-                ("managed_agent", "managed:" + "a" * 32, receipts[0]["trace"]),
+                ("managed_agent", "managed:" + receipts[0]["task"], receipts[0]["trace"]),
                 ("knowledge", search_receipt["key"], search_receipt["trace"]),
             ):
                 row = db.scalars(
@@ -317,7 +488,17 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request):
         if case in ("lost", "revoke"):
             assert runs["managed_agent"].status == "running"
         assert runs["knowledge"].status == "succeeded"
-        charge = db.scalars(select(CreditLedgerEntry)).one()
+        charges = db.scalars(select(CreditLedgerEntry)).all()
+        if signed or dispatch:
+            assert len(charges) == 2
+            (fee,) = [e for e in charges if e.run_id == managed_id]
+            assert fee.source_type == "managed_agent_delivery" and fee.ai_credit_delta == -5
+            assert paths == [PATH, PATH, "/v1/runtime/execute"] + [PATH] * (
+                5 if dispatch and not lost_ack else 6
+            )
+        else:
+            assert len(charges) == 1
+        (charge,) = [e for e in charges if e.run_id == runs["knowledge"].run_id]
         assert charge.run_id == runs["knowledge"].run_id and charge.ai_credit_delta == -1
         assert db.scalars(select(UsageMeterEvent)).one().run_id == charge.run_id
 
@@ -344,7 +525,7 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request):
             assert db.scalars(select(UsageMeterEvent)).one().run_id != run.run_id
         assert len(offline.events) == 3
 
-    if zhipu:
+    if zhipu and not dispatch:
         from hashlib import sha256
 
         from app.domain.runtime.managed_settlement import reconcile
@@ -359,9 +540,11 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request):
             reconcile(settings, managed_id, actual_cny=None, accepted_answer_sha256=accepted)
         with get_session(url) as db:
             entries = db.scalars(select(CreditLedgerEntry)).all()
+            price = 5 if signed else 20
             assert sorted(entry.ai_credit_delta for entry in entries) == (
-                [-20, -1] if accepted else [-1]
+                [-price, -1] if accepted else [-1]
             )
             assert all(
-                (entry.run_id == managed_id) == (entry.ai_credit_delta == -20) for entry in entries
+                (entry.run_id == managed_id) == (entry.ai_credit_delta == -price)
+                for entry in entries
             )

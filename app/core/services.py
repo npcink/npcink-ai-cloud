@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from redis.asyncio import Redis
 
@@ -20,6 +20,9 @@ from app.domain.provider_connections.runtime_settings import (
     apply_provider_connection_runtime_settings,
 )
 from app.domain.site_knowledge.article_embedding import ArticleEmbeddingGrant
+
+if TYPE_CHECKING:
+    from app.adapters.providers.zhipu_managed import ZhipuReplay
 
 
 @dataclass(slots=True)
@@ -40,6 +43,7 @@ class CloudServices:
     callback_dispatcher: RuntimeCallbackDispatcher | None = None
     portal_email_sender: PortalEmailSender | None = None
     article_embedding_grant: ArticleEmbeddingGrant | None = None
+    managed_agent: ZhipuReplay | None = field(default=None, repr=False)
 
     async def get_live_payload(self) -> dict[str, object]:
         return {
