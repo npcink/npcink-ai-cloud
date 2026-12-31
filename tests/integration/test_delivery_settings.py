@@ -240,11 +240,25 @@ def test_delivery_policy(tmp_path, existing, monkeypatch, environment):
             and not grant.config_json["items"]
         )
         generation = grant.config_json["generation"]
+    # Already bound without search: changing the shared policy must not upgrade this site.
+    search = dict(operation="search", kind="article", enabled=True, confirmed=True,
+                  revision=media["article"]["revision"])
+    for bad in (dict(text_price=1), dict(image_price=None), dict(evidence="1234"),
+                dict(confirmed=False), dict(native_search=True), dict(operation="other")):
+        save({**search, **bad}, 422)
+    authorized = save(search)
+    save(search, 409)
+    assert authorized["article"]["native_search"] and not authorized["media"]["native_search"]
+    assert connect(3) == site and not status()["article_delivery"]["native_search"]
+    with get_session(db) as session:
+        assert not _configured_reader(session, site).native_search
     pause = dict(
-        kind="article", enabled=False, confirmed=True, revision=media["article"]["revision"]
+        kind="article", enabled=False, confirmed=True, revision=authorized["article"]["revision"]
     )
     paused = save(pause)
     assert not paused["article"]["enabled"] and paused["media"]["enabled"]
+    assert not paused["article"]["native_search"]
+    save(dict(search, revision=paused["article"]["revision"]), 409)
     result = status()
     assert result["delivery_state"] == dict(article="paused", media="ready")
     assert result["article_delivery"]["enabled"] and result["media_delivery"]["enabled"]
@@ -257,6 +271,7 @@ def test_delivery_policy(tmp_path, existing, monkeypatch, environment):
         )
     resumed = save(dict(body, revision=paused["article"]["revision"], text_price=1.2))
     assert resumed["article"]["text_price"] == 1.2
+    assert not resumed["article"]["native_search"]
     assert status()["delivery_state"] == dict(article="ready", media="ready")
     settings.commercial_emergency_stop = True
     assert status()["delivery_state"] == dict(article="paused", media="paused")

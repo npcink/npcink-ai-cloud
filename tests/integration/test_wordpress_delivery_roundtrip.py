@@ -37,7 +37,7 @@ from tests.integration.test_connection_credit_lifecycle import register
 PROFILE = "/internal/admin/v1/site-knowledge-vector-profile"
 
 
-def setup_site(tmp_path, kind, environment):
+def setup_site(tmp_path, kind, environment, *, search=False):
     db, client = portal._build_client(
         tmp_path, settings_overrides={"artifact_store_root": str(tmp_path / "storage")}
     )
@@ -98,6 +98,15 @@ def setup_site(tmp_path, kind, environment):
         ),
     )
     assert saved.status_code == 200
+    if search:
+        policy = saved.json()["data"][kind]
+        assert policy["search_managed"] and not policy["native_search"]
+        grant = client.put(
+            PROFILE + "/delivery", headers=build_internal_headers(idempotency_key=uuid4().hex),
+            json=dict(kind=kind, operation="search", enabled=True, confirmed=True,
+                      revision=policy["revision"]),
+        )
+        assert grant.status_code == 200 and grant.json()["data"][kind]["native_search"]
     _, connection = portal._connect_wordpress_addon(
         client,
         account_id=account,
@@ -304,3 +313,63 @@ def test_signed_delivery_lost_reply_and_withdraw(tmp_path, monkeypatch, kind, en
             assert meta[media_projection.STATE] == "ready" and not meta.get("media_pending_ids")
         else:
             assert not db.get(Site, index).metadata_json.get(article_projection.PENDING)
+
+
+@pytest.mark.parametrize("kind", ["article", "media"])
+@pytest.mark.parametrize("environment", ["development", "production"])
+def test_new_site_search_authorization(tmp_path, monkeypatch, kind, environment):
+    from app.core.models import ProviderBudgetClaim, RunRecord, ServiceAuditEvent
+    from app.domain.site_knowledge.delivery_settings import POLICIES
+    from app.domain.site_knowledge.service import SiteKnowledgeService
+
+    install_sdk(monkeypatch)
+    mount = tmp_path / "mount"
+    mount.write_text("b" * 32)
+    if environment == "development":
+        projection = article_projection if kind == "article" else media_projection
+        monkeypatch.setattr(projection, "SECRET", mount)
+    client, key, _ = setup_site(tmp_path, kind, environment, search=True)
+    site = portal._decode_customer_key(key)["site_id"]
+    settings = client.app.state.services.settings
+    client.headers.update({"origin": "https://cloud.example.com"})
+
+    def authorized():
+        with get_session(settings.database_url) as db:
+            result = SiteKnowledgeService(db, settings=settings).status(
+                site_id=site, input_payload={"include_coverage": True}
+            )
+            return result[kind + "_delivery"]["native_search"]
+
+    def change(enabled, code):
+        view = client.get(PROFILE, headers=build_internal_headers()).json()["data"]["delivery"]
+        response = client.put(
+            PROFILE + "/delivery", headers=build_internal_headers(idempotency_key=uuid4().hex),
+            json=dict(kind=kind, operation="search", enabled=enabled, confirmed=True,
+                      revision=view[kind]["revision"]),
+        )
+        assert response.status_code == code
+        if code == 200:
+            saved = response.json()["data"][kind]
+            assert saved["enabled"] and saved["native_search"] is enabled
+            assert saved["text_price"] == view[kind]["text_price"]
+            assert saved["image_price"] == view[kind]["image_price"]
+
+    assert authorized()
+    settings.commercial_emergency_stop = True
+    change(False, 200)
+    change(True, 409)
+    settings.commercial_emergency_stop = False
+    assert not authorized()
+    change(True, 200)
+    assert authorized()
+    with get_session(settings.database_url) as db:
+        assert not db.query(RunRecord).count()
+        assert not db.query(ProviderCallRecord).count()
+        assert not db.query(ProviderBudgetClaim).count()
+        events = db.query(ServiceAuditEvent).filter_by(
+            event_kind="site_knowledge.delivery.save", scope_id=POLICIES[kind]
+        ).all()
+        assert len(events) == 4
+        assert len({e.payload_json["price_revision"] for e in events}) == 1
+        assert sorted(e.payload_json["native_search"] for e in events
+                      if e.payload_json["operation"] == "search") == [False, True, True]

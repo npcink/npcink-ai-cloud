@@ -54,6 +54,7 @@ PROVIDER = SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
 class DeliveryChange(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
     kind: Literal["article", "media"]
+    operation: Literal["delivery", "search"] = "delivery"
     revision: str = Field(pattern="^[0-9a-f]{64}$")
     enabled: bool
     confirmed: bool
@@ -63,6 +64,11 @@ class DeliveryChange(BaseModel):
 
     @model_validator(mode="after")
     def check_fields(self) -> DeliveryChange:
+        if self.operation == "search":
+            rates = {"evidence", "text_price", "image_price"}
+            if not self.confirmed or self.model_fields_set & rates:
+                raise ValueError("Confirm search separately without changing rates")
+            return self
         if (
             not self.confirmed
             or self.enabled != bool(self.evidence)
@@ -128,16 +134,24 @@ def _view(db: Session, settings: Settings, *, lock: bool = False) -> tuple[dict[
         if enabled:
             valid = (_article_policy(db, settings.environment) if kind == "article"
                      else _media_policy(db, settings.environment))
+        meta = row.metadata_json if row and isinstance(row.metadata_json, dict) else {}
+        search = cfg.get("native_search") is True
+        rate_key = "price_revision" if kind == "article" else "revision"
         reason = ""
         if row and cfg.get("deployment") != settings.environment:
             reason = "environment"
             valid = None
-        elif cfg.get("native_search") is True:
+        elif search and (
+            not enabled or not meta.get("delivery_revision")
+            or not meta.get("search_price_revision")
+            or meta["search_price_revision"] != cfg.get(rate_key)
+        ):
             reason = "search_policy"
         elif row and (
             row.setting_kind != key
             or row.status != "ready"
             or not cfg
+            or type(cfg.get("native_search", False)) is not bool
             or (row.metadata_json is not None and not isinstance(row.metadata_json, dict))
             or (enabled and not valid)
             or (not enabled and not (row.metadata_json or {}).get("delivery_revision"))
@@ -161,6 +175,9 @@ def _view(db: Session, settings: Settings, *, lock: bool = False) -> tuple[dict[
         result[kind] = {
             "revision": sha256(json.dumps(material, sort_keys=True).encode()).hexdigest(),
             "configured": row is not None,
+            "native_search": search,
+            "search_managed": bool(enabled and meta.get("delivery_revision")
+                                   and reason not in ("invalid", "search_policy", "environment")),
             "enabled": enabled,
             "blocked": reason,
             "text_price": cfg.get("price_input" if kind == "article" else "query_price")
@@ -261,10 +278,12 @@ def save_delivery(
         row = db.get(ServiceSetting, key, with_for_update=True)
         view, account = _view(db, settings, lock=change.enabled)
         old = view[change.kind]
+        search = change.operation == "search"
         if (
             view["blocked"] == "environment"
             or old["revision"] != change.revision
-            or old["enabled"] == change.enabled
+            or (search and not old["search_managed"])
+            or old["native_search" if search else "enabled"] == change.enabled
             or old["blocked"] in ("invalid", "search_policy", "environment")
             or (change.enabled and (view["blocked"] or old["blocked"]))
         ):
@@ -272,9 +291,15 @@ def save_delivery(
         if row is None:
             row = ServiceSetting(setting_id=key, setting_kind=key, status="ready")
             db.add(row)
-        if change.enabled:
+        cfg = dict(row.config_json or {})
+        meta = dict(row.metadata_json or {})
+        if search:
+            price_revision = cfg["price_revision" if change.kind == "article" else "revision"]
+            cfg["native_search"] = change.enabled
+            if change.enabled:
+                meta["search_price_revision"] = price_revision
+        elif change.enabled:
             price_revision = uuid4().hex
-            cfg = dict(row.config_json or {})
             cfg.update(
                 deployment=settings.environment,
                 retrieval="milvus",
@@ -294,9 +319,15 @@ def save_delivery(
                     query_price=change.text_price,
                     image_price=change.image_price,
                 )
-            row.config_json = cfg
-        row.enabled = change.enabled
-        row.metadata_json = {**(row.metadata_json or {}), "delivery_revision": uuid4().hex}
+        else:
+            price_revision = None
+            cfg["native_search"] = False
+        if not cfg.get("native_search"):
+            meta.pop("search_price_revision", None)
+        row.config_json = cfg
+        if not search:
+            row.enabled = change.enabled
+        row.metadata_json = {**meta, "delivery_revision": uuid4().hex}
         try:
             db.flush()
             result, _ = _view(db, settings)
@@ -320,10 +351,12 @@ def save_delivery(
                 actor_kind=audit.actor_kind,
                 actor_ref=audit.actor_ref,
                 payload_json={
-                    "enabled": change.enabled,
-                    "operator_attested": change.enabled,
+                    "operation": change.operation,
+                    "enabled": row.enabled,
+                    "native_search": result[change.kind]["native_search"],
+                    "operator_attested": change.enabled and not search,
                     "evidence_id": change.evidence,
-                    "price_revision": price_revision if change.enabled else None,
+                    "price_revision": price_revision,
                     "text_price": change.text_price,
                     "image_price": change.image_price,
                     "revision": result[change.kind]["revision"],

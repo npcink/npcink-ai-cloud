@@ -21,6 +21,7 @@ export function readVectorProfile(value: unknown): VectorProfile {
 
 type Policy = {
   revision: string; enabled: boolean; configured: boolean; blocked: string;
+  native_search: boolean; search_managed: boolean;
   text_price: number | null; image_price: number | null;
 };
 export type Delivery = { model: string; blocked: string; article: Policy; media: Policy };
@@ -31,6 +32,8 @@ export function readDelivery(value: unknown): Delivery {
     const row = value[key];
     if (!isRecord(row) || typeof row.revision !== 'string' || !/^[a-f0-9]{64}$/.test(row.revision)
       || typeof row.configured !== 'boolean' || typeof row.enabled !== 'boolean' || (row.enabled && !row.configured)
+      || typeof row.native_search !== 'boolean' || typeof row.search_managed !== 'boolean'
+      || (row.search_managed && !row.enabled)
       || typeof row.blocked !== 'string') throw new Error('Invalid delivery policy');
     for (const field of ['text_price', 'image_price']) {
       const price = row[field];

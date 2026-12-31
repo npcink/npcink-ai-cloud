@@ -110,7 +110,7 @@ export default function VectorSettingsPage() {
     <BackofficePageStack data-page-model="configuration">
       <BackofficeConfigurationHeader
         title={copy('admin.vector_settings.title', '站点向量服务', 'Site vector service')}
-        description={zh ? '查看当前环境的向量模型和索引存储，分别管理文章与媒体投递。' : 'Review the vector model and index storage for this environment and manage article and media delivery separately.'}
+        description={zh ? '查看当前环境的向量模型和索引存储，分别管理文章与媒体的投递和搜索权限。' : 'Review the vector model and index storage for this environment and manage delivery and search permissions for articles and media separately.'}
         secondaryAction={
           <Link href="/admin/vector-observability" className="btn btn-secondary">
             {copy(

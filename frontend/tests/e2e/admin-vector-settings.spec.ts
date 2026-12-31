@@ -71,15 +71,15 @@ test('ambiguous save locks writes until a GET, with no automatic retry', async (
 
 test('delivery requires attestation and a fresh read after conflicting writes', async ({ page }, testInfo) => {
   await installAdminMocks(page);
-  const off = { enabled: false, configured: false, revision: 'a'.repeat(64), blocked: '', text_price: null, image_price: null };
+  const off = { native_search: false, search_managed: false, enabled: false, configured: false, revision: 'a'.repeat(64), blocked: '', text_price: null, image_price: null };
   const delivery = { model: 'Qwen/Qwen3-VL-Embedding-8B', blocked: '', article: off, media: { ...off, text_price: null as number | null, image_price: null as number | null } };
   const writes: unknown[] = [];
   await page.route('**/api/admin/site-knowledge-vector-profile**', async route => {
     const req = route.request();
-    if (req.method() === 'GET') return route.fulfill({ json: buildAdminApiEnvelope({ runtime: { ...baseVectorProfile.runtime, environment: 'production', provider_id: 'siliconflow', model_id: delivery.model }, delivery }) });
+    if (req.method() === 'GET') return route.fulfill({ json: buildAdminApiEnvelope({ runtime: { ...baseVectorProfile.runtime, environment: 'production', backend: 'zilliz_cloud', provider_id: 'siliconflow', model_id: delivery.model }, delivery }) });
     writes.push(req.postDataJSON());
     if (writes.length > 1) return route.fulfill({ status: 409, json: {} });
-    delivery.media = { ...off, enabled: true, configured: true, revision: 'b'.repeat(64), text_price: 2, image_price: 3 };
+    delivery.media = { ...off, enabled: true, configured: true, search_managed: true, revision: 'b'.repeat(64), text_price: 2, image_price: 3 };
     return route.fulfill({ json: buildAdminApiEnvelope(delivery) });
   });
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -113,10 +113,10 @@ test('delivery requires attestation and a fresh read after conflicting writes', 
 
 test('development checks each mount separately and keeps foreign policies read-only', async ({ page }, testInfo) => {
   await installAdminMocks(page);
-  const off = { enabled: false, configured: false, revision: 'd'.repeat(64), blocked: '', text_price: null, image_price: null };
+  const off = { native_search: false, search_managed: false, enabled: false, configured: false, revision: 'd'.repeat(64), blocked: '', text_price: null, image_price: null };
   const delivery = { model: 'Qwen/Qwen3-VL-Embedding-8B', blocked: '', article: { ...off, blocked: 'environment' }, media: { ...off, blocked: 'media_mount' } };
   await page.route('**/api/admin/site-knowledge-vector-profile**', route => route.fulfill({
-    json: buildAdminApiEnvelope({ runtime: { ...baseVectorProfile.runtime, backend: 'zilliz_cloud' }, article_draft: { endpoint: '', token_configured: false }, delivery })
+    json: buildAdminApiEnvelope({ runtime: { ...baseVectorProfile.runtime, backend: 'zilliz_cloud', provider_id: 'siliconflow', model_id: delivery.model }, article_draft: { endpoint: '', token_configured: false }, delivery })
   }));
   await page.setViewportSize({ width: 1024, height: 900 });
   await page.goto('/admin/vector-settings');
@@ -141,4 +141,51 @@ test('development checks each mount separately and keeps foreign policies read-o
   await page.reload();
   await expect(page.getByRole('button', { name: /暂停文章投递|Pause Article delivery/ })).toBeEnabled();
   await page.screenshot({ path: testInfo.outputPath('article-pause.png'), fullPage: true, animations: 'disabled' });
+});
+
+test('search is separately confirmed, scoped and revocable during a stop', async ({ page }, testInfo) => {
+  await installAdminMocks(page);
+  const active = { enabled: true, configured: true, revision: 'a'.repeat(64), blocked: '', text_price: 1, image_price: null, native_search: false, search_managed: true };
+  const delivery = { model: 'Qwen/Qwen3-VL-Embedding-8B', blocked: '', article: { ...active }, media: { ...active, image_price: 3, text_price: 2 } };
+  const writes: unknown[] = [];
+  await page.route('**/api/admin/site-knowledge-vector-profile**', route => {
+    const req = route.request();
+    if (req.method() === 'GET') return route.fulfill({ json: buildAdminApiEnvelope({ runtime: { ...baseVectorProfile.runtime, environment: 'production', backend: 'zilliz_cloud', provider_id: 'siliconflow', model_id: delivery.model }, delivery }) });
+    const body = req.postDataJSON();
+    writes.push(body);
+    const row = delivery[body.kind as 'media' | 'article'];
+    row.revision = String(writes.length).repeat(64);
+    row.native_search = body.enabled;
+    return route.fulfill({ json: buildAdminApiEnvelope(delivery) });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/admin/vector-settings');
+  const button = (name: RegExp) => page.getByRole('button', { name });
+  const confirm = button(/确认更改|Confirm change/);
+  const article = button(/启用文章搜索|Enable Article search/);
+  const media = button(/启用媒体搜索|Enable Media search/);
+  await article.click();
+  await expect(page.getByRole('dialog').getByText(/SiliconFlow.*¥1/)).toBeVisible();
+  await button(/^(返回|Back)$/).click();
+  expect(writes).toHaveLength(0);
+  await media.click();
+  await expect(page.getByRole('dialog').getByText(/SiliconFlow.*¥2/)).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('search-confirm-1440.png'), animations: 'disabled' });
+  await confirm.click();
+  const pause = button(/暂停媒体搜索|Pause Media search/);
+  await expect(pause).toBeEnabled();
+  await expect(article).toBeEnabled();
+  expect(writes).toEqual([{ operation: 'search', kind: 'media', enabled: true, confirmed: true, revision: active.revision }]);
+  delivery.blocked = 'emergency_stop';
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await page.reload();
+  await expect(article).toBeDisabled();
+  await expect(pause).toBeEnabled();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('search-paused-1024.png'), animations: 'disabled', fullPage: true });
+  await pause.click();
+  await confirm.click();
+  await expect(media).toBeDisabled();
+  await expect(button(/暂停媒体投递|Pause Media delivery/)).toBeEnabled();
+  expect(writes[1]).toEqual({ operation: 'search', kind: 'media', enabled: false, confirmed: true, revision: '1'.repeat(64) });
 });
