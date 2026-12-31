@@ -526,7 +526,20 @@ def test_scan_policy_is_fail_closed_and_canonical_allowlist_is_exact() -> None:
         "generated_artifacts_must_not_be_committed": True,
     }
     assert allowlist["schema_version"] == "npcink.production-image-cve-allowlist.v1"
-    assert allowlist["entries"] == []
+    entries = allowlist["entries"]
+    assert len(entries) == 5
+    assert {(e["vulnerability_id"], e["package"], e["package_version"]) for e in entries} == {
+        ("CVE-2026-120664", "libcrypto3", "3.5.10-r0"),
+        ("CVE-2026-120664", "libssl3", "3.5.10-r0"),
+        ("CVE-2026-157324", "busybox", "1.37.0-r35"),
+        ("CVE-2026-157324", "busybox-binsh", "1.37.0-r35"),
+        ("CVE-2026-157324", "ssl_client", "1.37.0-r35"),
+    }
+    for entry in entries:
+        assert entry["image"] == "api"
+        assert entry["owner"] == "release-security"
+        assert entry["expires_on"] == "2027-01-30"
+        assert "Internal development only" in entry["reason"]
     required = schema["properties"]["entries"]["items"]["required"]
     assert {"image", "vulnerability_id", "package", "package_version"}.issubset(required)
     assert {"owner", "reason", "expires_on"}.issubset(required)
@@ -600,7 +613,8 @@ def test_active_release_contract_records_retired_openssl_exceptions() -> None:
         assert "HTTP/3" in surface
         assert "UDP" in surface
     for surface in (policy, checklist):
-        assert "canonical CVE allowlist is empty" in surface
+        assert "Do not promote or deploy to production with these entries" in surface
+        assert surface.count("Active image CVE exception: api ") == 5
         assert "`CVE-2026-119170` (#1439) expired on 2026-11-22 (UTC)" in surface
         assert "2026-10-25" in surface
         assert "2026-10-27" in surface
@@ -659,6 +673,12 @@ def test_retired_python_and_openssl_findings_block_with_canonical_allowlist(
     )
     args.allowlist = str(allowlist_path)
     report = json.loads(Path(args.report).read_text())
+    active = json.loads(allowlist_path.read_text())["entries"]
+    for entry in active:
+        report["matches"].append({
+            "vulnerability": {"id": entry["vulnerability_id"], "severity": "high"},
+            "artifact": {"name": entry["package"], "version": entry["package_version"]},
+        })
     report["matches"].append({
         "vulnerability": {"id": "CVE-2026-119170", "severity": "high"},
         "artifact": {"name": "python", "version": "3.14.10"},
@@ -670,7 +690,7 @@ def test_retired_python_and_openssl_findings_block_with_canonical_allowlist(
     assert supply.evaluate_scan(args) == 1
     receipt = json.loads(Path(args.receipt).read_text())
     assert receipt["status"] == "failed"
-    assert receipt["allowlisted_blocking_finding_count"] == 0
+    assert receipt["allowlisted_blocking_finding_count"] == len(active)
     assert {
         finding["vulnerability_id"] for finding in receipt["unallowlisted_blocking_findings"]
     } == {"CVE-2026-14456", "CVE-2026-119170"}
