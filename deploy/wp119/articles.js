@@ -178,9 +178,17 @@ function deny(r) {
 function gate(r) {
     try {
         const h = r.headersIn, key = h['Idempotency-Key'];
-        if (r.method !== 'POST' || r.variables.request_uri !== '/v1/runtime/execute' ||
+        if (r.method !== 'POST' ||
             h['Content-Type'] !== 'application/json' || h['Content-Encoding'] || !key || !signedSite(h) ||
             !h['X-Npcink-Nonce']) return deny(r);
+        // The Cloud handler owns signature verification, task binding and billing.
+        if (r.variables.request_uri === '/v1/runtime/managed-agent') {
+            if (typeof key !== 'string' || !/^ma_[a-z]+_[a-f0-9]{64}$/.test(key) ||
+                !/^[a-f0-9]{64}$/.test(h['X-Npcink-Signature']) || !h.traceparent ||
+                !within(r.requestBuffer.length, 96 * 1024)) return deny(r);
+            return r.internalRedirect('@native_article_checked');
+        }
+        if (r.variables.request_uri !== '/v1/runtime/execute') return deny(r);
         const p = JSON.parse(r.requestText);
         if (knowledge(p, key) || selector(p, key, r.requestBuffer.length) || review(p, key, r.requestBuffer) ||
             connector(p, key, r.requestBuffer, h['X-Npcink-Workspace-Proof'])) return r.internalRedirect('@native_article_checked');

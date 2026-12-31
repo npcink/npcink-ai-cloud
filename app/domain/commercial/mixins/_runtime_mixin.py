@@ -938,6 +938,12 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
             metadata_json=metadata_json,
             created_at=getattr(event, "created_at", None),
         )
+        self.allocate_runtime_credit(repository, ledger_entry)
+
+    def allocate_runtime_credit(
+        self, repository: CommercialRepository, ledger_entry: object | None
+    ) -> None:
+        """Apply a newly recorded debit to package, connection bonus and paid grants."""
         if ledger_entry is None or not getattr(ledger_entry, "account_id", None):
             return
         entry = cast(Any, ledger_entry)
@@ -1011,7 +1017,8 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
             ai_credits=paid_credits,
             now=now,
             allocations=(
-                allocations if source_type == "runs" and metadata_json["execution_kind"] == "text"
+                allocations
+                if entry.source_type == "runs" and entry_metadata.get("execution_kind") == "text"
                 else None
             ),
         )

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hmac
 import os
+from typing import TYPE_CHECKING
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -55,11 +56,15 @@ from app.setup.errors import SetupError
 from app.setup.service import SetupService
 from app.setup.state import SetupConfigStore
 
+if TYPE_CHECKING:
+    from app.api.routes.managed_agent import ManagedApproval
+
 
 def create_app(
     services: CloudServices | None = None,
     *,
     setup_service: SetupService | None = None,
+    managed_approval: ManagedApproval | None = None,
 ) -> FastAPI:
     settings: Settings = services.settings if services is not None else get_settings()
 
@@ -71,6 +76,7 @@ def create_app(
         warm_native_sdk()
 
     app = FastAPI(
+        lifespan=managed_approval.lifespan if managed_approval is not None else None,
         # Custom HTTP tracing owns propagation and redaction.
         telemetry={
             "tracing": False,
@@ -234,6 +240,14 @@ def create_app(
     app.include_router(economics_admin_router, prefix="/internal/admin/v1")
     app.include_router(observability_router)
     app.include_router(runtime_router)
+    if (managed_agent := getattr(app.state.services, "managed_agent", None)) is not None:
+        if managed_approval is not None:
+            raise ValueError("Cannot combine replay and managed approval")
+        from app.api.routes.managed_agent import router as managed_agent_router
+        from app.api.routes.managed_agent import validate_client
+
+        validate_client(settings.environment, managed_agent)
+        app.include_router(managed_agent_router)
     app.include_router(agent_feedback_router)
     app.include_router(media_derivatives_router)
     app.include_router(runs_router)
