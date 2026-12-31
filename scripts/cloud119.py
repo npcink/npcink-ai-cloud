@@ -222,22 +222,28 @@ def main(argv=None):
             print("运行源码一致，未构建、未重启")
             return
         print("→", head, ", ".join(change), flush=True)
-        if blocked:
-            raise ValueError("请先处理构建限制，未打包或切换")
-        reuse = capacity["reuse"]
-        ops.require_capacity(capacity, change, reuse)
-        for kind in change:
-            print(kind, "复用镜像" if kind in reuse else "需要构建", flush=True)
-        if not args.apply and req["action"] == "sync":
-            print("本次切换的回退基线为上述 119 当前版本，不是 previous。", flush=True)
+        plan = not args.apply and req["action"] == "sync"
+        mainline = False
+        if plan:
+            print("回退基线：上述 119 当前版本（不是 previous）", flush=True)
             try:
                 require_current_master(head)
             except (OSError, subprocess.SubprocessError):
-                print("只读计划：无法核实 GitHub 主线，不能更新常驻 119")
+                print("只读计划：无法核实 GitHub 主线，不能更新常驻 119", flush=True)
             except ValueError as exc:
-                print(f"只读计划：{exc}；不能更新常驻 119")
+                print(f"只读计划：{exc}；不能更新常驻 119", flush=True)
             else:
-                print("只读计划：已核对 GitHub master；另核查 CI、镜像安全、在途和授权后加 --apply")
+                mainline = True
+                print("只读计划：已核对 GitHub master", flush=True)
+        if blocked:
+            raise ValueError("请先处理构建限制，未打包或切换")
+        reuse = capacity["reuse"]
+        for kind in change:
+            print(kind, "复用镜像" if kind in reuse else "需要构建", flush=True)
+        ops.require_capacity(capacity, change, reuse)
+        if plan:
+            if mainline:
+                print("另核查 CI、镜像安全、在途和授权后加 --apply")
             return
         req.update(
             target=head,

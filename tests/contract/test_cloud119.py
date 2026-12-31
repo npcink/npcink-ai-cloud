@@ -859,11 +859,12 @@ def test_paired_resource_transition(monkeypatch, drift):
 
 
 @pytest.mark.parametrize("case", ["master", "candidate", "offline"])
-def test_sync_plan_checks_mainline_without_packaging(monkeypatch, capsys, case):
+@pytest.mark.parametrize("fits", [[], ["api"]])
+def test_sync_plan_checks_mainline_without_packaging(monkeypatch, capsys, case, fits):
     def remote(req, read):
         assert read and req == {"action": "status", "target": HEAD}
         return json.dumps(
-            {"current": CURRENT, "budget": {"summary": "ok", "fits": ["api"], "reuse": []}}
+            {"current": CURRENT, "budget": {"summary": "ok", "fits": fits, "reuse": []}}
         )
 
     def verify(head):
@@ -878,8 +879,12 @@ def test_sync_plan_checks_mainline_without_packaging(monkeypatch, capsys, case):
     monkeypatch.setattr(cli, "check_source", lambda *a, **kw: ["api"])
     monkeypatch.setattr(cli, "require_current_master", verify)
     monkeypatch.setattr(cli, "archive", lambda *_: pytest.fail("unexpected archive"))
-    cli.main(["sync"])
+    if fits:
+        cli.main(["sync"])
+    else:
+        with pytest.raises(op.Stop, match="构建余量不足"):
+            cli.main(["sync"])
     output = capsys.readouterr().out
     assert "api 需要构建" in output and "回退基线" in output
-    assert ("--apply" in output) == (case == "master")
+    assert ("--apply" in output) == (case == "master" and bool(fits))
     assert ("不能更新常驻" in output) == (case != "master")
