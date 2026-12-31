@@ -644,3 +644,21 @@ def seed_verified_text_model_evidence(database_url: str, *, capability: str = "t
                 error_code=None,
             )
         session.commit()
+
+
+@pytest.fixture
+def historical_vector_hits(monkeypatch):
+    """Opt in only for historical fixtures. Never replace a scoped or live backend."""
+    from app.domain.site_knowledge.service import SiteKnowledgeService
+    from tests.knowledge_fixtures import HistoricalVectorHits
+
+    original = SiteKnowledgeService._search_backend
+
+    def resolve(service):
+        if (service.settings.environment == "test"
+                and service.settings.site_knowledge_vector_backend == "postgres_json"
+                and service.vector_backend is None):
+            return HistoricalVectorHits(service.repository.session)
+        return original(service)
+
+    monkeypatch.setattr(SiteKnowledgeService, "_search_backend", resolve)

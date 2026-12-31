@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import case, delete, func, select, tuple_, update
-from sqlalchemy.orm import Session, defer
+from sqlalchemy.orm import Session
 
 from app.core.db import begin_sqlite_write
 from app.core.models import Account, RunRecord, Site, SiteKnowledgeChunk, SiteKnowledgeDocument
@@ -844,34 +844,6 @@ class SiteKnowledgeRepository:
             )
             .order_by(RunRecord.finished_at.desc(), RunRecord.started_at.desc())
             .limit(1)
-        )
-
-    def list_search_chunks(
-        self,
-        *,
-        site_id: str,
-        post_types: list[str],
-        statuses: list[str],
-        source_types: list[str],
-        current_post_id: int,
-        limit: int,
-        omit_vectors: bool = False,
-    ) -> list[SiteKnowledgeChunk]:
-        statement = select(SiteKnowledgeChunk).where(SiteKnowledgeChunk.site_id == site_id)
-        if omit_vectors:
-            statement = statement.options(defer(SiteKnowledgeChunk.embedding_json, raiseload=True))
-        if post_types:
-            statement = statement.where(SiteKnowledgeChunk.post_type.in_(post_types))
-        if statuses:
-            statement = statement.where(SiteKnowledgeChunk.post_status.in_(statuses))
-        if source_types:
-            statement = statement.where(SiteKnowledgeChunk.source_type.in_(source_types))
-        if current_post_id > 0:
-            statement = statement.where(SiteKnowledgeChunk.post_id != current_post_id)
-        return list(
-            self.session.scalars(
-                statement.order_by(SiteKnowledgeChunk.indexed_at.desc()).limit(max(1, limit))
-            )
         )
 
 

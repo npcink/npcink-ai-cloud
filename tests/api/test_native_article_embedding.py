@@ -196,6 +196,7 @@ def _seed_managed(pilot, docs):
         "incremental_disabled",
     ],
 )
+@pytest.mark.usefixtures("historical_vector_hits")
 def test_signed_article_vl(pilot, mode):
     from app.adapters.providers.registry import resolve_execution_provider_adapters
 
@@ -431,26 +432,43 @@ def test_other_embedding_space_is_not_reused(pilot):
         assert session.scalar(select(ProviderBudgetClaim)) is None
 
 
-def test_warm_vector_window_rechecks_rows_and_never_reuses_results(pilot):
+def test_warm_vector_window_rechecks_rows_and_never_reuses_results(pilot, monkeypatch):
+    from types import SimpleNamespace
+
     from sqlalchemy import event
 
-    from app.adapters.providers.registry import resolve_execution_provider_adapters
-    from app.domain.site_knowledge.repository import SiteKnowledgeRepository
+    from app.core.models import Site
+    from app.core.models import SiteKnowledgeChunk as Chunk
+    from app.domain.site_knowledge import article_projection as az
+    from app.domain.site_knowledge.article_embedding import reader_key
 
-    url, settings, queue, client, grant, sent = pilot
-    grant = _bind(pilot)
-    _execute(client, _change(), idempotency_key="seed")
-    worker = RuntimeService(
-        url,
-        settings=settings,
-        providers=resolve_execution_provider_adapters(settings),
-        runtime_queue=queue,
-        article_embedding_grant=grant,
-    )
-    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+    url, settings, _, client, _, sent = pilot
+    _seed_managed(pilot, _sync_payload()["input"]["documents"])
+    _bind(pilot)
+    monkeypatch.setattr(settings, "site_knowledge_vector_backend", "zilliz_cloud")
     reads = []
+    searches = []
     with get_session(url) as session:
         engine = session.get_bind()
+        reader = session.get(ServiceSetting, reader_key("site_alpha"))
+        reader.config_json = dict(reader.config_json, retrieval="milvus")
+        site = session.get(Site, "site_beta")
+        site.metadata_json = dict(
+            site.metadata_json, milvus_manifest="current", article_projection_pending=[]
+        )
+        chunk = session.scalars(select(Chunk)).one()
+        hit = dict(distance=1.0, entity=dict(
+            site_id=chunk.site_id, post_id=chunk.post_id, source_id=chunk.source_id,
+            chunk_index=chunk.chunk_index, content_hash=az._stamp(chunk),
+        ))
+        session.commit()
+
+    def search(**kwargs):
+        searches.append(kwargs["consistency_level"])
+        return [[hit]]
+
+    store = SimpleNamespace(client=SimpleNamespace(search=search), collection=az.COLLECTION)
+    monkeypatch.setattr(az, "_backend", lambda _: store)
 
     def capture(conn, cursor, statement, params, context, many):
         if "site_knowledge_chunks.embedding_json" in statement:
@@ -463,28 +481,20 @@ def test_warm_vector_window_rechecks_rows_and_never_reuses_results(pilot):
             query["input"]["query"] = f"lookup {n}"
             result = _execute(client, query, idempotency_key=f"find-{n}")["json"]["data"]["result"]
             assert result["results"][0]["post_id"] == 123
-            assert reads == [1] * (n + 1)
+            assert not reads and searches == ["Strong"] * (n + 1)
         assert sent[-2:] == ["lookup 0", "lookup 1"]
         with get_session(url) as session:
-
-            def visible():
-                return SiteKnowledgeRepository(session).list_search_chunks(
-                    site_id="site_beta",
-                    post_types=["post"],
-                    statuses=["publish"],
-                    source_types=["post"],
-                    current_post_id=0,
-                    limit=5,
-                    omit_vectors=True,
-                )
-
-            (row,) = visible()
-            row.content_hash = "changed"
-            session.flush()
-            # PostgreSQL rows are re-read for authority; they are not a semantic cache.
-            row.post_status = "draft"
-            session.flush()
-            assert not visible()
+            session.query(Chunk).update({"content_hash": "changed"})
+            session.commit()
+        stale = _execute(client, safe(_native_articles()), idempotency_key="stale")["json"]["data"]
+        assert stale["status"] == "failed"
+        assert stale["error_code"] == "site_knowledge.index_not_ready"
+        with get_session(url) as session:
+            session.query(Chunk).update({"post_status": "draft"})
+            session.commit()
+        hidden = _execute(client, safe(_native_articles()), idempotency_key="draft")["json"]["data"]
+        assert hidden["status"] == "succeeded" and not hidden["result"]["results"]
+        assert not reads and searches == ["Strong"] * 4
     finally:
         event.remove(engine, "before_cursor_execute", capture)
 
@@ -506,6 +516,7 @@ def test_warm_vector_window_rechecks_rows_and_never_reuses_results(pilot):
         "invalid_store",
     ],
 )
+@pytest.mark.usefixtures("historical_vector_hits")
 def test_read_only_native_index(pilot, fault, monkeypatch):
     from app.core.models import Site
 
@@ -615,6 +626,7 @@ def test_read_only_native_index(pilot, fault, monkeypatch):
     ],
 )
 @pytest.mark.parametrize("projection", [False, True])
+@pytest.mark.usefixtures("historical_vector_hits")
 def test_managed_article_top_three(pilot, mode, projection, monkeypatch):
     from app.core.models import Site, SiteKnowledgeChunk
     from app.domain.site_knowledge.article_embedding import reader_key
@@ -786,6 +798,7 @@ def test_article_segment_reuse(pilot, monkeypatch, projection):
 
 @pytest.mark.parametrize("projection", [False, True])
 @pytest.mark.parametrize("limit", [None, "documents", "chunks"])
+@pytest.mark.usefixtures("historical_vector_hits")
 def test_page_and_post_use_one_wordpress_identity(pilot, monkeypatch, projection, limit):
     if projection:
         monkeypatch.setattr(pilot[1], "site_knowledge_vector_backend", "zilliz_cloud")
@@ -1702,6 +1715,7 @@ def test_storage_partition_is_not_an_independent_text_site(pilot, target, action
     ],
 )
 @pytest.mark.parametrize("milvus", [False, True])
+@pytest.mark.usefixtures("historical_vector_hits")
 def test_bound_site_answer(pilot, tmp_path, monkeypatch, case, milvus):
     import re
 

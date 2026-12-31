@@ -13,7 +13,7 @@ from app.domain.site_knowledge.contracts import SiteKnowledgeContractViolation
 from app.domain.site_knowledge.delivery_evidence import normalize_delivery_evidence
 from app.domain.site_knowledge.service import SiteKnowledgeService, _normalize_public_document
 from app.domain.site_knowledge.source_evidence import reconcile_source_evidence
-from tests.knowledge_fixtures import article_change, seed_historical
+from tests.knowledge_fixtures import HistoricalVectorHits, article_change, seed_historical
 
 
 def _document(post_id, text="public text", post_type="post"):
@@ -120,7 +120,9 @@ def test_apply_preserves_records_vectors_and_other_site_and_is_idempotent(seeded
             ("own", 3): "publish",
             ("other", 2): "publish",
         }
-        result = SiteKnowledgeService(session, settings=settings).search(
+        service = SiteKnowledgeService(session, settings=settings)
+        service.vector_backend = HistoricalVectorHits(session)
+        result = service.search(
             site_id="own",
             input_payload={
                 "query": "Article 2",
@@ -366,6 +368,7 @@ def test_long_body_tail_is_searchable_and_completeness_is_retained(seeded):
         service = SiteKnowledgeService(session, settings=settings, article_index="own")
         service.sync(site_id="own", input_payload=article_change(_document(44, text)),
                      run_id="long-body")
+        service.vector_backend = HistoricalVectorHits(session)
         result = service.search(site_id="own", input_payload={
             "query": "蓝鲸计划", "intent": "writing_context", "max_results": 10,
             "evidence_policy": {"min_score": 0, "required_sources": 1, "no_hit_policy": "abstain"},

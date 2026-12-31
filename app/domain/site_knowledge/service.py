@@ -82,10 +82,7 @@ from app.domain.site_knowledge.contracts import (
 )
 from app.domain.site_knowledge.delivery_evidence import PUBLIC_TEXT_V3, normalize_delivery_evidence
 from app.domain.site_knowledge.delivery_settings import site_delivery_state
-from app.domain.site_knowledge.embedding import (
-    cosine_similarity,
-    embed_text_deterministic,
-)
+from app.domain.site_knowledge.embedding import embed_text_deterministic
 from app.domain.site_knowledge.internal_link_search_quality import (
     rank_internal_link_search_results,
 )
@@ -136,7 +133,6 @@ MAX_DOCUMENT_CONTENT_CHARS = 50000
 MAX_CHUNKS_PER_DOCUMENT = 64
 MAX_SEARCH_FILTER_ITEMS = 20
 MAX_SYNC_POST_IDS = 1000
-MAX_EXPLICIT_SQL_SEARCH_CHUNKS = 5000
 DEFAULT_EVIDENCE_MIN_SCORE = 0.45
 DEFAULT_REQUIRED_EVIDENCE_SOURCES = 1
 ALLOWED_NO_HIT_POLICIES = frozenset({"abstain", "fallback_to_general", "return_empty"})
@@ -1250,18 +1246,8 @@ class SiteKnowledgeService:
             if binding is not None
             else None
         )
-        sql_search = (
-            self.settings.environment in {"development", "test"}
-            and self.settings.site_knowledge_vector_backend == "postgres_json"
-            and (not native_articles or self.settings.environment == "test")
-        )
-        # SQL authority above rules out a generic backend for paid article queries.
-        # Independent readers must also have a ready, purpose-authorized projection.
-        if (self.embedding_provider_id == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
-                and projection is None and not sql_search):
-            raise SiteKnowledgeBackendError(
-                "site_knowledge.index_not_ready", "vector index is not ready"
-            )
+        # Pin the read path before any query embedding can incur spend.
+        backend = self._search_backend() if projection is None else None
 
         def verify_reference() -> None:
             if reader is not None:
@@ -1280,51 +1266,29 @@ class SiteKnowledgeService:
         )
         embedding_ms = round((time.perf_counter() - embedding_started) * 1000, 1)
         retrieval_started = time.perf_counter()
-        results = None if projection is not None else self._search_vector_backend(
-            site_id=index_site,
-            query_embedding=query_embedding,
-            post_types=post_types,
-            statuses=statuses or ["publish"],
-            source_types=source_types,
-            current_post_id=current_post_id,
-            max_results=max_results,
-            intent=intent,
-            query=query,
-        )
-        if results is None:
+        if backend is not None:
+            results = self._search_vector_backend(
+                backend=backend, site_id=index_site,
+                query_embedding=query_embedding,
+                post_types=post_types,
+                statuses=statuses or ["publish"],
+                source_types=source_types,
+                current_post_id=current_post_id,
+                max_results=max_results,
+                intent=intent,
+                query=query,
+            )
+        else:
+            assert projection is not None
+            verify_reference()
+            chunks, scores = article_projection.candidates(
+                self.repository.session, projection, index_site, query_embedding,
+                query, _article_terms(query), current_post_id, kinds=kinds,
+            )
+            verify_reference()
             scored = []
-            if projection is not None:
-                verify_reference()
-                chunks, scores = article_projection.candidates(
-                    self.repository.session, projection, index_site, query_embedding,
-                    query, _article_terms(query), current_post_id, kinds=kinds,
-                )
-                verify_reference()
-            elif sql_search:
-                chunks = self.repository.list_search_chunks(
-                    site_id=index_site,
-                    post_types=post_types,
-                    statuses=statuses or ["publish"],
-                    source_types=source_types,
-                    current_post_id=current_post_id,
-                    limit=MAX_EXPLICIT_SQL_SEARCH_CHUNKS,
-                    omit_vectors=False,
-                )
-                scores = None
-            else:
-                raise SiteKnowledgeBackendError(
-                    "site_knowledge.index_not_ready",
-                    "vector index is not ready",
-                )
             for chunk in chunks:
-                if scores is not None:
-                    score = scores[chunk.id]
-                else:
-                    embedding = chunk.embedding_json
-                    score = cosine_similarity(
-                        query_embedding,
-                        [float(v) for v in embedding] if isinstance(embedding, list) else [],
-                    )
+                score = scores[chunk.id]
                 lexical_bonus = (
                     0.0
                     if intent
@@ -2308,6 +2272,14 @@ class SiteKnowledgeService:
             extra={"run_id": run_id, "site_knowledge_timing": True},
         )
 
+    def _search_backend(self) -> SiteKnowledgeVectorBackend:
+        backend = self.vector_backend
+        if backend is None:
+            raise SiteKnowledgeBackendError(
+                "site_knowledge.index_not_ready", "vector index is not ready"
+            )
+        return backend
+
     def _search_vector_backend(
         self,
         *,
@@ -2320,10 +2292,10 @@ class SiteKnowledgeService:
         max_results: int,
         intent: str,
         query: str,
-    ) -> list[dict[str, object]] | None:
-        backend: SiteKnowledgeVectorBackend | None = self.vector_backend
+        backend: SiteKnowledgeVectorBackend | None = None,
+    ) -> list[dict[str, object]]:
         if backend is None:
-            return None
+            backend = self._search_backend()
         initial_limit = min(max(1, max_results * 4), 80)
         hits = backend.search(
             site_id=site_id,

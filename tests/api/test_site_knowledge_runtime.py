@@ -85,6 +85,8 @@ from tests.conftest import (
 from tests.domain.test_provider_budget_postgres import disposable_pg_schema  # noqa: F401
 from tests.knowledge_fixtures import article_change, seed_historical
 
+pytestmark = pytest.mark.usefixtures("historical_vector_hits")
+
 
 def test_public_taxonomy_metadata_is_bounded_and_allowlisted() -> None:
     normalized = _normalize_public_taxonomies(

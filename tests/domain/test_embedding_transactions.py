@@ -410,7 +410,7 @@ def test_sql_authority_backend_scope(monkeypatch, backend, index, binding, gener
         "cancel",
     ],
 )
-def test_sql_refresh_is_published_only_after_all_segments(vector_db, fault, monkeypatch):
+def test_sql_refresh_is_published_only_after_all_segments(vector_db, fault, monkeypatch, request):
     from app.adapters.repositories.runtime_repository import RuntimeRepository
     from app.core.config import Settings
     from app.core.models import SiteKnowledgeChunk, SiteKnowledgeDocument
@@ -469,6 +469,8 @@ def test_sql_refresh_is_published_only_after_all_segments(vector_db, fault, monk
         site_knowledge_zilliz_token="synthetic",
         site_knowledge_max_sync_chunks_per_run=1 if fault == "bound" else 64,
     )
+    if fault == "search":
+        request.getfixturevalue("historical_vector_hits")
     if fault == "backend":
         monkeypatch.setattr(
             "app.domain.site_knowledge.service.build_vector_backend",
