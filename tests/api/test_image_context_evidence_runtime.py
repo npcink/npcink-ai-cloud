@@ -408,7 +408,56 @@ def test_background_media_capacity_blocks_provider_call_and_usage(tmp_path: Path
         assert [event.meter_key for event in usage_events] == ["runs"]
 
 
+@pytest.fixture
+def media_vector_store(monkeypatch):
+    events = []
+
+    class Store:
+        def upsert_chunks(self, *, site_id, chunks):
+            assert site_id == "site_alpha" and chunks
+            assert all(c["source_type"] == "media" and c["source_id"] == 101 for c in chunks)
+            events.append("upsert")
+
+    def connect(settings):
+        assert settings.site_knowledge_vector_backend == "zilliz_cloud"
+        events.append("connect")
+        return Store()
+
+    monkeypatch.setattr("app.domain.site_knowledge.service.build_vector_backend", connect)
+    yield
+    assert events == ["connect", "upsert"]
+
+
 @pytest.mark.usefixtures("background_clock")
+def test_background_media_requires_projection_before_vision(tmp_path: Path) -> None:
+    url, client, provider = _build_client(tmp_path)
+    _set_media_recognition_policy(
+        url, enabled=True, window_start=_clock_offset(-1), window_end=_clock_offset(1),
+        daily_limit=100,
+    )
+    response = _execute(
+        client, _payload({"dispatch_mode": "background_completion"}),
+        idempotency_key="no-media-store",
+    )
+    run_id = response.json()["data"]["run_id"]
+    worker = RuntimeService(
+        url, settings=_settings(tmp_path, url), providers={provider.provider_id: provider},
+    )
+    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "failed"
+    assert not provider.requests
+    with get_session(url) as db:
+        assert db.get(RunRecord, run_id).error_code in {
+            "site_knowledge.zilliz_config_missing", "site_knowledge.zilliz_sdk_missing",
+        }
+        for model in (ProviderCallRecord, ProviderBudgetClaim):
+            assert not db.scalar(select(model).where(model.run_id == run_id))
+        assert not db.scalar(select(SiteKnowledgeDocument))
+        assert list(db.scalars(select(UsageMeterEvent.meter_key).where(
+            UsageMeterEvent.run_id == run_id
+        ))) == ["runs"]
+
+
+@pytest.mark.usefixtures("background_clock", "media_vector_store")
 def test_background_media_capacity_allows_existing_image_refresh(tmp_path: Path) -> None:
     database_url, client, provider = _build_client(tmp_path)
     _seed_media_document(database_url, attachment_id=101)
@@ -446,7 +495,7 @@ def test_background_media_capacity_allows_existing_image_refresh(tmp_path: Path)
         ).last_sync_run_id == run_id
 
 
-@pytest.mark.usefixtures("background_clock")
+@pytest.mark.usefixtures("background_clock", "media_vector_store")
 def test_background_media_capacity_filters_batch_before_provider(tmp_path: Path) -> None:
     database_url, client, provider = _build_client(tmp_path)
     _seed_media_document(database_url, attachment_id=999)
@@ -722,7 +771,7 @@ def test_background_media_recognition_requires_enabled_policy(tmp_path: Path) ->
         ) is None
 
 
-@pytest.mark.usefixtures("background_clock")
+@pytest.mark.usefixtures("background_clock", "media_vector_store")
 def test_background_media_recognition_enforces_window_model_and_daily_item_limit(
     tmp_path: Path,
 ) -> None:

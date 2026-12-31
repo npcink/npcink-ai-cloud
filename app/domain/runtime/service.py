@@ -4174,6 +4174,7 @@ class RuntimeService:
             }
             flag_modified(run, "result_json")
             repository.session.commit()
+        media_projection_service = None
         if self._is_background_image_context_evidence_policy(policy):
             try:
                 payload = self._admit_background_media_image_capacity(
@@ -4182,7 +4183,14 @@ class RuntimeService:
                     site_id=run.site_id,
                     input_payload=payload,
                 )
-            except SiteKnowledgeContractViolation as error:
+                # A background recognition is useful only if its evidence can be indexed.
+                # Resolve once before spending; sync reuses this run's cached backend.
+                media_projection_service = self._site_knowledge_for_run(run, repository=repository)
+                if media_projection_service.vector_backend is None:
+                    raise SiteKnowledgeBackendError(
+                        "site_knowledge.index_not_ready", "Media projection unavailable"
+                    )
+            except (SiteKnowledgeContractViolation, SiteKnowledgeBackendError) as error:
                 self.run_lifecycle_service.fail_run(
                     repository,
                     run,
@@ -4294,10 +4302,11 @@ class RuntimeService:
                 "eta_at": progress_finished_at.isoformat(),
             },
         }
-        if self._is_background_image_context_evidence_policy(policy):
+        if media_projection_service is not None:
             try:
                 projection = self._project_background_media_evidence(
                     run,
+                    knowledge=media_projection_service,
                     repository=repository,
                     input_payload=payload,
                     result_json=execution.result_json,
@@ -4444,6 +4453,7 @@ class RuntimeService:
         self,
         run: RunRecord,
         *,
+        knowledge: SiteKnowledgeService,
         repository: RuntimeRepository,
         input_payload: dict[str, Any],
         result_json: dict[str, Any],
@@ -4499,13 +4509,13 @@ class RuntimeService:
                 "background media recognition produced no projectable evidence",
             )
 
-        projection = self._site_knowledge_for_run(
-            run,
-            repository=repository,
-            account_limits=self._resolve_site_knowledge_account_limit(
-                repository=repository, site_id=run.site_id,
-            ),
-        ).sync(
+        # Resolve limits at publication as before, not from a pre-dispatch snapshot.
+        (
+            knowledge.account_id,
+            knowledge.account_vector_document_limit,
+            knowledge.account_media_image_limit,
+        ) = self._resolve_site_knowledge_account_limit(repository=repository, site_id=run.site_id)
+        projection = knowledge.sync(
             site_id=run.site_id,
             input_payload={
                 "contract_version": SITE_KNOWLEDGE_CONTRACTS[SITE_KNOWLEDGE_SYNC_ABILITY],

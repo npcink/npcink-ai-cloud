@@ -885,11 +885,23 @@ def test_image_source_keeps_site_evidence_without_generation_prompts(
     assert "prompt_candidates" not in result
 
 
+@pytest.mark.parametrize("available", [True, False])
 def test_image_source_zh_cn_returns_localized_display_fields(
     tmp_path: Path,
+    available: bool,
     monkeypatch: Any,
 ) -> None:
     _, client = _build_client(tmp_path)
+    searches = []
+
+    class Store:
+        def search(self, **kwargs):
+            assert kwargs["site_id"] == "site_alpha" and kwargs["current_post_id"] == 99
+            searches.append(kwargs["source_types"])
+            return []
+
+    if available:
+        monkeypatch.setattr("app.domain.site_knowledge.service.build_vector_backend", lambda _: Store())
 
     def fake_search(
         self: UnsplashImageSourceProvider,
@@ -955,8 +967,12 @@ def test_image_source_zh_cn_returns_localized_display_fields(
     assert visual_brief["localized_title"] == "可选配图方向"
     assert visual_brief["localized_summary"] == "已根据选中段落和文章上下文生成可审核的配图方向。"
     assert visual_brief["localized_intent"] == "把选中段落转译成编辑配图方向，不在图片中呈现原文。"
-    assert visual_brief["site_context_status"] == "insufficient_evidence"
-    assert visual_brief["rerank_status"] == "disabled"
+    if available:
+        assert visual_brief["site_context_status"] == "insufficient_evidence"
+        assert searches == [["post", "page"]]
+    else:
+        assert visual_brief["site_context_status"] == "unavailable" and not searches
+    assert visual_brief["rerank_status"] == ("disabled" if available else "not_requested")
 
     assert "prompt_candidates" not in result
     display_payload = {
