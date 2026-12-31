@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import ExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass, field, replace
+from logging import getLogger
 from os import getpid
-from threading import Lock
+from threading import Event, Lock
 from time import monotonic
 from typing import Any
 
@@ -108,20 +109,30 @@ class ManagedApproval:
     async def lifespan(self, app: FastAPI) -> AsyncIterator[None]:
         if getpid() != self._pid or monotonic() >= self._expires or not self._used.acquire(False):
             raise ValueError("Expired or consumed managed approval")
-        with approved_host_app(
-            app,
-            site_id=self.site_id,
-            key_id=self.key_id,
-            actor=self.actor,
-            approved_task=self.approved_task,
-            agent_id=self.agent_id,
-            environment_id=self.environment_id,
-            account_revision=self.account_revision,
-            max_cny=self.max_cny,
-            delivery_credits=self.delivery_credits,
-            start_deadline=self._expires,
-        ):
+        revoked = Event()
+        stack = ExitStack()
+        stack.enter_context(
+            approved_host_app(
+                app,
+                revoked=revoked,
+                site_id=self.site_id,
+                key_id=self.key_id,
+                actor=self.actor,
+                approved_task=self.approved_task,
+                agent_id=self.agent_id,
+                environment_id=self.environment_id,
+                account_revision=self.account_revision,
+                max_cny=self.max_cny,
+                delivery_credits=self.delivery_credits,
+                start_deadline=self._expires,
+            )
+        )
+        try:
             yield
+        finally:
+            # Refuse queued dispatches before waiting for a worker or the in-flight lock.
+            revoked.set()
+            await run_in_threadpool(stack.close)
 
 
 @contextmanager
@@ -171,6 +182,7 @@ def approved_host_step(
     max_cny: float,
     delivery_credits: int,
     start_deadline: float | None = None,
+    revoked: Event | None = None,
 ) -> Iterator[Callable[[Request], Awaitable[JSONResponse]]]:
     """Private host only. No public registration, request-selected provider or replay fallback."""
     if settings.environment != "development" or production_runtime_enabled():
@@ -189,6 +201,7 @@ def approved_host_step(
         with lock:
             if (
                 closed
+                or (revoked is not None and revoked.is_set())
                 or services.settings is not settings
                 or services.managed_agent is not None
                 or settings.environment != "development"
@@ -230,6 +243,11 @@ def approved_host_step(
             closed = True
             if adapter is not None:
                 adapter.close()
+                try:
+                    adapter.finish_waiting()
+                except Exception:
+                    # No SQL parameters or grant data in logs. The stale-run worker is the backstop.
+                    getLogger(__name__).error("Managed wait cleanup failed; check stale runs")
 
 
 async def _signed_step(

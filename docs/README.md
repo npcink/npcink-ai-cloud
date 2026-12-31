@@ -586,6 +586,8 @@ moving or rewriting historical evidence.
 
 Retained active authority:
 
+- [Admin trim and freeze decision](admin-feature-trim-decision-2026-12-02.md) - decision record, not removal or unfreeze authority;
+- [Inspection entitlement retirement](inspection-retirement-2026-12-23.md) - cross-repository removal boundary and recovery conditions;
 - [AI Provider Env Config Retirement](ai-provider-env-config-retirement-2026-06-26.md) - retired negative guard;
 - [External Trial Operator Runbook](external-trial-operator-runbook-2026-06-11.md) - bounded operator procedure;
 - [Image Processing FC/OSS Readiness](image-processing-fc-oss-readiness-2026-07-20.md) - current deferred migration decision;
