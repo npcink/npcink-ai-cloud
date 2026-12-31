@@ -55,6 +55,7 @@ def test_scan_scope_defers_only_for_recognized_paths() -> None:
         ("master", "app/core/config.py", True, False),
         ("master", "frontend/package.json", False, True),
         ("master", "Dockerfile", False, True),
+        ("master", "Dockerfile", True, True),
         ("production", "app/core/config.py", False, True),
         ("master", "", False, True),
     ],
@@ -73,6 +74,9 @@ def test_ci_image_smoke_only_defers_scan_for_ordinary_master_changes(
     scripts.mkdir()
     smoke = ROOT / "scripts" / "production-python-extras-smoke.sh"
     shutil.copyfile(smoke, scripts / smoke.name)
+    (scripts / "verify-production-images.sh").write_text(
+        'echo "lock verified" >&2\nexit "$LOCK_STATUS"\n'
+    )
     # Let the real workflow shell step exercise both modes without a daemon.
     (scripts / "scan-production-images.sh").write_text('echo "scanner invoked"\nexit 19\n')
     docker = tmp_path / "docker"
@@ -88,22 +92,28 @@ def test_ci_image_smoke_only_defers_scan_for_ordinary_master_changes(
         'while [ "$1" != "--output-file" ]; do shift; done\ntouch "$2"\n'
     )
     uvx.chmod(0o755)
-    result = subprocess.run(
-        ["bash", "-c", run],
-        cwd=tmp_path,
-        env={
-            **os.environ,
-            "PATH": f"{tmp_path}:{os.environ['PATH']}",
-            "UVX_BIN": str(uvx),
-            "PR_BASE_REF": base,
-            "PRODUCTION_IMAGE_SCAN_REQUIRED": _scan_scope(path) if path else "",
-            "NPCINK_CLOUD_PROD_EXTRAS_SKIP_ZILLIZ": "0",
-            "BUILD_ERROR": str(int(build_error)),
-        },
-        text=True,
-        capture_output=True,
-        timeout=15,
-    )
+
+    def execute(lock_status: int):
+        return subprocess.run(
+            ["bash", "-c", run],
+            cwd=tmp_path,
+            env={
+                **os.environ,
+                "PATH": f"{tmp_path}:{os.environ['PATH']}",
+                "UVX_BIN": str(uvx),
+                "PR_BASE_REF": base,
+                "PRODUCTION_IMAGE_SCAN_REQUIRED": _scan_scope(path) if path else "",
+                "NPCINK_CLOUD_PROD_EXTRAS_SKIP_ZILLIZ": "0",
+                "BUILD_ERROR": str(int(build_error)),
+                "LOCK_STATUS": str(lock_status),
+            },
+            text=True,
+            capture_output=True,
+            timeout=15,
+        )
+
+    result = execute(0)
+    assert ("lock verified" in result.stderr) is scan_required
     if build_error:
         assert result.returncode == 18, result.stderr
         assert "scanner invoked" not in result.stdout
@@ -113,3 +123,7 @@ def test_ci_image_smoke_only_defers_scan_for_ordinary_master_changes(
     assert ("no vulnerability scan evidence" in result.stdout) is not scan_required
     assert result.stdout.count("built:") == 2
     assert result.stdout.count("--import-app") == 2
+    if scan_required:
+        failed = execute(23)
+        assert failed.returncode == 23 and "lock verified" in failed.stderr
+        assert "built:" not in failed.stdout and "scanner invoked" not in failed.stdout

@@ -15,6 +15,27 @@ ownership, or replace any security, release, M4, or WordPress boundary.
 
 ## 1. The Operating Model
 
+### 119 daily integration
+
+2026-12-31：日常交付使用 119 常驻服务。开发整合与生产发布分别验收，不再为查看已整合功能默认创建第二个站。下文涉及 M4、Local 和旧预览槽的流程仅供追溯。
+
+| 阶段 | 复用入口 | 停止条件 |
+| --- | --- | --- |
+| 开发候选 | 按影响验证；`pnpm run pr:wait -- --pr <编号> --once` 查看现有 GitHub CI 和评审 | 失败、待查或未合并不得更新常驻；可继续独立开发和离线验证。 |
+| 开发整合 | 已核实的最新 GitHub `master` 干净检出，按[119 日常同步](119-development-migration-v1.md#日常同步m5-执行)查看差异、授权、容量和回退点 | 受阻镜像、来源不明、在途冲突或恢复条件不足就停；不把生产发布演练加到普通应用同步。 |
+| 实际验收 | Cloud 18010 核对运行版本和业务接口；涉及 WordPress 时按插件仓规则在 18020 先看增量计划，再按授权更新并用同一任务验收 | 不复制密钥、不双跑任务；写入、付费、索引和外发各自核实授权。未完成的环节单列。 |
+| 生产 | 仅依[生产发布规范](cloud-production-release-policy-v1.md)单独批准的精确版本 | 开发结果和下列风险评估均不授权生产。 |
+
+**单人多会话。** 整合是可交接的临时职责，不需要常驻协调会话。按[并行协作规范](parallel-ai-collaboration-standard-v1.md)划分冲突域；开发、只读计划、等待 CI 和人工体验不占用写锁。原负责人停止写入，接手方在原任务或 PR 确认范围、已合并版本、现场基线、回退点、未验项与授权边界。多个 PR 可合并为一次更新，但必须逐项覆盖两个已部署版本到主线的全部增量。接手方复核计划，锁忙或现场变化就停；切换后核对版本与健康再交接，不把更新权限传给其他会话。跨仓使用同一任务验收，插件同步仍按所属仓规则，不因 Cloud 更新自动写入 WordPress。
+
+相同镜像和风险的处置集中在原安全 PR，功能 PR 引用该结论而非重复申请。新引入风险、权限、密钥、外发、计费及数据完整性问题不得按既有依赖风险处理。其他会话可继续开发，不据此跳过任何必需检查。
+
+仅当需要隔离破坏性操作、测试数据、并行冲突或明确要求预览未合并候选时，才按现有规则另开临时环境。核对身份、资源、时限、回收责任；若不能登录、保存或连通目标接口，不能报告为真实验收。
+
+**开发风险评审，不是自动豁免。** 先区分[权威记录复核](merge-lane-operations-runbook-v1.md#cve-recheck-window-renewal-weekly-cadence)与构建、扫描失败。记录过期要在线重核；真实风险优先更新依赖并复扫。不能因软件包名称相同就认定两个镜像相同，也不能用未验证的开发镜像替换受阻镜像。
+
+仅对已确认暂无补丁的已知风险，可在原 PR 提交独立评审：列明开发用途、精确镜像摘要、平台、软件包及版本、漏洞编号、暴露面、隔离措施、责任人、回退点和 UTC 截止时间。记录独立审查结论及批准时间，最长 30 天，不自动续期。补丁可用、证据或范围变化、新风险出现、到期均停止沿用并重新核查。无独立评审或无现行规则允许的处理路径时仍阻断；评论、日期或开发授权本身不能覆盖必需检查。不得改生产允许清单、复核期限、扫描阈值或分支保护来放行开发版本。
+
 ### Batch by deliverable (2026-12-17)
 
 For systematic simplification, commit tested increments locally on one branch
@@ -85,6 +106,14 @@ CodeQL, dependency audit, or regression checks. Non-static `production` PRs
 still scan the API image, and the exact production runtime bundle gate and
 manual deployment authorization are unchanged. A build-only result is not
 image security or production evidence.
+
+For non-empty changes the merge plan reports the existing `master` classifier's
+online CNA and image scan decisions separately. Include the complete PR diff,
+including both sides of renames. Release plans require both; development stays
+focused. Either requirement puts the existing offline image lock check first;
+full-scan Python smoke also checks it before building either image. An expired
+record stops the build, not independent source development. Success is not an
+online verification or a scan: the scanner still validates the lock again.
 
 Plan the lane with the existing router:
 

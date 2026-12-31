@@ -56,9 +56,9 @@ def collect_changed_paths(base_ref: str) -> list[str]:
 
     merge_base = _git("merge-base", "HEAD", base_ref).strip()
     outputs = [
-        _git("diff", "--name-only", "--diff-filter=ACMRD", f"{merge_base}...HEAD"),
-        _git("diff", "--name-only", "--cached", "--diff-filter=ACMRD"),
-        _git("diff", "--name-only", "--diff-filter=ACMRD"),
+        _git("diff", "--no-renames", "--name-only", "--diff-filter=ACMRD", f"{merge_base}...HEAD"),
+        _git("diff", "--no-renames", "--name-only", "--cached", "--diff-filter=ACMRD"),
+        _git("diff", "--no-renames", "--name-only", "--diff-filter=ACMRD"),
         _git("ls-files", "--others", "--exclude-standard"),
     ]
     return sorted({line for output in outputs for line in output.splitlines() if line})
@@ -271,6 +271,24 @@ def classify_tier(
     return tier, list(dict.fromkeys(reasons))
 
 
+def merge_image_checks(paths: list[str]) -> tuple[bool, bool]:
+    """Use CI's own two decisions, not a local list of exempt paths."""
+
+    def classify_ci(*options: str) -> str:
+        return subprocess.check_output(
+            ["bash", "scripts/classify-ci-changes.sh", *options, *paths],
+            cwd=ROOT,
+            text=True,
+            env={**os.environ, "EVENT_NAME": "pull_request", "GITHUB_BASE_REF": "master"},
+        ).strip()
+
+    flags = dict(line.split("=", 1) for line in classify_ci().splitlines())
+    return (
+        flags.get("authoritative_cve_required") != "false",
+        classify_ci("--production-image-scan") != "false",
+    )
+
+
 def build_plan(
     paths: list[str],
     python_bin: str,
@@ -446,6 +464,15 @@ def build_plan(
             "Release lane declares production evidence as required but does not authorize a "
             "deployment; follow the separate operator-approved production policy."
         )
+
+    if paths and workflow_lane != "development":
+        cna, scan = (True, True) if production_required else merge_image_checks(paths)
+        followups.append(
+            f"Image policy ({workflow_lane}): online CNA precheck={cna}, full image scan={scan}. "
+            "Scope only; not a clearance. CI and runtime checks remain independent."
+        )
+        if cna or scan:
+            commands.insert(0, ["bash", "scripts/verify-production-images.sh"])
 
     stop_conditions = [
         "Stop scope expansion after a second independent blocker and split unrelated work "

@@ -67,7 +67,7 @@ def test_plan_targets_only_changed_group(monkeypatch, kind):
     monkeypatch.setattr(cli, "frontend_inputs", lambda _: cli.IMAGE_INPUTS)
     monkeypatch.setattr(cli, "git", git)
     monkeypatch.setattr(cli, "remote", remote)
-    monkeypatch.setattr(cli, "archive", lambda *_: "test")
+    monkeypatch.setattr(cli, "archive", lambda *_: pytest.fail("read-only plan packaged sources"))
     monkeypatch.setattr(cli, "require_paired_templates", lambda *_: None)
     assert cli.check_source(HEAD, CURRENT) == ([kind] if kind else [])
     cli.main(["sync"] if kind else ["sync", "--", "--apply"])
@@ -812,7 +812,8 @@ def test_apply_must_pass_mainline_gate_before_remote_write(monkeypatch):
     monkeypatch.setattr(cli, "archive", lambda *_: "test")
     monkeypatch.setattr(cli, "remote", remote)
     with pytest.raises(ValueError, match="GitHub origin"):
-        cli.main(["sync", "--apply"])
+        plan_id = cli.sync_plan_id(HEAD, {"current": CURRENT}, ["api"], [])
+        cli.main(["sync", "--apply", "--plan-id", plan_id])
 
 
 def test_checked_in_frontend_matches_offline_parent(monkeypatch):
@@ -856,3 +857,85 @@ def test_paired_resource_transition(monkeypatch, drift):
                 cli.check_source(HEAD, current, preparing=preparing)
         else:
             assert cli.check_source(HEAD, current, preparing=preparing) == ["api", "frontend"]
+
+
+@pytest.mark.parametrize("case", ["master", "candidate", "offline"])
+@pytest.mark.parametrize("fits", [[], ["api"]])
+def test_sync_plan_checks_mainline_without_packaging(monkeypatch, capsys, case, fits):
+    def remote(req, read):
+        assert read and req == {"action": "status", "target": HEAD}
+        return json.dumps(
+            {"current": CURRENT, "budget": {"summary": "ok", "fits": fits, "reuse": []}}
+        )
+
+    def verify(head):
+        assert head == HEAD
+        if case == "candidate":
+            raise ValueError("版本不一致")
+        if case == "offline":
+            raise OSError()
+
+    monkeypatch.setattr(cli, "remote", remote)
+    monkeypatch.setattr(cli, "git", lambda *_: HEAD.encode())
+    monkeypatch.setattr(cli, "check_source", lambda *a, **kw: ["api"])
+    monkeypatch.setattr(cli, "require_current_master", verify)
+    monkeypatch.setattr(cli, "archive", lambda *_: pytest.fail("unexpected archive"))
+    if fits:
+        cli.main(["sync"])
+    else:
+        with pytest.raises(op.Stop, match="构建余量不足"):
+            cli.main(["sync"])
+    output = capsys.readouterr().out
+    assert "api 需要构建" in output and "回退基线" in output
+    assert ("--apply" in output) == (case == "master" and bool(fits))
+    assert ("不能更新常驻" in output) == (case != "master")
+
+
+@pytest.mark.parametrize(
+    "drift", ["missing", "target", "current", "ids", "previous", "reuse", "scope", "none"]
+)
+def test_sync_handoff_rechecks_plan_before_packaging(monkeypatch, capsys, drift):
+    status = {"current": CURRENT, "previous": None, "ids": {"api": "original"}}
+    budget = {"summary": "ok", "fits": list(op.GROUPS), "reuse": []}
+    target = HEAD
+    change = ["api"]
+    writes = []
+
+    def remote(req, read=False):
+        if read:
+            return json.dumps({**status, "budget": budget})
+        writes.append(req)
+
+    def git(cmd, spec):
+        return target.encode() if cmd == "rev-parse" else reviewed(spec.split(":")[1])
+
+    def archive(*_):
+        assert drift == "none"
+        return "test"
+
+    monkeypatch.setattr(cli, "remote", remote)
+    monkeypatch.setattr(cli, "git", git)
+    monkeypatch.setattr(cli, "check_source", lambda *a, **kw: change)
+    monkeypatch.setattr(cli, "require_current_master", lambda *_: None)
+    monkeypatch.setattr(cli, "archive", archive)
+    cli.main(["sync"])
+    args = capsys.readouterr().out.splitlines()[-1].split()[3:]
+    assert args[:2] == ["--apply", "--plan-id"]
+    if drift == "missing":
+        args = ["--apply"]
+    elif drift == "target":
+        target = "b" * 40
+    elif drift in status:
+        status[drift] = {"api": "b" * 40, "frontend": "b" * 40}
+    elif drift == "reuse":
+        budget["reuse"] = ["api"]
+    elif drift == "scope":
+        change.append("frontend")
+    else:
+        budget["summary"] = "more capacity"
+        cli.main(["sync", *args])
+        assert len(writes) == 1 and writes[0]["expected"] == status
+        return
+    with pytest.raises(ValueError, match="计划摘要"):
+        cli.main(["sync", *args])
+    assert not writes

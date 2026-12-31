@@ -267,7 +267,10 @@ def test_explicit_merge_lane_changes_closeout_without_reclassifying_risk() -> No
     assert merge["closeout_authority"] == "119"
     assert merge["tier"] == development["tier"]
     assert merge["runtime_lane"] == development["runtime_lane"]
-    assert merge["commands"] == development["commands"]
+    assert merge["commands"] == [
+        ["bash", "scripts/verify-production-images.sh"],
+        *development["commands"],
+    ]
 
 
 def test_explicit_release_lane_declares_but_does_not_authorize_production() -> None:
@@ -510,3 +513,24 @@ def test_metadata_source_gate_does_not_require_a_live_browser_runtime() -> None:
     ] in plan["specialized_commands"]
     assert ["pnpm", "run", "check:agent-workflow-metadata"] not in plan["specialized_commands"]
     assert any("explicitly selected 119 browser URL" in item for item in plan["followups"])
+
+
+@pytest.mark.parametrize(
+    ("lane", "path", "cna", "scan"),
+    [
+        ("merge", "app/domain/provider_connections/zhipu_account.py", True, False),
+        ("merge", "frontend/src/app/page.tsx", False, False),
+        ("merge", "scripts/cloud119.py", False, True),
+        ("merge", "Dockerfile", True, True),
+        ("release", "frontend/src/app/page.tsx", True, True),
+    ],
+)
+def test_image_plan_uses_independent_ci_decisions(lane, path, cna, scan):
+    lock = ["bash", "scripts/verify-production-images.sh"]
+    plan = _plan(path, workflow_lane=lane)
+    assert (plan["commands"][0] == lock) is (cna or scan)
+    assert any(
+        f"online CNA precheck={cna}, full image scan={scan}" in item
+        for item in plan["followups"]
+    )
+    assert lock not in _plan(path)["commands"]
