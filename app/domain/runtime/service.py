@@ -148,6 +148,7 @@ from app.domain.runtime.errors import (
     RuntimeSiteNotProvisionedError,
 )
 from app.domain.runtime.failure_evidence import provider_failure_evidence
+from app.domain.runtime.managed_search_evidence import visible_search
 from app.domain.runtime.models import (
     RUNTIME_CALLBACK_DISPATCH_LEASE_RECOVERY_AFTER_SECONDS,
     RUNTIME_CALLBACK_DISPATCH_LEASE_RECOVERY_ERROR_CODE,
@@ -1462,6 +1463,14 @@ class RuntimeService:
             run_rows = run_rows[:max_items]
             run_ids = [run.run_id for run, _ in run_rows]
             calls_by_run: dict[str, int] = {}
+            managed_link: dict[str, str | None] = {}
+            if (
+                cli_evidence and site_id and run_id and not capability and not issue_code
+                and len(run_rows) == 1 and run_rows[0][0].execution_kind == "managed_agent"
+            ):
+                managed_link["managed_search_run_id"] = visible_search(
+                    session, run_rows[0][0], since=recent_since, until=current_time,
+                )
             search_counts = search_result_counts(session, [run for run, _ in run_rows])
             retry_max: dict[str, int] = {}
             call_details: list[dict[str, object]] = []
@@ -1521,6 +1530,7 @@ class RuntimeService:
                     "finished_at": timestamp(run.finished_at),
                     "duration_ms": duration_ms,
                     **(cli_run_facts(run, timestamp) if cli_evidence else {}),
+                    **managed_link,
                     "provider_call_count": calls_by_run.get(run.run_id, 0),
                     **({
                         "provider_calls": call_details,
