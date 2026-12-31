@@ -20,7 +20,7 @@ const matchesRoute = (href: string, pathname: string) => {
 };
 
 /** One shell-owned secondary navigation for every Admin family. */
-export function AdminWorkspaceNavigation() {
+export function AdminWorkspaceNavigation({ development = false }: { development?: boolean }) {
   const pathname = usePathname();
   const params = useObservationScope();
   const { t, locale } = useLocale();
@@ -40,7 +40,11 @@ export function AdminWorkspaceNavigation() {
       className="flex w-max max-w-full flex-wrap items-center justify-center gap-0.5"
     >
       {items.map(item => {
-        const active = observation
+        const agentTab = item.labelKey === 'admin.workspace_tab_managed_agent';
+        if (agentTab && !development) return null;
+        const active = pathname === '/admin/external-services' && matchesRoute(item.href, pathname)
+          ? agentTab === (development && params.get('category') === 'agent')
+          : observation
           ? pathname === item.href
           : matchesRoute(item.href, pathname);
         const pluginRecords = active && item.href === '/admin/usage-statistics' && params.get('group') === 'plugins';
