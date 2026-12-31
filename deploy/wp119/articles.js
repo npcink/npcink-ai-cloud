@@ -36,6 +36,8 @@ function statusRead(p, key) {
         !/^site_knowledge_site_knowledge_status_v1_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key)) return false;
     if (keys(p, envelope)) {
         if (keys(i, base + 'source_items')) return singleMedia(i.source_items);
+        const ids = i.media_attachment_ids;
+        if (keys(i, base + 'media_attachment_ids')) return Array.isArray(ids) && ids.length === 1 && within(ids[0], 2147483647);
         const page = i.media_source_page;
         return keys(i, base + 'media_source_page') && keys(page, 'after_source_id limit') &&
             page.limit === 100 && Number.isSafeInteger(page.after_source_id) && page.after_source_id >= 0;
@@ -213,8 +215,12 @@ function media(p,key) {
     if (i.action === 'search') return p.ability_name === 'npcink-cloud/site-knowledge-search' && p.contract_version === 'site_knowledge_search.v1' &&
         keys(i,common+'query') && typeof i.query === 'string' && i.query === i.query.trim() && i.query.length > 0 && i.query.length <= 500;
     if (p.ability_name !== 'npcink-cloud/site-knowledge-sync' || p.contract_version !== 'site_knowledge_sync.v1') return false;
-    if (i.action === 'index') return keys(i,common+'attachment_id sha256 source_artifact_id') && Number.isSafeInteger(i.attachment_id) && i.attachment_id>0 && i.attachment_id<=2147483647 &&
+    if (i.action === 'index') {
+        const fields = common + 'attachment_id sha256 source_artifact_id';
+        const managed = keys(i, fields + ' generation') && typeof i.generation === 'string' && /^[a-f0-9]{32}$/.test(i.generation);
+        return (keys(i, fields) || managed) && within(i.attachment_id, 2147483647) &&
         typeof i.sha256 === 'string' && /^[a-f0-9]{64}$/.test(i.sha256) && typeof i.source_artifact_id === 'string' && /^art_[a-f0-9]{32}$/.test(i.source_artifact_id);
+    }
     if (!keys(i,common+'generation items') || typeof i.generation !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(i.generation) || !i.items || typeof i.items !== 'object' || Array.isArray(i.items)) return false;
     const ids=Object.keys(i.items);
     return ids.length>0 && ids.length<=100 && ids.every(k=>/^[1-9][0-9]{0,9}$/.test(k) && Number(k)<=2147483647 && typeof i.items[k] === 'string' && /^[a-f0-9]{64}$/.test(i.items[k]));
