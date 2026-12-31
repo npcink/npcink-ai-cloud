@@ -13,6 +13,12 @@ Owner: Cloud Admin
 
 后续候选：开发文章、媒体分别常显缺挂载原因；仅异环境行隐藏操作，已启用但缺挂载时仍可暂停，另一类可单独启用。报价及技术证据位置不变。1024px 核对缺挂载、独立启用、暂停和异环境只读，1440px 报价测试保留；模拟接口 PC 4 项通过，未做现场或人工验收。
 
+## 2026-12-31 · 外部能力 → 托管 Agent（开发候选）
+
+常显开发范围、预算及单次授权要求、智谱凭据和验证状态、配置与预算入口。按需在原配置表查看固定地址、替换密钥、启停和确认清除。技术证据沿用供应商审计。复用外部服务记录目录和配置编辑表，不增加第二层 Agent 标签、通用模型入口或付费测试。没有移除已发布功能。
+
+本地 Chromium 模拟 Admin 接口，`admin-external-services.spec.ts` 定向 3 项通过。顶部唯一选中、原搜索报价、无开发入口、创建和清除验证通过。配置弹窗 1440/1056px、目录 1056px，截图 `agent-1440.png`、`agent-1056.png`、`agent-directory.png`。非 119、真实凭据或人工验收。
+
 ## 2026-12-29 · 概览告警与任务定位（改前归档）
 
 基线 `b89b4cb9`。119 前端 `e2c2bc35`、API `f2730501` 的概览将 `runtime_error` 一律解释为回调失败。`app/api/routes/service.py` 的 `operator_projection` 同时接收回调与遥测异常，`/admin` 在 `frontend/src/app/admin/page.tsx` 另维护 `overviewRuntimeAlertTitle`、`overviewRuntimeAlertSummary` 两份映射，漏掉计量异常；第一条标题使用所有告警类别数。现场三类分别为计量缺失 3 次运行、失败 1 次运行、供应商错误 1 次调用，不能相加。

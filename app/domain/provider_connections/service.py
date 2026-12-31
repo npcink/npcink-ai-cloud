@@ -41,6 +41,7 @@ from app.core.models import (
     RoutingProfile,
     RunRecord,
 )
+from app.core.runtime_config import production_runtime_enabled
 from app.core.secrets import decrypt_provider_connection_secret, encrypt_provider_connection_secret
 from app.domain.catalog.configured_candidates import merge_configured_catalog_candidates
 from app.domain.catalog.pricing import IMAGE_PRICE_CNY, TEXT_PRICE_CNY, TEXT_PRICE_FIELDS
@@ -57,6 +58,7 @@ from app.domain.image_generation.provider_fetch import (
 )
 from app.domain.model_capabilities.contracts import model_supports_execution_kind
 from app.domain.model_capabilities.probes import execute_image_probe
+from app.domain.provider_connections import zhipu_account
 from app.domain.provider_connections.admission import (
     connection_allowed,
     saved_connection_allowed,
@@ -240,6 +242,9 @@ class ProviderConnectionAdminService:
         )
         return {
             "surface": "admin_provider_connections",
+            **({"managed_agent_endpoint": zhipu_account.ORIGIN}
+               if self.settings.environment == "development" and not production_runtime_enabled()
+               else {}),
             "connections": connections,
             "boundary": _boundary(),
         }
@@ -1037,6 +1042,24 @@ class ProviderConnectionAdminService:
         self, draft: dict[str, Any], row: ProviderConnection | None, *, saving: bool = False,
     ) -> bool:
         kind = draft["config_json"]["kind"].lower()
+        # Storage only. Never admit this credential to catalog previews or model adapters.
+        if (
+            zhipu_account.KIND in (kind, draft["provider_type"])
+            or draft["provider_id"] == zhipu_account.ACCOUNT
+            or (row is not None and row.provider_type == zhipu_account.KIND)
+        ):
+            if (
+                saving and self.settings.environment in {"test", "development"}
+                and not production_runtime_enabled()
+                and (row is None or zhipu_account.stored_account(row))
+                and not draft["metadata_json"]
+                and zhipu_account.account_shape(
+                    draft["connection_id"], draft["provider_type"], draft["base_url"],
+                    draft["source_role"], draft["config_json"],
+                )
+            ):
+                return True
+            raise _unsupported_connection()
         if row is not None:
             config = _dict(row.config_json)
             same_provider = (
@@ -1677,7 +1700,10 @@ class ProviderConnectionAdminService:
             "runtime_selection_slot": _string((runtime_projection or {}).get("slot")),
             **({"priced_search_sources": (runtime_projection or {}).get("priced_sources", [])}
                if kind == "web_search_provider" and runtime_projection is not None else {}),
-            "detail_href": "/admin/ai-resources",
+            "detail_href": (
+                "/admin/external-services?category=agent"
+                if kind == zhipu_account.KIND else "/admin/ai-resources"
+            ),
             "managed_by": "cloud_provider_connections",
             "boundary": _boundary(),
         }

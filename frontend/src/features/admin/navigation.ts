@@ -35,6 +35,7 @@ export const commercialWorkspaceTabs: readonly AdminNavigationItem[] = [
 export const externalCapabilityTabs: readonly AdminNavigationItem[] = [
   { href: '/admin/ai-resources', labelKey: 'admin.workspace_tab_providers', fallback: 'Model suppliers' },
   { href: '/admin/external-services', labelKey: 'admin.workspace_tab_external_services', fallback: 'Search & images' },
+  { href: '/admin/external-services?category=agent', labelKey: 'admin.workspace_tab_managed_agent', fallback: 'Managed Agent' },
   { href: '/admin/vector-settings', labelKey: 'admin.workspace_tab_vector', fallback: 'Site vector service' },
 ];
 

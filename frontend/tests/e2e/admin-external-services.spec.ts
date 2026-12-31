@@ -24,8 +24,14 @@ const connections = [
   },
 ];
 
-async function installExternalServicesHarness(page: Page) {
+const agentEndpoint = 'https://agent-api.bigmodel.cn/api/agent/managed/v1/';
+
+async function installExternalServicesHarness(page: Page, development = false) {
   await installAdminMocks(page);
+  if (development) await page.route('**/admin/session', route => route.fulfill({ json: buildAdminApiEnvelope({
+    principal_id: 'platform:operator-e2e', identity_type: 'platform_admin', role: 'platform_admin',
+    deployment: { environment: 'development' },
+  }) }));
   const writes: Array<Record<string, unknown>> = [];
   let currentConnections: Array<Record<string, unknown>> = connections.map((connection) => ({ ...connection }));
   await page.route('**/api/admin/provider-connections**', async (route) => {
@@ -35,7 +41,7 @@ async function installExternalServicesHarness(page: Page) {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify(buildAdminApiEnvelope({ connections: currentConnections })),
+        body: JSON.stringify(buildAdminApiEnvelope({ connections: currentConnections, managed_agent_endpoint: development ? agentEndpoint : undefined })),
       });
       return;
     }
@@ -520,4 +526,57 @@ test('secondary prices never authorize a probe; retired rows allow disable and c
   for (const write of writes) expect(write).toMatchObject({ connection_id: 'old', provider_id: 'jina_reader', enabled: false });
   expect(writes[0]).not.toHaveProperty('credential');
   expect(writes[1].credential).toBe('');
+});
+
+test('managed account is unavailable without the development directory', async ({ page }) => {
+  const writes = await installExternalServicesHarness(page);
+  await page.goto('/admin/external-services?category=agent');
+  await expect(page.locator('[data-external-service-id="zhihu"]')).toBeVisible();
+  await expect(page.locator('a[href="/admin/external-services?category=agent"]')).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
+
+test('managed account uses the existing editor without testing or routing a model', async ({ page }, testInfo) => {
+  const writes = await installExternalServicesHarness(page, true);
+  await page.goto('/admin/external-services');
+  const nav = page.locator('[data-ui="admin-workspace-navigation"]');
+  const agent = nav.getByRole('link', { name: /托管 Agent|Managed Agent/ });
+  await agent.click();
+  await expect(agent).toHaveAttribute('aria-current', 'page');
+  await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
+  await expect(page.locator('#external-tab-agent')).toHaveCount(0);
+  const row = page.locator('[data-external-service-id="zhipu"]');
+  const configure = row.getByRole('button', { name: /Configure|配置/i });
+  await expect(page.locator('a[href="/admin/service-settings?tab=provider-budget"]')).toBeVisible();
+  await configure.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText(agentEndpoint);
+  const enabled = dialog.getByRole('checkbox');
+  await expect(enabled).not.toBeChecked();
+  for (const width of [1440, 1056]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(dialog.getByRole('button', { name: /Save|保存/i }).last()).toBeInViewport();
+    await page.screenshot({ path: testInfo.outputPath(`agent-${width}.png`) });
+  }
+  await dialog.getByLabel(/API key|Token/i).fill('synthetic-test-key');
+  await dialog.getByRole('button', { name: /Save|保存/i }).last().click();
+  await expect(dialog).toBeHidden();
+  expect(writes).toEqual([{ connection_id: 'zhipu', provider_id: 'zhipu', display_name: 'Zhipu',
+    provider_type: 'managed_agent_account', kind: 'managed_agent_account', enabled: false,
+    source_role: 'execution_source', base_url: agentEndpoint, config: {}, metadata: {},
+    capability_ids: [], runtime_profile_ids: [], credential: 'synthetic-test-key' }]);
+  await configure.click();
+  await enabled.check();
+  await dialog.getByRole('button', { name: /Save|保存/i }).last().click();
+  await expect(dialog).toBeHidden();
+  expect(writes[1]).not.toHaveProperty('credential');
+  await expect(row).toContainText(/未验证|Not verified/i);
+  await expect(row.getByRole('button', { name: /测试|Test/i })).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('agent-directory.png') });
+  await configure.click();
+  await dialog.getByRole('button', { name: /Clear credential|清除凭据/i }).click();
+  await dialog.getByRole('button', { name: /Clear and disable|确认清除/i }).click();
+  await expect(dialog).toBeHidden();
+  expect(writes).toHaveLength(3);
+  expect(writes[2]).toMatchObject({ enabled: false, credential: '' });
 });
