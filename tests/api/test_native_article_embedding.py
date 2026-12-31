@@ -968,6 +968,28 @@ def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False, pages=Fal
                 source_passages=["先完成 PHP 兼容性检查，然后逐项验证插件。"]
                 if intent == "internal_links" else None,
             ))
+            if projection:
+                with monkeypatch.context() as patch:
+                    patch.setattr(
+                        client.app.state.services.settings,
+                        "site_knowledge_vector_backend",
+                        "zilliz_cloud",
+                    )
+                    patch.setattr(
+                        "app.domain.site_knowledge.service.build_vector_backend",
+                        lambda _: pytest.fail("reference must not borrow a generic backend"),
+                    )
+                    denied = _execute(client, query, idempotency_key=f"no-route-{intent}")
+                data = denied["json"]["data"]
+                assert data["status"] == "failed"
+                assert data["error_code"] == "site_knowledge.index_not_ready"
+                assert len(sent) == 2 + offset
+                with get_session(url) as db:
+                    for model in (ProviderBudgetClaim, ProviderCallRecord):
+                        assert not db.query(model).filter_by(run_id=data["run_id"]).count()
+                    assert not db.query(UsageMeterEvent).filter_by(
+                        run_id=data["run_id"], meter_key="cost_cny"
+                    ).count()
             key = f"reference-{intent}"
             response = _execute(client, query, idempotency_key=key)
             found = response["json"]["data"]["result"]

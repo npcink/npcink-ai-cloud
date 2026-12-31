@@ -1218,6 +1218,18 @@ class SiteKnowledgeService:
             if binding is not None
             else None
         )
+        sql_search = (
+            self.settings.environment in {"development", "test"}
+            and self.settings.site_knowledge_vector_backend == "postgres_json"
+            and (not native_articles or self.settings.environment == "test")
+        )
+        # SQL authority above rules out a generic backend for paid article queries.
+        # A reference or answer grant cannot borrow the native Posts projection.
+        if (self.embedding_provider_id == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
+                and projection is None and not sql_search):
+            raise SiteKnowledgeBackendError(
+                "site_knowledge.index_not_ready", "vector index is not ready"
+            )
         embedding_started = time.perf_counter()
         query_embedding = self._embed_text(
             query,
@@ -1245,9 +1257,7 @@ class SiteKnowledgeService:
                     self.repository.session, projection, index_site, query_embedding,
                     query, _article_terms(query), current_post_id,
                 )
-            elif (self.settings.environment in {"development", "test"}
-                  and self.settings.site_knowledge_vector_backend == "postgres_json"
-                  and (not native_articles or self.settings.environment == "test")):
+            elif sql_search:
                 chunks = self.repository.list_search_chunks(
                     site_id=index_site,
                     post_types=post_types,
