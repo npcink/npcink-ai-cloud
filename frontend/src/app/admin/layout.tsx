@@ -56,6 +56,7 @@ type AdminDeploymentIdentity = {
 
 type AdminSessionData = {
   deployment?: {
+    environment?: unknown;
     release?: unknown;
     source_revision?: unknown;
     source_dirty?: unknown;
@@ -84,6 +85,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
   const [commandQuery, setCommandQuery] = useState('');
   const [commandShortcutLabel, setCommandShortcutLabel] = useState('⌘K');
   const [adminSessionReady, setAdminSessionReady] = useState(isLoginPage);
+  const [development, setDevelopment] = useState(false);
   const [deploymentIdentity, setDeploymentIdentity] = useState<AdminDeploymentIdentity | null>(null);
 
   useEffect(() => {
@@ -104,6 +106,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
           return;
         }
         const deployment = response.data.deployment;
+        setDevelopment(deployment?.environment === 'development');
         const release = typeof deployment?.release === 'string' ? deployment.release.trim() : '';
         const sourceRevision = typeof deployment?.source_revision === 'string'
           ? deployment.source_revision.trim()
@@ -564,7 +567,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
             </div>
 
           </>)} navigation={(
-            <React.Suspense fallback={null}><AdminWorkspaceNavigation /></React.Suspense>
+            <React.Suspense fallback={null}><AdminWorkspaceNavigation development={development} /></React.Suspense>
           )} utilities={(
             <div className="ml-auto flex shrink-0 items-center gap-2">
               <button

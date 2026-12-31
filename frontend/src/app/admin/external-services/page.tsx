@@ -25,7 +25,7 @@ import { useAdminNavigationGuard } from '@/hooks/useAdminNavigationGuard';
 import { createApiClient } from '@/lib/api-client';
 import { resolveUiErrorMessage } from '@/lib/errors';
 
-type ServiceCategory = 'search' | 'image';
+type ServiceCategory = 'search' | 'image' | 'agent';
 
 const externalServicesClient = createApiClient({ idempotencyPrefix: 'external_services' });
 
@@ -58,7 +58,7 @@ type ServiceOption = {
   label: string;
   description: string;
   descriptionZh: string;
-  kind: 'web_search_provider' | 'image_source_provider';
+  kind: 'web_search_provider' | 'image_source_provider' | 'managed_agent_account';
   baseUrl: string;
   capabilityIds: string[];
   runtimeProfileIds: string[];
@@ -123,7 +123,11 @@ export default function ExternalServicesPage() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const category: ServiceCategory = searchParams.get('category') === 'image' ? 'image' : 'search';
+  const [agentEndpoint, setAgentEndpoint] = useState('');
+  const requested = searchParams.get('category');
+  const category: ServiceCategory = requested === 'image' || (requested === 'agent' && agentEndpoint) ? requested : 'search';
+  const categories: ServiceCategory[] = ['search', 'image'];
+  const agentTitle = zh ? '托管 Agent' : 'Managed Agent';
   const [hasLoaded, setHasLoaded] = useState(false);
   const [snapshotCurrent, setSnapshotCurrent] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -150,11 +154,12 @@ export default function ExternalServicesPage() {
     setSnapshotCurrent(false);
     setError('');
     try {
-      const response = await externalServicesClient.request<{ connections?: ProviderConnection[] }>(
+      const response = await externalServicesClient.request<{ connections?: ProviderConnection[]; managed_agent_endpoint?: string }>(
         '/api/admin/provider-connections'
       );
       if (!Array.isArray(response.data?.connections) || !response.data.connections.every(isProviderConnection)) throw new Error('Invalid connection directory');
       if (revision !== readRevision.current) return false;
+      setAgentEndpoint(typeof response.data.managed_agent_endpoint === 'string' ? response.data.managed_agent_endpoint : '');
       setConnections(response.data.connections);
       setHasLoaded(true);
       setSnapshotCurrent(true);
@@ -184,7 +189,13 @@ export default function ExternalServicesPage() {
 
   const actionsBlocked = !snapshotCurrent || refreshing || busy !== '';
 
-  const visibleOptions = useMemo(() => {
+  const visibleOptions = useMemo<ServiceOption[]>(() => {
+    if (category === 'agent' && agentEndpoint) return [{
+      id: 'zhipu', category, label: 'Zhipu', kind: 'managed_agent_account', baseUrl: agentEndpoint,
+      descriptionZh: '执行前需配置供应商预算并单独授权。',
+      description: 'Execution requires a supplier budget and separate approval.',
+      capabilityIds: [], runtimeProfileIds: [], role: 'primary',
+    } satisfies ServiceOption];
     const options = SERVICE_OPTIONS.filter(option => option.category === category);
     if (category === 'search') for (const row of connections) {
       if (row.kind !== 'web_search_provider' || SERVICE_OPTIONS.some(o => o.kind === row.kind && o.id === row.provider_id)) continue;
@@ -196,13 +207,14 @@ export default function ExternalServicesPage() {
       });
     }
     return options;
-  }, [category, connections]);
+  }, [category, connections, agentEndpoint]);
   const editingOption = visibleOptions.find(option => option.id === editingId);
-  const providerName = (option: ServiceOption) => zh && option.id === 'zhihu' ? '知乎开放平台' : option.label;
+  const providerName = (option: ServiceOption) => zh && option.id === 'zhipu' ? '智谱' : zh && option.id === 'zhihu' ? '知乎开放平台' : option.label;
   const credentialLabel = editingOption?.id === 'zhihu' && editingOption.credentialName
     ? editingOption.credentialName : copy('admin.external_services.credential', 'API Key / Token', 'API key / token');
   const sharedKey = editingId === 'deepseek_search';
   function roleLabel(option: ServiceOption) {
+    if (option.category === 'agent') return zh ? '智能提问' : 'Smart Ask';
     if (option.retired) return zh ? '已退役' : 'Retired';
     if (option.category === 'image') return copy('admin.external_services.role_selectable', '单选来源', 'Single source');
     return option.id === 'zhihu' ? (zh ? '内容与手动热榜' : 'Content & manual hot list') : (zh ? '通搜与单页预览' : 'Search & page preview');
@@ -316,7 +328,7 @@ export default function ExternalServicesPage() {
         {
           method: existing ? 'PATCH' : 'POST',
           body: {
-            connection_id: existing?.connection_id || `external_${option.id}`,
+            connection_id: existing?.connection_id || (option.category === 'agent' ? option.id : `external_${option.id}`),
             provider_id: option.retired?.provider_id ?? option.id,
             provider_type: option.kind,
             kind: option.kind,
@@ -326,8 +338,8 @@ export default function ExternalServicesPage() {
             source_role: existing?.source_role ?? 'execution_source',
             capability_ids: option.capabilityIds,
             runtime_profile_ids: option.runtimeProfileIds,
-            config,
-            metadata: existing?.metadata ?? { ui_source: 'external_services', service_role: option.role },
+            config: option.category === 'agent' ? {} : config,
+            metadata: option.category === 'agent' ? {} : existing?.metadata ?? { ui_source: 'external_services', service_role: option.role },
             credential,
           },
         }
@@ -387,10 +399,13 @@ export default function ExternalServicesPage() {
   return (
     <BackofficePageStack data-page-model="configuration" data-external-services-page>
       <BackofficePageHeader
-        title={copy('admin.external_services.title', '搜索与图片', 'Search & images')}
-        description={copy('admin.external_services.description', '从固定服务清单配置网页搜索和图库来源，无需创建供应商记录。', 'Configure web search and stock-image sources from a fixed service directory; no supplier records need to be created.')}
+        title={category === 'agent' ? agentTitle : copy('admin.external_services.title', '搜索与图片', 'Search & images')}
+        description={category === 'agent' ? (zh ? '管理智能提问使用的供应商账户。' : 'Manage the supplier account for Smart Ask.') : copy('admin.external_services.description', '从固定服务清单配置网页搜索和图库来源，无需创建供应商记录。', 'Configure web search and stock-image sources from a fixed service directory; no supplier records need to be created.')}
         secondaryAction={<Link href="/admin/troubleshooting" className="btn btn-secondary">{copy('admin.external_services.open_diagnostics', '查看运行诊断', 'Open runtime diagnostics')}</Link>}
-        summaryItems={[
+        summaryItems={category === 'agent' ? [
+          { label: zh ? '范围' : 'Scope', value: zh ? '仅开发环境' : 'Development only' },
+          { label: zh ? '执行条件' : 'Execution', value: zh ? '供应商预算和单次授权' : 'Budget and per-task approval' },
+        ] : [
           { label: zh ? '连接测试通过' : 'Connection tests passed', value: snapshotCurrent ? `${readyCount}/${SERVICE_OPTIONS.length}` : '—' },
           { label: copy('admin.external_services.search_rule', '搜索规则', 'Search rule'), value: copy('admin.external_services.search_rule_value', '按用途独立计价', 'Priced by use') },
           { label: copy('admin.external_services.image_rule', '图片规则', 'Image rule'), value: copy('admin.external_services.image_rule_value', '每次只搜索一家', 'One source per search') },
@@ -402,7 +417,7 @@ export default function ExternalServicesPage() {
       {hasLoaded && !snapshotCurrent ? <p role="status" data-ui="external-stale-snapshot" className="text-sm text-amber-800 dark:text-amber-200">{copy('admin.external_services.stale_snapshot', '以下为上次读取的快照，最新配置尚未确认。确认前不能修改或测试连接。', 'The last read snapshot is shown below. The latest configuration is unconfirmed; changes and tests are unavailable until refreshed.')}</p> : null}
       {hasLoaded ? <BackofficeSectionPanel>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap gap-2" role="tablist" aria-label={copy('admin.external_services.categories', '服务类型', 'Service category')}
+          {category === 'agent' ? <span className="font-medium">{zh ? '供应商账户' : 'Supplier account'}</span> : <div className="flex flex-wrap gap-2" role="tablist" aria-label={copy('admin.external_services.categories', '服务类型', 'Service category')}
             onKeyDown={(event) => {
               const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
               const index = tabs.indexOf(event.target as HTMLButtonElement);
@@ -412,21 +427,21 @@ export default function ExternalServicesPage() {
               tabs[next].focus();
               tabs[next].click();
             }}>
-            {(['search', 'image'] as ServiceCategory[]).map((value) => (
+            {categories.map((value) => (
               <button key={value} id={`external-tab-${value}`} type="button" role="tab" aria-controls={`external-panel-${value}`} tabIndex={category === value ? 0 : -1} aria-selected={category === value} className={category === value ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'} onClick={() => setCategory(value)}>
                 {value === 'search' ? copy('admin.external_services.search', '网页搜索', 'Web search') : copy('admin.external_services.images', '图库来源', 'Image sources')}
               </button>
             ))}
-          </div>
-          {category === 'search' && <Link href="/admin/service-settings?tab=provider-budget" className="text-sm font-medium underline">
+          </div>}
+          {category !== 'image' && <Link href="/admin/service-settings?tab=provider-budget" className="text-sm font-medium underline">
             {zh ? '供应商预算' : 'Provider budgets'}
           </Link>}
         </div>
 
-        <div data-external-category={category} role="tabpanel" id={`external-panel-${category}`} aria-labelledby={`external-tab-${category}`} tabIndex={0}>
+        <div data-external-category={category} role={category === 'agent' ? 'region' : 'tabpanel'} id={`external-panel-${category}`} aria-label={category === 'agent' ? agentTitle : undefined} aria-labelledby={category === 'agent' ? undefined : `external-tab-${category}`} tabIndex={0}>
           <AdminDataTableFrame
             dataUi="external-service-directory"
-            title={category === 'search'
+            title={category === 'agent' ? (zh ? '智能提问' : 'Smart Ask') : category === 'search'
               ? copy('admin.external_services.search_directory', '网页搜索服务', 'Web search services')
               : copy('admin.external_services.image_directory', '图库来源', 'Image sources')}
             resultLabel={copy('admin.external_services.result_count', `${visibleOptions.length} 项服务`, `${visibleOptions.length} services`)}
@@ -503,7 +518,7 @@ export default function ExternalServicesPage() {
                               : copy('admin.external_services.credential_missing', '未配置', 'Missing')}
                         </td>
                         <td className="px-3 py-3 align-top text-slate-600 dark:text-slate-300">
-                          {option.retired ? (zh ? '不可调用' : 'Unavailable') : connection?.runtime_effective && (option.category === 'image' || missing.length < actions.length) ? (
+                          {option.category === 'agent' ? (zh ? '单次授权' : 'Per task') : option.retired ? (zh ? '不可调用' : 'Unavailable') : connection?.runtime_effective && (option.category === 'image' || missing.length < actions.length) ? (
                             <span className="block text-xs font-medium text-emerald-700 dark:text-emerald-300">
                               {option.category === 'image'
                                 ? copy('admin.external_services.runtime_selectable', '可选用', 'Available for selection')
@@ -520,7 +535,7 @@ export default function ExternalServicesPage() {
                         </td>
                         <td className="px-4 py-3 align-top">
                           <div className="flex flex-wrap justify-end gap-2">
-                            {!option.retired && connection?.configured ? (
+                            {option.category !== 'agent' && !option.retired && connection?.configured ? (
                               <button type="button" className="btn btn-secondary btn-sm" disabled={actionsBlocked || !canTest} title={!enabled ? copy('admin.external_services.save_before_test', '先启用并保存，再测试连接。', 'Enable and save before testing the connection.') : undefined} onClick={() => void testOption(option)}>
                                 {busy === `test:${option.id}` ? copy('common.testing', '测试中…', 'Testing…')
                                   : option.id === 'deepseek_search' ? (zh ? '测试通搜' : 'Test search')
@@ -560,7 +575,7 @@ export default function ExternalServicesPage() {
         cancelLabel={copy('common.cancel', '取消', 'Cancel')}
         saveLabel={editingOption?.retired ? (zh ? '停用' : 'Disable') : copy('common.save', '保存设置', 'Save settings')}
         savingLabel={copy('common.saving', '保存中…', 'Saving…')}
-        footerNotice={priceChanged ? (zh ? '保存即确认分项报价。取消勾选将移除该项报价，暂停整个供应商可保留报价。' : 'Save to confirm prices. Unchecking removes a price. Pause runtime calls to keep prices.') : copy('admin.external_services.footer_notice', '保存后仅更新当前服务；连接测试需单独执行。', 'Saving updates this service only; connection tests run separately.')}
+        footerNotice={editingOption?.category === 'agent' ? (zh ? '仅保存账户设置，不验证密钥或发起付费调用。' : 'Saves account settings only. No key verification or paid calls.') : priceChanged ? (zh ? '保存即确认分项报价。取消勾选将移除该项报价，暂停整个供应商可保留报价。' : 'Save to confirm prices. Unchecking removes a price. Pause runtime calls to keep prices.') : copy('admin.external_services.footer_notice', '保存后仅更新当前服务；连接测试需单独执行。', 'Saving updates this service only; connection tests run separately.')}
         hideFooterActions={confirmingClear || Boolean(editingOption?.retired && !editingConnection?.enabled)}
         width="compact"
         onClose={closeEditor}
@@ -578,7 +593,7 @@ export default function ExternalServicesPage() {
               rowId="service-role"
               label={copy('admin.external_services.service_role', '服务角色', 'Service role')}
               value={roleLabel(editingOption)}
-              detail={editingOption.category === 'search' ? (zh ? editingOption.descriptionZh : editingOption.description)
+              detail={editingOption.category !== 'image' ? (zh ? editingOption.descriptionZh : editingOption.description)
                 : copy('admin.external_services.selection_role', '未指定时默认 Pexels，固定后不可改选。', 'Defaults to Pexels unless pinned.')}
             />
             {!editingOption.retired && <>
@@ -662,12 +677,12 @@ export default function ExternalServicesPage() {
             })}
             <AdminConfigurationRow
               rowId="runtime-enabled"
-              label={copy('admin.external_services.enable_runtime', '运行调用', 'Runtime calls')}
+              label={editingOption.category === 'agent' ? (zh ? '供应商账户' : 'Supplier account') : copy('admin.external_services.enable_runtime', '运行调用', 'Runtime calls')}
               value={draftEnabled ? copy('common.enabled', '已启用', 'Enabled') : copy('common.disabled', '已停用', 'Disabled')}
               detail={(
                 <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-slate-700 dark:text-slate-200">
                   <input type="checkbox" checked={draftEnabled} disabled={busy !== ''} onChange={(event) => setDraftEnabled(event.target.checked)} />
-                  {editingOption.category === 'search' ? (zh ? '允许该供应商的搜索服务运行' : 'Allow this supplier’s search services to run') : copy('admin.external_services.enable_runtime_action', '启用于运行时调用', 'Enable for runtime calls')}
+                  {editingOption.category === 'agent' ? (zh ? '启用此账户' : 'Enable account') : editingOption.category === 'search' ? (zh ? '允许该供应商的搜索服务运行' : 'Allow this supplier’s search services to run') : copy('admin.external_services.enable_runtime_action', '启用于运行时调用', 'Enable for runtime calls')}
                 </label>
               )}
             />

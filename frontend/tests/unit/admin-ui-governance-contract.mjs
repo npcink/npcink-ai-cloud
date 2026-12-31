@@ -267,7 +267,7 @@ for (const [name, source] of [
 }
 assert.match(
   externalServicesPageSource,
-  /<BackofficePageHeader[\s\S]*secondaryAction=\{<Link href="\/admin\/troubleshooting"[\s\S]*summaryItems=\{\[/,
+  /<BackofficePageHeader[\s\S]*secondaryAction=\{<Link href="\/admin\/troubleshooting"[\s\S]*summaryItems=\{category === 'agent' \? \[[\s\S]*?Development only[\s\S]*?\] : \[[\s\S]*?Connection tests passed/,
   'external services must use the shared page header and keep diagnostics secondary to row-level configuration work'
 );
 for (const [name, source] of unifiedOperationalHeaderSources) {
