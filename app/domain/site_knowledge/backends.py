@@ -64,7 +64,7 @@ class SiteKnowledgeVectorBackend(Protocol):
 
 def build_vector_backend(settings: Settings) -> SiteKnowledgeVectorBackend | None:
     backend = str(settings.site_knowledge_vector_backend or "").strip()
-    if backend == "postgres_json" and settings.environment in {"development", "test"}:
+    if backend == "postgres_json" and settings.environment == "test":
         return None
     if backend == "zilliz_cloud":
         return ZillizCloudSiteKnowledgeBackend(settings)

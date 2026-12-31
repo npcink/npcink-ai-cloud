@@ -50,6 +50,7 @@ def seeded(tmp_path):
         environment="test",
         database_url=database,
         site_knowledge_embedding_provider="deterministic",
+        site_knowledge_vector_backend="postgres_json",
         site_knowledge_embedding_dimensions=32,
     )
     init_schema(database)
@@ -87,10 +88,21 @@ def seeded(tmp_path):
 
 
 @pytest.mark.parametrize("environment", ["development", "test"])
-def test_apply_preserves_records_vectors_and_other_site_and_is_idempotent(seeded, environment):
+def test_apply_preserves_records_vectors_and_other_site_and_is_idempotent(
+    seeded, environment, monkeypatch,
+):
     settings, snapshot = seeded
     settings = settings.model_copy(
-        update={"environment": environment, "site_knowledge_vector_backend": "postgres_json"}
+        update={"environment": environment, "site_knowledge_vector_backend": "zilliz_cloud"}
+    )
+    mirrored = []
+
+    class Mirror:
+        def upsert_chunks(self, *, site_id, chunks):
+            mirrored.extend((site_id, chunk["post_id"], chunk["post_status"]) for chunk in chunks)
+
+    monkeypatch.setattr(
+        "app.domain.site_knowledge.source_evidence.build_vector_backend", lambda _: Mirror()
     )
     with get_session(settings.database_url) as session:
         before = [
@@ -101,6 +113,7 @@ def test_apply_preserves_records_vectors_and_other_site_and_is_idempotent(seeded
         second = reconcile_source_evidence(
             session, settings=settings, snapshot=snapshot, apply=True
         )
+        assert mirrored and set(mirrored) == {("own", 2, "stale")}
         assert first["newly_isolated_documents"] == 1
         assert second["newly_isolated_documents"] == 0
         assert first["retained_content_unchanged"]
@@ -148,6 +161,7 @@ def test_apply_preserves_records_vectors_and_other_site_and_is_idempotent(seeded
     [
         ("test", ""),
         ("development", None),
+        ("development", "postgres_json"),
         ("production", "postgres_json"),
         ("staging", "postgres_json"),
     ],

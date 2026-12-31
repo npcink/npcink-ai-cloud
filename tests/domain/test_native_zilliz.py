@@ -105,7 +105,7 @@ def test_separate_credentials_and_explicit_metadata_only_checks(managed):
         row = session.get(ServiceSetting, ops.SETTING)
         assert not row.enabled and row.status == "staged"
         assert all(t not in str(vars(row)) for t in TOKENS.values())
-    assert settings.site_knowledge_vector_backend == "postgres_json"
+    assert settings.site_knowledge_vector_backend == "zilliz_cloud"
 
 
 @pytest.mark.parametrize(

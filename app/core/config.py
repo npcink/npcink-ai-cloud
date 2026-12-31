@@ -582,8 +582,11 @@ class Settings(BaseSettings):
                 "site_knowledge_embedding_provider must be deterministic or siliconflow"
             )
         site_knowledge_backend = str(self.site_knowledge_vector_backend or "").strip()
-        if site_knowledge_backend not in {"postgres_json", "zilliz_cloud"}:
-            raise ValueError("site_knowledge_vector_backend must be postgres_json or zilliz_cloud")
+        if site_knowledge_backend != "zilliz_cloud" and not (
+            self.environment == "test" and site_knowledge_backend == "postgres_json"
+        ):
+            raise ValueError("site_knowledge_vector_backend must be zilliz_cloud")
+        self.site_knowledge_vector_backend = site_knowledge_backend
         metric_type = str(self.site_knowledge_vector_metric_type or "").strip().upper()
         if metric_type not in {"COSINE", "IP", "L2"}:
             raise ValueError("site_knowledge_vector_metric_type must be COSINE, IP, or L2")

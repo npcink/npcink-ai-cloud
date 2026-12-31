@@ -90,3 +90,16 @@ def test_zilliz_search_only_accepts_an_explicit_empty_batch(response):
     assert call["collection_name"] == "fixture" and call["data"] == [[1.0]]
     assert 'site_id == "site_a"' in call["filter"] and "post_id != 7" in call["filter"]
     assert "consistency_level" not in call
+
+
+@pytest.mark.parametrize("environment", ["development", "production", "staging", "test"])
+def test_vector_default_and_retired_selection(environment, monkeypatch):
+    monkeypatch.delenv("NPCINK_CLOUD_SITE_KNOWLEDGE_VECTOR_BACKEND", raising=False)
+    config = dict(
+        environment=environment, admin_key_sha256="a" * 64,
+        browser_origin_allowlist="https://example.test", trusted_host_allowlist="example.test",
+    )
+    assert Settings(_env_file=None, **config).site_knowledge_vector_backend == "zilliz_cloud"
+    if environment != "test":
+        with pytest.raises(ValueError, match="site_knowledge_vector_backend must be zilliz_cloud"):
+            Settings(_env_file=None, site_knowledge_vector_backend="postgres_json", **config)

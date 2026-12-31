@@ -1415,7 +1415,7 @@ def test_runtime_settings_accept_m4_ollama_embedding_only_in_development(
     dispose_engine(database_url)
 
 
-def test_runtime_settings_keep_m4_ollama_embedding_on_postgres_json(
+def test_runtime_settings_preserve_vector_backend_for_legacy_embedding(
     tmp_path: Path,
 ) -> None:
     database_url = _sqlite_url(tmp_path)
@@ -1445,7 +1445,7 @@ def test_runtime_settings_keep_m4_ollama_embedding_on_postgres_json(
     assert projection.embedding_count == 1
     assert projection.vector_store_count == 0
     assert settings.site_knowledge_embedding_provider == "ollama-m4-embedding"
-    assert settings.site_knowledge_vector_backend == "postgres_json"
+    assert settings.site_knowledge_vector_backend == "zilliz_cloud"
 
     dispose_engine(database_url)
 
@@ -1727,7 +1727,7 @@ def test_generic_vector_store_rejected_without_changing_rerank(
 
     initial_projection = apply_provider_connection_runtime_settings(settings)
     assert initial_projection.vector_store_count == 0
-    assert settings.site_knowledge_vector_backend == "postgres_json"
+    assert settings.site_knowledge_vector_backend == "zilliz_cloud"
     assert settings.site_knowledge_rerank_provider == "siliconflow"
 
     offline = settings.model_copy(update={"database_url": "sqlite+pysqlite:///:memory:"})
@@ -1738,7 +1738,7 @@ def test_generic_vector_store_rejected_without_changing_rerank(
     service.save_connection({**rerank_payload, "enabled": False}, connection_id="rerank_sf")
     apply_provider_connection_runtime_settings(settings)
 
-    assert settings.site_knowledge_vector_backend == "postgres_json"
+    assert settings.site_knowledge_vector_backend == "zilliz_cloud"
     assert settings.site_knowledge_rerank_provider == "disabled"
 
     dispose_engine(database_url)

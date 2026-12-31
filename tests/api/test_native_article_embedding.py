@@ -1733,13 +1733,15 @@ def test_bound_site_answer(pilot, tmp_path, monkeypatch, case, milvus):
         db.get(ProviderConnection, "siliconflow").enabled = False
         db.commit()
     _, connector, provider = wp._build_client(tmp_path, database_url=url, price_text=True)
+    # Both clients must use the same store for the synthetic site.
+    if milvus:
+        monkeypatch.setattr(settings, "site_knowledge_vector_backend", "zilliz_cloud")
+    monkeypatch.setattr(connector.app.state.services.settings, "site_knowledge_vector_backend",
+                        settings.site_knowledge_vector_backend)
     if milvus:
         from app.core.models import Site
         from app.domain.site_knowledge import article_projection as az
 
-        monkeypatch.setattr(settings, "site_knowledge_vector_backend", "zilliz_cloud")
-        monkeypatch.setattr(connector.app.state.services.settings,
-                            "site_knowledge_vector_backend", "zilliz_cloud")
         hits = []
         searches = []
 

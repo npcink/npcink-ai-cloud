@@ -41,7 +41,7 @@ for _provider_flag_name in (
     os.environ[_provider_flag_name] = "false"
 os.environ["NPCINK_CLOUD_OPENAI_SAMPLE_CATALOG_PROFILE"] = ""
 os.environ["NPCINK_CLOUD_SITE_KNOWLEDGE_EMBEDDING_PROVIDER"] = "deterministic"
-os.environ["NPCINK_CLOUD_SITE_KNOWLEDGE_VECTOR_BACKEND"] = "postgres_json"
+os.environ.pop("NPCINK_CLOUD_SITE_KNOWLEDGE_VECTOR_BACKEND", None)
 os.environ["NPCINK_CLOUD_OTEL_EXPORTER_OTLP_ENDPOINT"] = ""
 
 from app.adapters.providers.base import ProviderAdapter

@@ -5307,6 +5307,7 @@ def test_grounded_answer_uses_current_public_chunks_and_validates_quotes(
     passage = "蓝鲸计划将在明年启动，首批覆盖三个城市。"
     with get_session(database_url) as session:
         settings = Settings(_env_file=None, environment="test", database_url=database_url,
+                            site_knowledge_vector_backend="postgres_json",  # SQL seed only
                             site_knowledge_embedding_provider="deterministic",
                             site_knowledge_embedding_dimensions=32)
         document = {"post_id": 42, "post_type": kind, "post_status": "publish",
