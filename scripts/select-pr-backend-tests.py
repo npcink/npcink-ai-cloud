@@ -83,6 +83,11 @@ API_IMPACT_SPECS: dict[str, tuple[str, ...]] = {
         "tests/api/test_runtime_execute.py",
         "tests/api/test_runtime_payload_bounds.py",
     ),
+    "app/api/routes/managed_agent.py": (
+        "tests/api/test_managed_agent*.py",
+        "tests/api/test_zhipu*.py",
+        "tests/api/test_g2_search_binding.py",
+    ),
     "app/api/routes/runtime.py": (
         "tests/api/test_runtime_*.py",
         "tests/api/test_cloud_batch_runtime.py",

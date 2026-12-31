@@ -6,7 +6,8 @@ from hashlib import sha256
 from sqlalchemy.orm import Session
 
 from app.adapters.providers.base import ProviderExecutionError
-from app.adapters.repositories.commercial_repository import CommercialRepository
+from app.adapters.repositories.commercial_credit_repository import CommercialCreditRepository
+from app.adapters.repositories.commercial_subscription_queries import CommercialSubscriptionQueries
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.config import Settings
 from app.core.db import begin_sqlite_write, get_session
@@ -39,7 +40,7 @@ def reserve(
 ) -> None:
     _isolated(settings, db)
     site = db.get(Site, run.site_id)
-    repo = CommercialRepository(db)
+    repo = CommercialSubscriptionQueries(db)
     sub = repo.get_runtime_subscription(site.account_id) if site and site.account_id else None
     if (
         not sub
@@ -164,7 +165,7 @@ def authorize_delivery_fee(
     if parent is not None:
         if not parent.account_id:
             raise RuntimeErrorBase(403, "managed_agent.disabled", "Missing account")
-        CommercialRepository(db).lock_runtime_credit_account(parent.account_id)
+        CommercialCreditRepository(db).lock_runtime_credit_account(parent.account_id)
     decision = CommercialService(
         settings.database_url, settings=settings
     ).authorize_runtime_request(
@@ -241,7 +242,7 @@ def record_delivery(
             if auth is not None:
                 authorize_delivery_fee(settings, db, auth, credits, parent=run)
             entry = record_credit_ledger_component(
-                repository=CommercialRepository(db),
+                repository=CommercialCreditRepository(db),
                 account_id=run.account_id,
                 site_id=run.site_id,
                 subscription_id=run.subscription_id,
@@ -264,7 +265,7 @@ def record_delivery(
             )
             if formal:
                 CommercialService(settings.database_url, settings=settings).allocate_runtime_credit(
-                    CommercialRepository(db), entry
+                    CommercialCreditRepository(db), entry
                 )
             return entry is not None
     return False
