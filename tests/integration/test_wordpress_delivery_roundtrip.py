@@ -122,7 +122,7 @@ def setup_site(tmp_path, kind, environment, *, search=False):
     if kind == "article":
         with get_session(db) as session:
             index = session.get(ServiceSetting, reader_key(site)).config_json["index"]
-    return client, connection["cloud_api_key"], index
+    return client, connection, index
 
 
 def track_projection(monkeypatch, sdk, kind, index, environment):
@@ -229,7 +229,8 @@ def test_signed_delivery_lost_reply_and_withdraw(tmp_path, monkeypatch, kind, en
             sdk, "describe_index",
             lambda self, **kwargs: dict(metric_type="COSINE", index_type="FLAT"),
         )
-    client, key, index = setup_site(tmp_path, kind, environment)
+    client, connection, index = setup_site(tmp_path, kind, environment)
+    key = connection["cloud_api_key"]
     events = track_projection(monkeypatch, sdk, kind, index, environment)
     services = client.app.state.services
     settings = services.settings
@@ -328,8 +329,8 @@ def test_new_site_search_authorization(tmp_path, monkeypatch, kind, environment)
     if environment == "development":
         projection = article_projection if kind == "article" else media_projection
         monkeypatch.setattr(projection, "SECRET", mount)
-    client, key, _ = setup_site(tmp_path, kind, environment, search=True)
-    site = portal._decode_customer_key(key)["site_id"]
+    client, connection, _ = setup_site(tmp_path, kind, environment, search=True)
+    site = connection["site_id"]
     settings = client.app.state.services.settings
     client.headers.update({"origin": "https://cloud.example.com"})
 
