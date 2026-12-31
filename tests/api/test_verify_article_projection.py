@@ -3,6 +3,7 @@
 from unittest.mock import Mock
 
 import pytest
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.adapters.providers.registry import resolve_execution_provider_adapters
 from app.core.db import get_session
@@ -47,6 +48,7 @@ from tests.api.test_native_article_embedding import (
         "digest",
         "version",
         "receipt",
+        "boolean_count",
         "missing_sql",
         "count",
         "missing",
@@ -112,6 +114,16 @@ def test_register_only_verified_article_projection(pilot, monkeypatch, fault):
             meta["article_revisions"] = {"123": 2}
         if fault == "receipt":
             db.query(SiteKnowledgeDocument).one().last_sync_run_id = None
+        if fault == "boolean_count":
+            run = db.get(RunRecord, outcome["run_id"])
+            run.result_json = dict(
+                run.result_json, sync=dict(run.result_json["sync"], indexed_chunks=True)
+            )
+            # Python considers True == 1, so explicitly persist the invalid JSON type.
+            flag_modified(run, "result_json")
+            db.flush()
+            db.refresh(run)
+            assert run.result_json["sync"]["indexed_chunks"] is True
         if fault == "missing_sql":
             db.delete(db.query(SiteKnowledgeChunk).one())
         if fault == "inflight":
@@ -123,6 +135,7 @@ def test_register_only_verified_article_projection(pilot, monkeypatch, fault):
 
     def query(**kw):
         assert kw["collection_name"] == az.COLLECTION and kw["consistency_level"] == "Strong"
+        assert kw["timeout"] == settings.site_knowledge_zilliz_timeout_seconds
         assert kw["filter"] == 'site_id == "site_beta"'
         if fault == "denied":
             raise PermissionError

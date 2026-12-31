@@ -86,6 +86,8 @@ def _published(session: Session, site: Site, grant: ArticleEmbeddingGrant) -> di
             raise projection._invalid()
         policy = run.policy_json or {}
         sync = (run.result_json or {}).get("sync") or {}
+        if not isinstance(sync, dict) or not isinstance(policy, dict):
+            raise projection._invalid()
         revision = policy.get("article_revision")
         _require(
             isinstance(revision, list)
@@ -94,10 +96,15 @@ def _published(session: Session, site: Site, grant: ArticleEmbeddingGrant) -> di
             and run.status == "succeeded"
             and policy.get(ARTICLE_SPACE) == grant.binding
             and revision == [doc.post_id, rev]
-            and sync.get("indexed_documents") == 1
-            and sync.get("indexed_chunks") == n
-            and sync.get("truncated_documents") == 0
-            and sync.get("failed_documents") == 0
+            and all(
+                type(sync.get(key)) is int and sync[key] == value
+                for key, value in (
+                    ("indexed_documents", 1),
+                    ("indexed_chunks", n),
+                    ("truncated_documents", 0),
+                    ("failed_documents", 0),
+                )
+            )
         )
         for i in range(n):
             expected[doc.post_id, i] = doc.content_hash
@@ -148,6 +155,7 @@ def _compare(settings: Settings, index: str, rows: dict[str, Chunk]) -> None:
                 filter=expr,
                 output_fields=["count(*)"],
                 consistency_level="Strong",
+                timeout=settings.site_knowledge_zilliz_timeout_seconds,
             )
             _require(
                 isinstance(count, list)
@@ -161,6 +169,7 @@ def _compare(settings: Settings, index: str, rows: dict[str, Chunk]) -> None:
                 filter=expr,
                 output_fields=fields,
                 consistency_level="Strong",
+                timeout=settings.site_knowledge_zilliz_timeout_seconds,
                 limit=len(rows) + 1,
             )
         finally:
