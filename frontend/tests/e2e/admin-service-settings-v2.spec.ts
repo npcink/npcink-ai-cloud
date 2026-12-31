@@ -803,6 +803,34 @@ test('SMTP test hides untranslated upstream details behind localized guidance', 
 });
 
 
+test('Chinese budget distinguishes Zhipu from Zhihu and submits the selected ID', async ({ page }, info) => {
+  const state = await installSettingsRecoveryHarness(page);
+  const fixture = cnyBudgetFixture('empty');
+  fixture.runtime.connections = ['zhipu', 'zhihu'].map((id) => ({
+    provider_id: id, connection_id: id, display_name: id === 'zhipu' ? 'Zhipu' : 'Zhihu', enabled: true, budget_selectable: true,
+  }));
+  Object.assign(state.settings, { provider_budget: fixture });
+  await page.addInitScript(() => localStorage.setItem('locale', 'zh-CN'));
+  await page.goto('/admin/service-settings?tab=provider-budget');
+  const panel = page.getByRole('tabpanel');
+  await panel.getByRole('button', { name: '添加服务商', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const select = dialog.getByRole('combobox');
+  await expect(select.locator('option[value="zhihu"]')).toHaveText('知乎开放平台 (zhihu)');
+  await select.selectOption({ label: '智谱 (zhipu)' });
+  await dialog.getByRole('spinbutton', { name: /每日估算上限/ }).fill('5');
+  await dialog.getByRole('spinbutton', { name: /每月估算上限/ }).fill('10');
+  await dialog.screenshot({ path: info.outputPath('zhipu-1440.png') });
+  await dialog.getByRole('button', { name: '添加服务商', exact: true }).click();
+  await page.setViewportSize({ width: 1056, height: 900 });
+  const list = panel.locator('[data-ui=provider-budget-provider-list]');
+  await expect(list).toContainText('智谱 (zhipu)');
+  await list.screenshot({ path: info.outputPath('zhipu-1056.png') });
+  const patch = page.waitForRequest(request => request.method() === 'PATCH' && request.url().endsWith('/provider-account-spend-budget'));
+  await panel.getByRole('button', { name: '保存估算预算' }).click();
+  expect((await patch).postDataJSON().providers).toEqual([{ provider_id: 'zhipu', daily_cny: 5, monthly_cny: 10 }]);
+});
+
 test('Provider budget dropdown uses runtime IDs and retains unavailable saved entries', async ({ page }, testInfo) => {
   const state = await installSettingsRecoveryHarness(page);
   const fixture = cnyBudgetFixture('legacy');
