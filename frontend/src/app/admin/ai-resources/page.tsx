@@ -114,6 +114,7 @@ type ProviderConnectionTestResponse = ProviderConnectionTestResult & {
 function supplierCategory(connection: Connection): SupplierCategory {
   if (
     connection.metadata?.managed_surface === 'site_knowledge_vector_profile' ||
+    connection.kind === 'managed_agent_account' ||
     connection.kind === 'web_search_provider' ||
     connection.kind === 'image_source_provider' ||
     connection.kind === 'embedding_provider' ||

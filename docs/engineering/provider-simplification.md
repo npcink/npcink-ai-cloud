@@ -4,6 +4,12 @@ Status: current
 Owner: Cloud provider configuration
 Authority: self; referenced by `AGENTS.md`.
 
+### 2026-12-31｜托管 Agent 账户配置（独立候选）
+
+基线 `53f084d5`。119 开发库只读检查没有智谱连接或相应预算。将账户配置与尚未合并的执行候选分开：外部能力顶层「托管 Agent」复用 `/admin/external-services?category=agent`、原供应商 API 和加密存储。固定一个 `zhipu` 账户和地址，不注册模型、运行路由、健康探测或计费。只允许开发或测试存储，生产拒绝；开发登录会话显示入口，开发连接目录提供固定地址。保存凭据不验证有效性，也不授权调用。预算在原服务设置页单独填写。
+
+本地合成账户创建、启用、清除停用各一次，API 不回显密钥，预算读写同一 ID；未生成预算预占。错误类型、地址、别名、角色和能力等拒绝。未发供应商请求，未部署。回退先停用账户，退回入口基线，保留已有预算和记录。执行候选后续整合须复用本账户，不重复注册。
+
 ### 2026-12-30｜托管智能体签名 HTTP 证据（仅测试候选）
 
 这份变更只保存联合测试，不启用供应商或路由。原候选基线 Cloud `b89b4cb9`、Addon `a3b5b23`、Toolbox `d7b3fabb` 含各仓未提交差异，Toolkit `a66114f`。复用 P7.3–P7.7 的隔离执行和 120 项定向结果，不把旧结果计作本分支通过。仅在含 Cloud 托管运行时、`test_managed_agent`、`test_managed_agent_account`、`test_zhipu_managed` 测试依赖及插件候选的检出中，把 `PILOT_ADDON`、`PILOT_TOOLBOX`、`PILOT_TOOLKIT` 指向可信本机目录，运行 `python -m pytest -q tests/api/test_managed_agent_shared.py -k loopback`。缺省不执行跨仓测试，显式启用但缺依赖应失败。

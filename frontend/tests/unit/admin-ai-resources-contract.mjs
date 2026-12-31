@@ -37,6 +37,7 @@ const runtimeProfilesNavIndex = layoutSource.indexOf("href: '/admin/runtime-prof
 const configurationGroupIndex = layoutSource.indexOf('admin.nav_group_configuration');
 const aiResourcesTabIndex = externalCapabilityTabsSource.indexOf("href: '/admin/ai-resources'");
 
+assert.match(externalCapabilityTabsSource, /href: '\/admin\/external-services\?category=agent'/);
 assert.ok(aiResourcesNavIndex >= 0, 'Model suppliers must have a primary admin navigation entry');
 assert.ok(aiResourcesTabIndex >= 0, 'Model suppliers must lead the external capability tabs');
 assert.ok(externalServicesNavIndex > aiResourcesTabIndex, 'Search and images must follow model suppliers');
@@ -232,7 +233,7 @@ assert.match(externalServicesSource, /data-external-service-id=\{option\.id\}/);
 assert.match(externalServicesSource, /AdminDataTableFrame[\s\S]*dataUi="external-service-directory"/);
 assert.match(
   externalServicesSource,
-  /<BackofficePageHeader[\s\S]*secondaryAction=\{<Link href="\/admin\/troubleshooting"[\s\S]*summaryItems=\{\[/,
+  /<BackofficePageHeader[\s\S]*secondaryAction=\{<Link href="\/admin\/troubleshooting"[\s\S]*summaryItems=\{category === 'agent' \? \[[\s\S]*?Development only[\s\S]*?\] : \[[\s\S]*?Connection tests passed/,
   'External services must keep diagnostics and status in a compact operational header'
 );
 assert.match(externalServicesSource, /AdminWorkbenchDialog[\s\S]*width="compact"/);
@@ -246,7 +247,7 @@ assert.doesNotMatch(externalServicesSource, /AdminSettingsDisclosure/);
 assert.match(externalServicesSource, /Clear credential and disable/);
 assert.match(externalServicesSource, /Clear and disable/);
 assert.match(externalServicesSource, /\/api\/admin\/provider-connections/);
-assert.match(externalServicesSource, /metadata: existing\?\.metadata \?\? \{ ui_source: 'external_services', service_role: option\.role \}/);
+assert.match(externalServicesSource, /metadata: option\.category === 'agent' \? \{\} : existing\?\.metadata \?\? \{ ui_source: 'external_services', service_role: option\.role \}/);
 assert.doesNotMatch(externalServicesSource, /priority|channel_note|Add capability supplier|Delete supplier/);
 
 assert.match(vectorSettingsSource, /admin\.vector_settings\.configuration_table/);
