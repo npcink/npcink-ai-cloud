@@ -1,5 +1,11 @@
 # Runtime 简化决策与维护入口
 
+### 生产原生向量装配（开发候选）
+
+基线 `53f084d5` 已含 #1676，但生产 Compose 仍默认 `postgres_json`。本候选统一三个服务的代码默认值为 `zilliz_cloud`。开发用 Docker Milvus 的独立挂载和 FLAT；生产只读已激活的加密绑定，使用预建 Zilliz 集合。只共享检索、更新、撤回与修复逻辑，不共享凭据、集合、授权或业务数据。通用 SQL 检索仅保留显式开发及测试兼容；不自动降级。详见[归档与切换条件](native-media-milvus.md)。
+
+文章首次写入在模型调用前只读检查，SQL 发布事务内重新校验后才登记空站就绪。媒体不再按环境绕过投影或用 SQL 向量排序；SQL 内容与 `embedding_json` 仍是发布、撤回、复核和修复依据。`delivery_state` 是静态投递状态，未激活或有待修复项时暂停；它不证明网络可用。`article_delivery.enabled` 保留原绑定语义，暂停付费不撤销免费撤回或在途回执。
+
 ### 2026-12-30：开发 Milvus、生产 Zilliz，一次性退役 PostgreSQL 向量召回
 
 本节记录候选实现，不代表主线或已部署环境已切换。本项目处于内部开发阶段，没有真实用户迁移负担，决定一次性完成向量召回切换：开发环境使用 Docker Milvus（通过现有 `zilliz_cloud`/PyMilvus 后端连接），生产环境使用 Zilliz Cloud。不得保留自动回退、长期双写或隐式降级。

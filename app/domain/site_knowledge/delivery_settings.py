@@ -19,12 +19,13 @@ from app.adapters.repositories.commercial_service_audit_repository import (
 )
 from app.core.config import Settings
 from app.core.db import begin_sqlite_write, get_session
-from app.core.models import ProviderConnection, ServiceSetting
+from app.core.models import ProviderConnection, ServiceSetting, Site
 from app.domain.commercial.audit_context import ServiceAuditContext
 from app.domain.runtime.provider_budget import (
     SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
     ProviderBudgetService,
 )
+from app.domain.site_knowledge import article_projection, media_projection, native_zilliz
 from app.domain.site_knowledge.article_embedding import (
     NEW_ARTICLE_POLICY,
     ArticleEmbeddingGrant,
@@ -162,9 +163,13 @@ def site_delivery_state(
     if not reader and not media:
         return state
     account, blocked, _ = _source(db, settings, False)
+    active = not blocked and native_zilliz.activated(db)
     if reader:
+        index = db.get(Site, reader.read_index) if reader.read_index else None
         ready = (
-            not blocked
+            active
+            and index is not None
+            and (index.metadata_json or {}).get(article_projection.PENDING, []) == []
             and reader.incremental
             and reader.price_revision
             and reader.account_revision == account
@@ -173,9 +178,10 @@ def site_delivery_state(
     if media:
         row = db.get(ServiceSetting, media_index_id(site_id))
         ready_media = (
-            not blocked
+            active
             and media["enabled"]
             and row
+            and (row.metadata_json or {}).get(media_projection.STATE, "ready") == "ready"
             and row.config_json
             and row.config_json.get("account_revision") == account
         )

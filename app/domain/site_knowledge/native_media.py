@@ -120,7 +120,7 @@ def _media_policy(session: Session) -> dict[str, Any] | None:
         return None
     cfg = row.config_json
     if not (cfg.get("deployment") == "production" and cfg.get("incremental") is True
-            and cfg.get("retrieval") in ("postgres_json", "milvus")
+            and cfg.get("retrieval") == "milvus"
             and cfg.get("probe") == "vl8b-pixels-4096.v1"
             and all(isinstance(cfg.get(k), str) and cfg[k].strip()
                     for k in ("account_revision", "revision"))
@@ -177,7 +177,9 @@ def _deployed(session: Session, settings: Settings, cfg: dict[str, Any], action:
     if action == "withdraw":
         return
     policy = _media_policy(session)
-    _require(policy and policy["account_revision"] == cfg.get("account_revision"))
+    _require(settings.site_knowledge_vector_backend == "zilliz_cloud"
+             and policy
+             and policy["account_revision"] == cfg.get("account_revision"))
     assert policy
     if action == "search":
         _require(cfg.get("native_search") is True and policy.get("native_search") is True)
@@ -205,7 +207,8 @@ def delivery_status(
         raise RuntimeErrorBase(503, "site_knowledge.index_not_ready", "Invalid image generation")
     assert isinstance(items, dict)
     policy = _media_policy(session)
-    enabled = bool(row.enabled and row.status == "ready" and policy
+    enabled = bool(settings.site_knowledge_vector_backend == "zilliz_cloud"
+                   and row.enabled and row.status == "ready" and policy
                    and policy["account_revision"] == cfg.get("account_revision")
                    and cfg.get("probe") == policy["probe"]
                    and not settings.commercial_emergency_stop)
@@ -405,6 +408,10 @@ def execute_media(
         _require(_matches(run, policy))
         if managed and sync:
             _require(generation == cfg["generation"])
+        replacement = None
+        # Compare the old generation before replacing a digest or incurring a charge.
+        projection = media_projection.ready(session, settings, index, cfg["items"])
+        if managed and sync:
             key = str(attachment_id)
             if cfg["items"].get(key) != digest:
                 # Only after loading this site's immutable artifact and matching its digest.
@@ -413,6 +420,10 @@ def execute_media(
                 assert grant and grant.config_json
                 _require(key in cfg["items"] or len(cfg["items"]) <
                          settings.site_knowledge_max_indexed_documents_per_site)
+                if key in cfg["items"]:
+                    # The old SQL row disappears with the claim. A failed or interrupted
+                    # replacement must not leave the old vector marked ready.
+                    replacement = media_projection.mark_pending(grant, {attachment_id})
                 updated = host_revision(grant.config_json, {**cfg["items"], key: digest})
                 updated["incremental_items"] = sorted(updated["items"])
                 grant.config_json = updated
@@ -423,9 +434,6 @@ def execute_media(
                     site_id=index.site_id, source_type="media", source_id=attachment_id
                 )
         _require(not sync or cfg["items"].get(str(attachment_id)) == digest)
-        projection = None if managed else media_projection.ready(
-            session, settings, index, cfg["items"]
-        )
         if managed:
             candidates = media_projection.published_pixels(
                 session, index, cfg["items"], [attachment_id] if sync else None
@@ -579,13 +587,20 @@ def execute_media(
                     )
                 ],
             )
-            media_projection.commit_changes(session, settings, index, {attachment_id})
+            media_projection.commit_changes(
+                session, settings, index, {attachment_id}, replacement=replacement
+            )
             return [attachment_id]
         retrieval_started = perf_counter()
-        ids = (
-            media_projection.search_sql(session, index, cfg["items"], vector)
-            if projection is None
-            else media_projection.search(session, projection, index, cfg["items"], vector, center)
+        visible = None
+        if managed:
+            # Recheck publication after the provider round trip, not just chunk existence.
+            visible = {aid for aid, _ in media_projection.published_pixels(
+                session, index, current["items"]
+            )}
+            projection = media_projection.ready(session, settings, index, current["items"])
+        ids = media_projection.search(
+            session, projection, index, current["items"], vector, center, published=visible
         )
         _log_media_search_timing(
             settings,

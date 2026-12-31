@@ -1871,3 +1871,89 @@ def test_auto_article_policy_stop_blocks_paid_worker_but_not_removal(pilot):
     remove["input"].update(documents=[], withdrawn_post_ids=remove["input"]["post_ids"])
     assert send("withdraw", remove) == 200
     assert not sent
+
+
+@pytest.mark.parametrize("mode", ["empty", "withdraw_first", "remote_rows", "inactive", "pending"])
+def test_production_article_first_worker(pilot, monkeypatch, mode):
+    from app.adapters.providers.registry import resolve_execution_provider_adapters
+    from app.core.models import Site
+    from app.domain.site_knowledge import article_projection as az
+    from app.domain.site_knowledge.article_embedding import configured_reader, reader_key
+
+    url, settings, queue, client, _, sent = pilot
+    _bind(pilot)
+    settings.environment = "production"
+    settings.site_knowledge_vector_backend = "zilliz_cloud"
+    with get_session(url) as db:
+        row = db.get(ServiceSetting, reader_key("site_alpha"))
+        row.config_json = dict(row.config_json, deployment="production", retrieval="milvus")
+        index = db.get(Site, "site_beta")
+        if mode == "pending":
+            index.metadata_json = {**index.metadata_json, az.PENDING: [123]}
+        db.commit()
+    writes = []
+    queries = []
+
+    class Store:
+        collection = az.COLLECTION
+
+        @property
+        def client(self):
+            return self
+
+        def query(self, **kwargs):
+            queries.append(kwargs)
+            return [{"site_id": "site_beta"}] if mode == "remote_rows" else []
+
+        def close(self):
+            pass
+
+        def upsert_chunks(self, *, site_id, chunks):
+            writes.append((site_id, chunks[0]["post_id"]))
+
+        def delete_source_index(self, site, kind, post):
+            writes.append((site, kind, post))
+
+    if mode != "inactive":
+        monkeypatch.setattr(az, "_backend", lambda _: Store())
+    worker = RuntimeService(url, settings=settings, runtime_queue=queue,
+                            providers=resolve_execution_provider_adapters(settings),
+                            article_embedding_grant=configured_reader(url, "site_alpha"))
+    rev = 1
+    if mode == "withdraw_first":
+        early = _change()
+        early["input"].pop("operation_source")
+        early["input"].update(documents=[], withdrawn_post_ids=[123])
+        assert _execute(client, early, idempotency_key="early")["status_code"] == 200
+        assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+        assert writes == [("site_beta", "post", 123)] and not sent
+        writes.clear()
+        rev += 1
+    assert _execute(client, _change(revision=rev), idempotency_key="first")["status_code"] == 200
+    result = worker.process_next_queued_run(timeout_seconds=0)
+    if mode in {"empty", "withdraw_first", "remote_rows"}:
+        assert queries == [
+            dict(
+                collection_name=az.COLLECTION,
+                filter='site_id == "site_beta"',
+                output_fields=["site_id"],
+                limit=1,
+                consistency_level="Strong",
+            )
+        ] * (1 if mode == "remote_rows" else 2)
+    else:
+        assert not queries
+    if mode not in {"empty", "withdraw_first"}:
+        assert result["status"] == "failed" and not sent and not writes
+        with get_session(url) as db:
+            assert not db.query(ProviderBudgetClaim).count()
+            assert not db.query(ProviderCallRecord).count()
+        return
+    assert result["status"] == "succeeded" and len(sent) == 1
+    assert writes == [("site_beta", 123)]
+    remove = _change(revision=rev + 1)
+    remove["input"].pop("operation_source")
+    remove["input"].update(documents=[], withdrawn_post_ids=[123])
+    assert _execute(client, remove, idempotency_key="remove")["status_code"] == 200
+    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+    assert writes[-1] == ("site_beta", "post", 123) and len(sent) == 1

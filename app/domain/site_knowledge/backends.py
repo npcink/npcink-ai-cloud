@@ -410,10 +410,18 @@ class ZillizCloudSiteKnowledgeBackend:
 def native_backend(
     settings: Settings, secret: Path, user: str, collection: str
 ) -> ZillizCloudSiteKnowledgeBackend:
-    """Use only the scoped development mount, never a draft or production credential."""
+    """Use only scoped credentials; never a draft or the generic client token."""
     unavailable = SiteKnowledgeBackendError(
         "site_knowledge.index_not_ready", "Native projection unavailable"
     )
+    if settings.environment == "production":
+        from app.domain.site_knowledge.native_zilliz import active_settings
+
+        try:
+            scoped = active_settings(settings, user, collection)
+            return ZillizCloudSiteKnowledgeBackend(scoped)
+        except Exception:
+            raise unavailable from None
     if settings.environment not in ("development", "test"):
         raise unavailable
     try:

@@ -232,7 +232,7 @@ def _article_policy(session: Session) -> dict | None:
         return None
     cfg = row.config_json
     if not (cfg.get("deployment") == "production" and cfg.get("incremental") is True
-            and cfg.get("retrieval") in ("postgres_json", "milvus")
+            and cfg.get("retrieval") == "milvus"
             and cfg.get("probe_revision") == VL_PROBE_REVISION
             and all(isinstance(cfg.get(k), str) and cfg[k].strip()
                     for k in ("account_revision", "price_revision"))

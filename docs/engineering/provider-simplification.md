@@ -4,6 +4,8 @@ Status: current
 Owner: Cloud provider configuration
 Authority: self; referenced by `AGENTS.md`.
 
+**生产向量连接（候选）**：`app.ops.native_zilliz` 复用 `native_zilliz_production_v1`，不是模型供应商或 Admin 草稿。`stage` 加密保存同目标两份不同凭据，`verify` 只检元数据，二者均不启用。获准后 `activate` 锁定同一行，复核两种身份及预置集合后原子启用；`deactivate` 只停止新客户端，不撤回在途请求。轮换须先停用，禁止借轮换换库。运行时只解密固定用途对应的凭据，不使用环境令牌或开发挂载。无新增模型配置、报价或账本。权限与数据核验见[向量切换记录](native-media-milvus.md)。
+
 ### 2026-12-30｜托管智能体签名 HTTP 证据（仅测试候选）
 
 这份变更只保存联合测试，不启用供应商或路由。原候选基线 Cloud `b89b4cb9`、Addon `a3b5b23`、Toolbox `d7b3fabb` 含各仓未提交差异，Toolkit `a66114f`。复用 P7.3–P7.7 的隔离执行和 120 项定向结果，不把旧结果计作本分支通过。仅在含 Cloud 托管运行时、`test_managed_agent`、`test_managed_agent_account`、`test_zhipu_managed` 测试依赖及插件候选的检出中，把 `PILOT_ADDON`、`PILOT_TOOLBOX`、`PILOT_TOOLKIT` 指向可信本机目录，运行 `python -m pytest -q tests/api/test_managed_agent_shared.py -k loopback`。缺省不执行跨仓测试，显式启用但缺依赖应失败。

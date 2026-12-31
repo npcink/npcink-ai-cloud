@@ -158,3 +158,46 @@ def test_no_implicit_or_rebound_credentials(managed):
     with pytest.raises(SiteKnowledgeBackendError):
         ops.stage(settings, **TARGET, **TOKENS)
     assert not calls
+
+
+def test_explicit_activation_and_scoped_runtime(managed, monkeypatch):
+    from app.domain.site_knowledge import article_projection, media_projection
+    from app.domain.site_knowledge.backends import native_backend
+
+    settings, client, calls = managed
+    settings.site_knowledge_vector_backend = "zilliz_cloud"
+    ops.stage(settings, **TARGET, **TOKENS)
+    ops.verify(settings, **TARGET, scope="article")
+    calls.clear()
+    with pytest.raises(SiteKnowledgeBackendError):
+        article_projection._backend(settings)
+    assert not calls
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            client, "has_collection", lambda self, name: name == ops.COLLECTIONS["article"]
+        )
+        with pytest.raises(SiteKnowledgeBackendError):
+            ops.activate(settings, **TARGET)
+    assert [c["token"] for c in calls if isinstance(c, dict)] == list(TOKENS.values())
+    with get_session(settings.database_url) as db:
+        row = db.get(ServiceSetting, ops.SETTING)
+        assert not row.enabled and row.status == "staged"
+    ops.activate(settings, **TARGET)
+    calls.clear()
+    with pytest.raises(SiteKnowledgeBackendError):
+        native_backend(
+            settings, article_projection.SECRET, "media_runtime", article_projection.COLLECTION
+        )
+    assert not calls
+    for scope, module in (("article", article_projection), ("media", media_projection)):
+        backend = module._backend(settings)
+        assert backend.collection == ops.COLLECTIONS[scope]
+        assert calls[0]["token"] == TOKENS[scope + "_token"]
+        backend.client.close()
+        calls.clear()
+    ops.deactivate(settings, **TARGET)
+    with pytest.raises(SiteKnowledgeBackendError):
+        article_projection._backend(settings)
+    with pytest.raises(SiteKnowledgeBackendError):
+        ops.stage(settings, **dict(TARGET, database="other"), **TOKENS)
+    assert not calls

@@ -293,3 +293,10 @@ def test_production_allows_empty_provider_credential_env() -> None:
     )
     assert settings.openai_api_key in {None, ""}
     assert settings.anthropic_api_key in {None, ""}
+
+
+def test_production_native_vector_boot_has_no_generic_token() -> None:
+    payload = _production_settings_payload(site_knowledge_vector_backend="zilliz_cloud")
+    assert not Settings(**payload).site_knowledge_zilliz_token
+    with pytest.raises(ValidationError):
+        Settings(**payload, site_knowledge_zilliz_token="not-a-runtime-credential")

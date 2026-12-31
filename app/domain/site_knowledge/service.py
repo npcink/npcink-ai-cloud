@@ -829,6 +829,14 @@ class SiteKnowledgeService:
                 raise SiteKnowledgeBackendError(
                     "site_knowledge.refresh_incomplete", "incomplete remote refresh"
                 )
+            if article_change and self.settings.environment == "production":
+                article_projection.prepare_write(
+                    self.repository.session,
+                    self.settings,
+                    source_site,
+                    self._publication_binding(),
+                    publish=False,
+                )
             self._embed_remote_refresh(site_id, source_site, run_id, pending)
             self._publish_remote_refresh(site_id, pending)
         if article_change and self.budget_run is not None:
@@ -1222,7 +1230,8 @@ class SiteKnowledgeService:
                     self.repository.session, projection, index_site, query_embedding,
                     query, _article_terms(query), current_post_id,
                 )
-            elif (self.settings.site_knowledge_vector_backend == "postgres_json"
+            elif (self.settings.environment in {"development", "test"}
+                  and self.settings.site_knowledge_vector_backend == "postgres_json"
                   and (not native_articles or self.settings.environment == "test")):
                 chunks = self.repository.list_search_chunks(
                     site_id=index_site,
@@ -1563,6 +1572,10 @@ class SiteKnowledgeService:
         self._require_sql_authority()
         self._require_embedding_pricing()
         source = run.site_id
+        if self.article_index and self.settings.environment == "production":
+            article_projection.prepare_write(
+                session, self.settings, source, self._publication_binding(), publish=True
+            )
         before_docs, before_chunks = self.repository.site_storage(source, lock=True)
         for document in pending:
             # A WordPress ID has one current type. Replace its old root only at

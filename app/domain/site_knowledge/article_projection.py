@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session, defer
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.core.config import Settings
-from app.core.models import RunRecord, Site
+from app.core.models import RunRecord, Site, SiteKnowledgeDocument
 from app.core.models import SiteKnowledgeChunk as Chunk
 from app.domain.runtime.errors import RuntimeErrorBase
 from app.domain.site_knowledge.article_embedding import ARTICLE_SPACE, _configured_reader
@@ -72,6 +72,59 @@ def _scope(session: Session, source: str, binding: dict[str, str], *, lock: bool
     return site
 
 
+def _authorized_write(
+    session: Session, settings: Settings, source: str, binding: dict[str, str]
+) -> None:
+    reader = _configured_reader(session, source)
+    if (
+        settings.commercial_emergency_stop
+        or settings.site_knowledge_vector_backend != "zilliz_cloud"
+        or not reader
+        or not reader.available_in("production")
+        or reader.binding != binding
+        or not reader.quote(session, source, sync=True)
+    ):
+        raise _invalid()
+
+
+def prepare_write(
+    session: Session, settings: Settings, source: str, binding: dict[str, str], *, publish: bool
+) -> None:
+    """Probe before dispatch; persist readiness only in the SQL publication transaction."""
+    if settings.environment != "production":
+        raise _invalid()
+    site = _scope(session, source, binding, lock=True)
+    _authorized_write(session, settings, source, binding)
+    meta = site.metadata_json or {}
+    if "milvus_manifest" in meta or PENDING in meta:
+        ready(session, settings, source, binding).client.close()
+        return
+    for model in (SiteKnowledgeDocument, Chunk):
+        if (
+            session.scalar(select(model.id).where(model.site_id == site.site_id).limit(1))
+            is not None
+        ):
+            raise _invalid()
+    backend = _backend(settings)
+    try:
+        rows = backend.client.query(
+            collection_name=backend.collection,
+            filter=f'site_id == "{_escape_expr_string(site.site_id)}"',
+            output_fields=["site_id"],
+            limit=1,
+            consistency_level="Strong",
+        )
+    except Exception:
+        raise _invalid() from None
+    finally:
+        backend.client.close()
+    if not isinstance(rows, list) or rows:
+        raise _invalid()
+    if publish:
+        site.metadata_json = {**meta, "milvus_manifest": binding["manifest"], PENDING: []}
+        session.flush()
+
+
 def reconcile(
     session: Session, settings: Settings, source: str, binding: dict[str, str], post: int
 ) -> None:
@@ -90,6 +143,14 @@ def reconcile(
             .order_by(Chunk.chunk_index)
         )
     )
+    if settings.environment == "production":
+        meta = site.metadata_json or {}
+        if binding.get("deployment") != "production" or post not in meta.get(PENDING, []):
+            raise _invalid()
+        if rows:
+            if meta.get("milvus_manifest") != binding["manifest"]:
+                raise _invalid()
+            _authorized_write(session, settings, source, binding)
     chunks = []
     for i, row in enumerate(rows):
         vector = row.embedding_json
@@ -125,6 +186,9 @@ def reconcile(
         backend.delete_source_index(site.site_id, "post", post)
     meta = dict(site.metadata_json or {})
     meta[PENDING] = [p for p in meta.get(PENDING, []) if p != post]
+    if settings.environment == "production" and not meta[PENDING] and "milvus_manifest" not in meta:
+        # A withdrawal before the first publication proves neither import nor readiness.
+        del meta[PENDING]
     site.metadata_json = meta
     session.flush()
 
@@ -184,6 +248,8 @@ def search_binding(run: RunRecord | None, *, native: bool) -> dict[str, str] | N
 def ready(
     session: Session, settings: Settings, source: str, binding: dict[str, str]
 ) -> ZillizCloudSiteKnowledgeBackend:
+    if settings.environment == "production" and binding.get("deployment") != "production":
+        raise _invalid()
     site = _scope(session, source, binding)
     # A successful incremental write is not proof of a verified initial import.
     meta = site.metadata_json or {}

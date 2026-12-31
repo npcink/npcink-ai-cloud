@@ -16,7 +16,7 @@ PATH = "/internal/admin/v1/site-knowledge-vector-profile"
 
 
 @pytest.mark.parametrize("existing", [False, True])
-def test_delivery_policy(tmp_path, existing):
+def test_delivery_policy(tmp_path, existing, monkeypatch):
     db, client = portal._build_client(tmp_path)
     account = register(client, "policy@example.com")
     settings = client.app.state.services.settings
@@ -64,6 +64,9 @@ def test_delivery_policy(tmp_path, existing):
     settings.environment = "production"
     settings.browser_origin_allowlist = "https://cloud.example.com"
     client.headers.update({"origin": "https://cloud.example.com"})
+    settings.site_knowledge_vector_backend = "postgres_json"
+    assert read()["blocked"] == "environment"
+    settings.site_knowledge_vector_backend = "zilliz_cloud"
     assert read()["blocked"] == "provider"
     with get_session(db) as session:
         session.add(
@@ -131,6 +134,9 @@ def test_delivery_policy(tmp_path, existing):
                 site_id=site, input_payload={"include_coverage": True}
             )
 
+    if not existing:
+        assert status()["delivery_state"] == dict(article="paused", media="paused")
+    monkeypatch.setattr("app.domain.site_knowledge.native_zilliz.activated", lambda db: True)
     expected = "unbound" if existing else "ready"
     assert status()["delivery_state"] == dict(article=expected, media=expected)
     with get_session(db) as session:

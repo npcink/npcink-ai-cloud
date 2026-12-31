@@ -31,7 +31,11 @@ class Flat:
             self.rows[row["source_id"]] = row
 
     def query(self, *, collection_name, filter, consistency_level, output_fields, limit):
-        assert collection_name == mp.COLLECTION and consistency_level == "Strong" and limit == 101
+        assert collection_name == mp.COLLECTION and consistency_level == "Strong"
+        if limit == 1:
+            assert filter == f'site_id == "{self.site}"' and output_fields == ["site_id"]
+            return [{"site_id": self.site}] if self.rows else []
+        assert limit == 101
         base, *ranges = filter.split(" and source_id ")
         assert base == (
             f'site_id == "{self.site}" and source_type == "media" '

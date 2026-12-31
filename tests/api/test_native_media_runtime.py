@@ -29,6 +29,7 @@ def media(tmp_path, monkeypatch):
         tmp_path, settings_overrides={"artifact_store_root": str(root)}
     )
     sent, options = seed_media(url, settings, monkeypatch)
+    monkeypatch.setattr("app.domain.site_knowledge.native_zilliz.activated", lambda db: True)
     stored = LocalVolumeArtifactStore(root).put(BytesIO(JPEG), max_bytes=1024 * 1024)
     with get_session(url) as db:
         db.add(
@@ -490,7 +491,7 @@ def _customer_media(media, *, search=True):
         db.flush()
         db.add(ServiceSetting(
             setting_id=NEW_MEDIA_POLICY, setting_kind=NEW_MEDIA_POLICY, status="ready",
-            config_json=dict(policy, deployment="production", retrieval="postgres_json",
+            config_json=dict(policy, deployment="production", retrieval="milvus",
                              incremental=True, native_search=search),
         ))
         db.flush()
@@ -512,7 +513,8 @@ def test_customer_media_lifecycle(media):
     from app.domain.site_knowledge.native_media import NEW_MEDIA_POLICY
 
     _customer_media(media)
-    client, url, sent, _ = media
+    client, url, sent, options = media
+    flat = options["flat"]
     state = _media_state(client, "empty")
     assert state["enabled"]
     assert state["items"] == [dict(attachment_id=7, sha256=None, indexed=False)]
@@ -525,6 +527,7 @@ def test_customer_media_lifecycle(media):
     assert _media_state(client, "not-pinned") == state
     result = _execute(client, request, idempotency_key="customer-add")
     assert result["json"]["data"]["status"] == "succeeded", result
+    assert flat.rows[7]["content_hash"] == DIGEST
     current = _media_state(client, "current")
     assert current["generation"] != state["generation"]
     assert current["items"] == [dict(attachment_id=7, sha256=DIGEST, indexed=True)]
@@ -534,6 +537,7 @@ def test_customer_media_lifecycle(media):
     assert same["json"]["data"]["status"] == "succeeded" and len(sent) == 1
     search = _execute(client, body("search"), idempotency_key="find")
     assert search["json"]["data"]["result"]["results"] == [dict(attachment_id=7, sha256=DIGEST)]
+    assert len(flat.calls) == 1
     with get_session(url) as db:
         db.get(ServiceSetting, NEW_MEDIA_POLICY).enabled = False
         db.commit()
@@ -543,6 +547,7 @@ def test_customer_media_lifecycle(media):
     withdraw["input"]["generation"] = current["generation"]
     removed = _execute(client, withdraw, idempotency_key="remove")
     assert removed["json"]["data"]["status"] == "succeeded"
+    assert not flat.rows
     assert not _media_state(client, "gone")["items"][0]["indexed"]
     assert len(sent) == 2
     with get_session(url) as db:
@@ -664,3 +669,44 @@ def test_customer_status_lost_budget_blocks_new_image_without_losing_generation(
         db.commit()
     assert _media_state(client, "budget-restored") == initial
     assert not sent
+
+
+def test_customer_projection_repair_does_not_rebill(media, monkeypatch):
+    from app.adapters.providers.base import ProviderExecutionError
+    from app.domain.site_knowledge import media_projection as mp
+
+    _customer_media(media)
+    client, url, sent, options = media
+    flat = options["flat"]
+    settings = client.app.state.services.settings
+    change = body("index")
+    change["input"]["generation"] = _media_state(client, "before")["generation"]
+
+    def offline(**kwargs):
+        raise OSError("offline")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(flat, "upsert", offline)
+        result = _execute(client, change, idempotency_key="interrupt")
+        assert result["json"]["data"]["status"] == "succeeded"  # SQL receipt only
+    assert len(sent) == 1 and not flat.rows
+    with get_session(url) as db:
+        grant = db.get(ServiceSetting, INDEX)
+        token = grant.metadata_json[mp.STATE]
+        generation = grant.config_json["generation"]
+        claims = db.query(ProviderBudgetClaim).count()
+        assert token != "ready" and claims
+    search = _execute(client, body("search"), idempotency_key="blocked")
+    assert search["json"]["data"]["status"] == "failed" and len(sent) == 1
+    repair = dict(generation=generation, token=token, attachment=7)
+    for override in (dict(token="f" * 32), dict(generation="stale"), dict(attachment=8)):
+        with pytest.raises(ProviderExecutionError):
+            mp.repair_attachment(settings, SITE, **dict(repair, **override))
+        assert not flat.rows
+    mp.repair_attachment(settings, SITE, **repair)
+    assert flat.rows[7]["content_hash"] == DIGEST
+    with pytest.raises(ProviderExecutionError):
+        mp.repair_attachment(settings, SITE, **repair)
+    with get_session(url) as db:
+        assert db.get(ServiceSetting, INDEX).metadata_json[mp.STATE] == "ready"
+        assert len(sent) == 1 and db.query(ProviderBudgetClaim).count() == claims

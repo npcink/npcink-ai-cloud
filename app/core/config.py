@@ -590,9 +590,13 @@ class Settings(BaseSettings):
         self.site_knowledge_vector_metric_type = metric_type
         if self.site_knowledge_rerank_provider != "disabled":
             raise ValueError("site_knowledge_rerank_provider is managed by provider connections")
-        if site_knowledge_backend == "zilliz_cloud" and (
-            "site_knowledge_vector_backend" in self.model_fields_set
-            or self.environment == "production"
+        # Production native credentials live exclusively in encrypted ServiceSetting.
+        # The generic client still requires a complete configuration at construction.
+        if (
+            site_knowledge_backend == "zilliz_cloud"
+            and self.environment != "production"
+            and (self.site_knowledge_zilliz_uri or self.site_knowledge_zilliz_token
+                 or not str(self.site_knowledge_zilliz_collection or "").strip())
         ):
             if not str(self.site_knowledge_zilliz_uri or "").strip():
                 raise ValueError(

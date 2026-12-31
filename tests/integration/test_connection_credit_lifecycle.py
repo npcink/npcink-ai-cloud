@@ -283,7 +283,9 @@ def test_concurrent_exchanges_last_bonus(
     ) == [300, 800]
 
 
-@pytest.mark.parametrize("mode", ["ready", "absent", "wrong_provider", "disabled", "test"])
+@pytest.mark.parametrize(
+    "mode", ["ready", "absent", "wrong_provider", "disabled", "test", "legacy", "sql"]
+)
 def test_addon_exchange_creates_only_authorized_empty_index(tmp_path, mode):
     from app.adapters.repositories.commercial_site_queries import CommercialSiteQueries
     from app.core.models import ProviderConnection, ServiceSetting, Site, SiteApiKey
@@ -299,6 +301,7 @@ def test_addon_exchange_creates_only_authorized_empty_index(tmp_path, mode):
     db, client = portal._build_client(tmp_path)
     account = register(client, "binding@example.com")
     settings = client.app.state.services.settings
+    settings.site_knowledge_vector_backend = "postgres_json" if mode == "sql" else "zilliz_cloud"
     if mode != "test":
         settings.environment = "production"
         settings.browser_origin_allowlist = "https://cloud.example.com"
@@ -317,7 +320,8 @@ def test_addon_exchange_creates_only_authorized_empty_index(tmp_path, mode):
                 setting_id=NEW_ARTICLE_POLICY, setting_kind=NEW_ARTICLE_POLICY,
                 status="ready", enabled=mode != "disabled",
                 config_json=dict(
-                    deployment="production", retrieval="postgres_json", incremental=True,
+                    deployment="production", incremental=True,
+                    retrieval="postgres_json" if mode == "legacy" else "milvus",
                     account_revision=("wrong" if mode == "wrong_provider"
                                       else account_revision(provider)),
                     probe_revision=VL_PROBE_REVISION, price_revision="fixture", price_input=0.7,
@@ -327,7 +331,8 @@ def test_addon_exchange_creates_only_authorized_empty_index(tmp_path, mode):
                 setting_id=NEW_MEDIA_POLICY, setting_kind=NEW_MEDIA_POLICY,
                 status="ready", enabled=mode != "disabled",
                 config_json=dict(
-                    deployment="production", retrieval="postgres_json", incremental=True,
+                    deployment="production", incremental=True,
+                    retrieval="postgres_json" if mode == "legacy" else "milvus",
                     account_revision=("wrong" if mode == "wrong_provider"
                                       else account_revision(provider)),
                     probe="vl8b-pixels-4096.v1", revision="fixture", image_price=1, query_price=1,

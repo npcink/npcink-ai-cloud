@@ -43,7 +43,7 @@ raw_provider_settings = {
 expected_raw_defaults = {
     "image_source_provider": "disabled",
     "site_knowledge_embedding_provider": "deterministic",
-    "site_knowledge_vector_backend": "postgres_json",
+    "site_knowledge_vector_backend": "zilliz_cloud",
 }
 unexpected_raw_settings = {
     key: value
