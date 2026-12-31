@@ -787,6 +787,12 @@ def test_article_segment_reuse(pilot, monkeypatch, projection):
 @pytest.mark.parametrize("projection", [False, True])
 @pytest.mark.parametrize("limit", [None, "documents", "chunks"])
 def test_page_and_post_use_one_wordpress_identity(pilot, monkeypatch, projection, limit):
+    if projection:
+        monkeypatch.setattr(pilot[1], "site_knowledge_vector_backend", "zilliz_cloud")
+        monkeypatch.setattr(
+            "app.domain.site_knowledge.service.build_vector_backend",
+            lambda _: pytest.fail("reference must not borrow a generic backend"),
+        )
     if limit:
         url, settings, *rest = pilot
         settings = settings.model_copy(update={f"site_knowledge_max_indexed_{limit}_per_site": 1})
@@ -798,8 +804,25 @@ def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False, pages=Fal
     from app.domain.site_knowledge import article_projection as az
 
     projected = {}
+    projected_pages = {}
+    searches = []
 
     class Store:
+        collection = az.COLLECTION
+
+        @property
+        def client(self):
+            return self
+
+        def search(self, **kwargs):
+            assert kwargs["consistency_level"] == "Strong"
+            assert 'source_type == "page"' in kwargs["filter"]
+            searches.append(kwargs["filter"])
+            return [[dict(distance=1.0, entity=dict(
+                site_id="site_beta", post_id=123, source_id=123, chunk_index=0,
+                content_hash=projected_pages[123],
+            ))]]
+
         def upsert_chunks(self, *, site_id, chunks):
             assert site_id == "site_beta" and len(chunks) == (2 if reuse else 1)
             if reuse:
@@ -808,11 +831,12 @@ def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False, pages=Fal
                 return
             row = chunks[0]
             assert len(row["embedding"]) == 4096 and not row["chunk_text"] and not row["title"]
-            projected[row["post_id"]] = row["content_hash"]
+            target = projected_pages if row["post_type"] == "page" else projected
+            target[row["post_id"]] = row["content_hash"]
 
         def delete_source_index(self, site, kind, post):
-            assert (site, kind) == ("site_beta", "post")
-            projected.pop(post, None)
+            assert (site, post) == ("site_beta", 123) and kind in ("page", "post")
+            (projected_pages if kind == "page" else projected).pop(post, None)
 
     monkeypatch.setattr(az, "_backend", lambda _: Store())
     from app.adapters.providers.registry import resolve_execution_provider_adapters
@@ -871,6 +895,9 @@ def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False, pages=Fal
                 # The admin Posts projection must not surface Pages.
                 expected = {123: az._stamp(rows[0])} if visible and kind == "post" else {}
                 assert projected == expected
+                assert projected_pages == (
+                    {123: az._stamp(rows[0])} if visible and kind == "page" else {}
+                )
                 assert not session.get(Site, "site_beta").metadata_json.get(az.PENDING)
             if status == "succeeded":
                 assert session.get(Site, "site_beta").metadata_json["article_revisions"] == {
@@ -883,6 +910,10 @@ def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False, pages=Fal
         dst = session.get(Site, "site_beta")
         dst.account_id = src.account_id
         dst.metadata_json = {"article_source_site": src.site_id, "digest": "current"}
+        if pages and projection:
+            dst.metadata_json = dict(
+                dst.metadata_json, milvus_manifest="current", article_projection_pending=[]
+            )
         session.add(
             ServiceSetting(
                 setting_id=reader_key(src.site_id),
@@ -969,17 +1000,13 @@ def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False, pages=Fal
                 if intent == "internal_links" else None,
             ))
             if projection:
-                with monkeypatch.context() as patch:
-                    patch.setattr(
-                        client.app.state.services.settings,
-                        "site_knowledge_vector_backend",
-                        "zilliz_cloud",
+                with get_session(url) as db:
+                    index = db.get(Site, "site_beta")
+                    index.metadata_json = dict(
+                        index.metadata_json, article_projection_pending=[123]
                     )
-                    patch.setattr(
-                        "app.domain.site_knowledge.service.build_vector_backend",
-                        lambda _: pytest.fail("reference must not borrow a generic backend"),
-                    )
-                    denied = _execute(client, query, idempotency_key=f"no-route-{intent}")
+                    db.commit()
+                denied = _execute(client, query, idempotency_key=f"no-route-{intent}")
                 data = denied["json"]["data"]
                 assert data["status"] == "failed"
                 assert data["error_code"] == "site_knowledge.index_not_ready"
@@ -990,6 +1017,11 @@ def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False, pages=Fal
                     assert not db.query(UsageMeterEvent).filter_by(
                         run_id=data["run_id"], meter_key="cost_cny"
                     ).count()
+                    from app.domain.site_knowledge.article_embedding import _configured_reader
+
+                    binding = _configured_reader(db, "site_alpha").binding
+                    az.reconcile(db, settings, "site_alpha", binding, 123)
+                    db.commit()
             key = f"reference-{intent}"
             response = _execute(client, query, idempotency_key=key)
             found = response["json"]["data"]["result"]
@@ -997,6 +1029,7 @@ def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False, pages=Fal
             assert found["results"][0]["url"] == "https://example.test/new"
             replay = _execute(client, query, idempotency_key=key, nonce=f"replay-{intent}")
             assert replay["json"]["data"]["idempotent_replay"]
+            assert len(searches) == (offset + 1 if projection else 0)
             assert len(sent) == 3 + offset and sent[-1] == query["input"]["query"]
         with get_session(url) as db:
             service = SiteKnowledgeService(db, settings=settings)
@@ -1332,6 +1365,15 @@ def test_projection_rechecks_sql_before_rerank(pilot, fault):
             rows, scores = az.candidates(*args)
             assert [c.title for c in rows] == ["Current"] and scores == {chunk.id: 0.25}
             assert az.candidates(*args, current_post_id=123) == ([], {})
+            # Even a stale/misfiltered ANN response cannot expose Pages to native Posts.
+            chunk.post_type = chunk.source_type = "page"
+            session.flush()
+            assert az.candidates(*args) == ([], {})
+            with pytest.raises(SiteKnowledgeBackendError):
+                az.candidates(*args, kinds=("page",))  # Old Post stamp is not a Page.
+            entity["content_hash"] = az._stamp(chunk)
+            assert az.candidates(*args, kinds=("page",))[0] == [chunk]
+            assert az.candidates(*args) == ([], {})
             session.delete(chunk)
             session.flush()
             assert az.candidates(*args) == ([], {})
@@ -1659,7 +1701,8 @@ def test_storage_partition_is_not_an_independent_text_site(pilot, target, action
         "price_changed",
     ],
 )
-def test_bound_site_answer(pilot, tmp_path, monkeypatch, case):
+@pytest.mark.parametrize("milvus", [False, True])
+def test_bound_site_answer(pilot, tmp_path, monkeypatch, case, milvus):
     import re
 
     from app.adapters.providers.registry import resolve_execution_provider_adapters
@@ -1676,6 +1719,41 @@ def test_bound_site_answer(pilot, tmp_path, monkeypatch, case):
         db.get(ProviderConnection, "siliconflow").enabled = False
         db.commit()
     _, connector, provider = wp._build_client(tmp_path, database_url=url, price_text=True)
+    if milvus:
+        from app.core.models import Site
+        from app.domain.site_knowledge import article_projection as az
+
+        monkeypatch.setattr(settings, "site_knowledge_vector_backend", "zilliz_cloud")
+        monkeypatch.setattr(connector.app.state.services.settings,
+                            "site_knowledge_vector_backend", "zilliz_cloud")
+        hits = []
+        searches = []
+
+        class Store:
+            collection = az.COLLECTION
+
+            @property
+            def client(self):
+                return self
+
+            def upsert_chunks(self, *, site_id, chunks):
+                assert site_id == "site_beta" and len(chunks) == 1
+                hits.append(dict(distance=1.0, entity=dict(
+                    site_id=site_id, post_id=123, source_id=123, chunk_index=0,
+                    content_hash=chunks[0]["content_hash"],
+                )))
+
+            def delete_source_index(self, site, kind, post):
+                if kind == "post":
+                    hits.clear()
+
+            def search(self, **kwargs):
+                assert kwargs["consistency_level"] == "Strong"
+                assert '"page"' not in kwargs["filter"]
+                searches.append(kwargs["filter"])
+                return [hits]
+
+        monkeypatch.setattr(az, "_backend", lambda _: Store())
     _bind(pilot)
     with get_session(url) as db:
         db.get(ProviderConnection, "siliconflow").enabled = True
@@ -1687,6 +1765,12 @@ def test_bound_site_answer(pilot, tmp_path, monkeypatch, case):
             reference_search=case == "reference_only",
             site_answer_internal_query=case != "reference_only",
         )
+        if milvus:
+            row.config_json = dict(row.config_json, retrieval="milvus")
+            index = db.get(Site, "site_beta")
+            index.metadata_json = dict(
+                index.metadata_json, milvus_manifest="current", article_projection_pending=[]
+            )
         db.commit()
     body = _change()
     a = _execute(client, body, idempotency_key="seed-article")
@@ -1770,6 +1854,8 @@ def test_bound_site_answer(pilot, tmp_path, monkeypatch, case):
     assert replay["idempotent_replay"] and replay["run_id"] == data["run_id"]
     success = case in ("result_only", "no_store")
     assert data["status"] == ("succeeded" if success else "failed"), data.get("error_code")
+    if milvus:
+        assert len(searches) == int(success or case == "bad_output")
     assert len(provider.requests) == int(success or case == "bad_output")
     assert sent[1:] == (
         [] if case in ("reference_only", "wrong_task", "pii", "withdrawn")

@@ -70,6 +70,7 @@ from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_SYNC_ABILITY,
     SiteKnowledgeContractViolation,
     coerce_positive_int,
+    is_reference_query,
     normalize_media_source_page,
     normalize_source_items,
     normalize_source_passages,
@@ -1083,6 +1084,26 @@ class SiteKnowledgeService:
             }
         return result
 
+    def _reference_reader(
+        self, site_id: str, payload: dict[str, Any], query: str,
+    ) -> ArticleEmbeddingGrant:
+        run = self.budget_run
+        reader = self._text_reader(site_id)
+        if (not run or run.site_id != site_id or not reader or not reader.managed
+                or self.settings.environment not in {"development", "test"}
+                or not is_reference_query(payload) or reader.retrieval != "milvus"
+                or reader.binding != self._publication_binding()):
+            raise SiteKnowledgeBackendError("site_knowledge.index_not_ready", "Invalid reader")
+        policy = run.policy_json or {}
+        answer = (run.ability_name == "npcink-cloud/connector-runtime" and reader.site_answer
+                  and policy.get(ANSWER_QUERY) == hashlib.sha256(query.encode()).hexdigest())
+        reference = (run.ability_name == SITE_KNOWLEDGE_SEARCH_ABILITY and reader.reference_search
+                     and ANSWER_QUERY not in policy and not reader.development_policy)
+        price = reader.quote(self.repository.session, site_id)
+        if not (answer or reference) or not price or price != policy.get("embedding_price_cny"):
+            raise SiteKnowledgeBackendError("site_knowledge.scope_invalid", "Reader changed")
+        return reader
+
     def search(
         self,
         *,
@@ -1128,9 +1149,9 @@ class SiteKnowledgeService:
             index_site = self.article_index
         elif {"post", "page"}.intersection(source_types):
             index_site = self.text_site(site_id)
-            if index_site != site_id and (
-                set(source_types) - {"post", "page"} or self.vector_backend
-            ):
+            # An ungranted text-only query stops at scope_required below. Never
+            # construct a generic vector client to check a scoped permission.
+            if index_site != site_id and set(source_types) - {"post", "page"}:
                 raise SiteKnowledgeBackendError(
                     "site_knowledge.unsupported_search", "Incompatible source spaces"
                 )
@@ -1205,7 +1226,18 @@ class SiteKnowledgeService:
             self._require_sql_authority()
             self._require_embedding_pricing()
         binding = article_projection.search_binding(self.budget_run, native=native_articles)
-        if (binding is not None and not indexed_embedding_models
+        reader = None
+        kinds: tuple[str, ...] = ("post",)
+        if (not native_articles and self.article_index
+                and self.embedding_provider_id == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
+                and self.settings.site_knowledge_vector_backend == "zilliz_cloud"):
+            reader = self._reference_reader(site_id, input_payload, query)
+            binding = reader.binding
+            kinds = tuple(k for k in ("post", "page") if k in source_types
+                          and (not post_types or k in post_types) and (k == "post" or reader.pages))
+            if not kinds:
+                raise SiteKnowledgeBackendError("site_knowledge.scope_invalid", "No allowed type")
+        if (native_articles and binding is not None and not indexed_embedding_models
                 and article_projection.policy_projection(self.settings, binding)):
             article_projection.verify_empty_search(
                 self.repository.session, self.settings, site_id, binding
@@ -1224,12 +1256,21 @@ class SiteKnowledgeService:
             and (not native_articles or self.settings.environment == "test")
         )
         # SQL authority above rules out a generic backend for paid article queries.
-        # A reference or answer grant cannot borrow the native Posts projection.
+        # Independent readers must also have a ready, purpose-authorized projection.
         if (self.embedding_provider_id == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
                 and projection is None and not sql_search):
             raise SiteKnowledgeBackendError(
                 "site_knowledge.index_not_ready", "vector index is not ready"
             )
+
+        def verify_reference() -> None:
+            if reader is not None:
+                if reader != self._reference_reader(site_id, input_payload, query):
+                    raise SiteKnowledgeBackendError("site_knowledge.scope_invalid", "Stale grant")
+                article_projection.require_ready(
+                    self.repository.session, self.settings, site_id, reader.binding
+                )
+
         embedding_started = time.perf_counter()
         query_embedding = self._embed_text(
             query,
@@ -1253,10 +1294,12 @@ class SiteKnowledgeService:
         if results is None:
             scored = []
             if projection is not None:
+                verify_reference()
                 chunks, scores = article_projection.candidates(
                     self.repository.session, projection, index_site, query_embedding,
-                    query, _article_terms(query), current_post_id,
+                    query, _article_terms(query), current_post_id, kinds=kinds,
                 )
+                verify_reference()
             elif sql_search:
                 chunks = self.repository.list_search_chunks(
                     site_id=index_site,
