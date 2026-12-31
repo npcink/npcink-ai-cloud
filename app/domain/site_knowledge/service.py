@@ -1021,7 +1021,7 @@ class SiteKnowledgeService:
             "write_posture": "suggestion_only",
             "direct_wordpress_write": False,
         }
-        if self.settings.environment == "production" and (
+        if (self.settings.environment == "production" or media_access) and (
             include_coverage or (media_access and (media_page or media_attachment_ids))
         ):
             # Keep the binding for free withdrawals and outstanding receipts. A temporary
@@ -1029,7 +1029,7 @@ class SiteKnowledgeService:
             delivery = site_delivery_state(
                 self.repository.session, self.settings, site_id, reader, media_access
             )
-            if include_coverage:
+            if include_coverage and self.settings.environment == "production":
                 result["delivery_state"] = delivery
             if media_access and delivery["media"] != "ready":
                 media_access.update(enabled=False, native_search=False)

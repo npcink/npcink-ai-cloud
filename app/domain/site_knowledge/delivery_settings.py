@@ -81,6 +81,12 @@ def _source(db: Session, settings: Settings, lock: bool) -> tuple[str, str, dict
         or settings.site_knowledge_vector_backend != "zilliz_cloud"
     ):
         return "", "environment", {}
+    return _provider_budget(db, settings, lock)
+
+
+def _provider_budget(
+    db: Session, settings: Settings, lock: bool
+) -> tuple[str, str, dict[str, Any]]:
     if settings.commercial_emergency_stop:
         return "", "emergency_stop", {}
     query = select(ProviderConnection).where(ProviderConnection.enabled.is_(True))
@@ -162,8 +168,14 @@ def site_delivery_state(
     state = {"article": "unbound", "media": "unbound"}
     if not reader and not media:
         return state
-    account, blocked, _ = _source(db, settings, False)
-    active = not blocked and native_zilliz.activated(db)
+    if settings.environment == "development" and media:
+        account, blocked, _ = _provider_budget(db, settings, False)
+        active = (not blocked and settings.site_knowledge_vector_backend == "zilliz_cloud"
+                  and media_projection.SECRET.is_file())
+        reader = None  # No article authorization inferred from the development media binding.
+    else:
+        account, blocked, _ = _source(db, settings, False)
+        active = not blocked and native_zilliz.activated(db)
     if reader:
         index = db.get(Site, reader.read_index) if reader.read_index else None
         ready = (

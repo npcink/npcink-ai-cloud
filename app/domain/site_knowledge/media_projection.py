@@ -216,7 +216,9 @@ def _empty(session: Session, site: str, settings: Settings) -> Backend:
 def ready(session: Session, settings: Settings, index: Site, items: dict[str, str]) -> Backend:
     grant = _grant(session, index)
     meta = grant.metadata_json or {}
-    if settings.environment == "production" and not items and STATE not in meta:
+    from app.domain.site_knowledge.native_media import managed_binding
+
+    if managed_binding(settings, grant.config_json or {}) and not items and STATE not in meta:
         # Only the already authorized first request may initialize a truly empty scope.
         from app.domain.site_knowledge.native_media import _deployed, _manifest
 
@@ -266,7 +268,7 @@ def commit_changes(
 
 def initialize_empty(settings: Settings, source: str) -> None:
     """Trusted host only: verify a new scope without deleting or repairing any rows."""
-    from app.domain.site_knowledge.native_media import _index, _manifest
+    from app.domain.site_knowledge.native_media import _index, _manifest, managed_binding
 
     if (
         settings.environment not in ("development", "test")
@@ -275,7 +277,8 @@ def initialize_empty(settings: Settings, source: str) -> None:
         raise _invalid()
     with get_session(settings.database_url) as session:
         index = _index(session, source)
-        _manifest(session, index)
+        if managed_binding(settings, _manifest(session, index)):
+            raise _invalid()
         grant = _grant(session, index)
         meta = grant.metadata_json or {}
         if STATE in meta:
@@ -287,7 +290,7 @@ def initialize_empty(settings: Settings, source: str) -> None:
 
 def rebuild(settings: Settings, source: str) -> None:
     """Explicit authorized host import/repair. No model, network fallback or new grant."""
-    from app.domain.site_knowledge.native_media import MEDIA, _index
+    from app.domain.site_knowledge.native_media import MEDIA, _index, managed_binding
 
     if (
         settings.environment not in ("development", "test")
@@ -296,6 +299,8 @@ def rebuild(settings: Settings, source: str) -> None:
         raise _invalid()
     with get_session(settings.database_url) as session:
         grant = _grant(session, _index(session, source))
+        if managed_binding(settings, grant.config_json or {}):
+            raise _invalid()
         if grant.setting_kind != MEDIA or not grant.enabled or grant.status != "ready":
             raise _invalid()
         token = uuid4().hex
@@ -308,7 +313,8 @@ def repair_attachment(
     settings: Settings, source: str, *, generation: str, token: str, attachment: int
 ) -> None:
     """Trusted operator: replay one pending SQL projection, never a model call or rebuild."""
-    if (settings.environment != "production" or type(attachment) is not int or attachment <= 0
+    if (settings.environment not in ("production", "development")
+            or type(attachment) is not int or attachment <= 0
             or not generation or not isinstance(token, str) or len(token) != 32):
         raise _invalid()
     _project(settings, source, {attachment}, token, True, generation=generation)
@@ -318,14 +324,17 @@ def _project(
     settings: Settings, source: str, changed: set[int] | None, token: str, can_publish: bool,
     *, generation: str | None = None,
 ) -> None:
-    from app.domain.site_knowledge.native_media import MEDIA, _index, _manifest, _manifest_valid
+    from app.domain.site_knowledge.native_media import (
+        MEDIA,
+        _deployed,
+        _index,
+        _manifest,
+        _manifest_valid,
+        managed_binding,
+    )
 
-    production = settings.environment == "production"
-    if production:
-        if changed is None or settings.site_knowledge_vector_backend != "zilliz_cloud":
-            raise _invalid()
-    elif (settings.environment not in ("development", "test")
-          or settings.site_knowledge_vector_backend not in {"postgres_json", "zilliz_cloud"}):
+    if (settings.environment not in {"production", "development", "test"}
+            or settings.site_knowledge_vector_backend not in {"postgres_json", "zilliz_cloud"}):
         raise _invalid()
     with get_session(settings.database_url) as session:
         index = _index(session, source)
@@ -337,18 +346,19 @@ def _project(
         if changed is None and (not grant.enabled or grant.status != "ready"):
             raise _invalid()
         cfg = grant.config_json or {}
+        managed = managed_binding(settings, cfg)
+        if managed and (
+            changed is None or settings.site_knowledge_vector_backend != "zilliz_cloud"
+        ):
+            raise _invalid()
         if generation is not None and (
-            cfg.get("generation") != generation
+            not managed or cfg.get("generation") != generation
             or not grant.enabled
             or grant.status != "ready"
             or not changed
             or not changed.issubset(meta.get("media_pending_ids", []))
         ):
             raise _invalid()
-        if production:
-            from app.domain.site_knowledge.native_media import _deployed
-
-            _deployed(session, settings, dict(cfg), "withdraw")
         # Revocation must work even when the last item was removed or the grant disabled.
         if (
             not grant.enabled
@@ -380,7 +390,7 @@ def _project(
                             raise _invalid()
                 if aid in rows and not any(published_pixels(session, index, cfg["items"], [aid])):
                     raise _invalid()
-        if production and changed and changed.intersection(rows):
+        if managed and changed and changed.intersection(rows):
             # A withdrawal may still delete after revocation, but cannot republish.
             _deployed(session, settings, dict(cfg), "index")
             if settings.commercial_emergency_stop:
