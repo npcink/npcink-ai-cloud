@@ -917,6 +917,23 @@ def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False, pages=Fal
                     "123": revision
                 }
 
+    def verify_revoked_repair():
+        if not projection:
+            return
+        from app.domain.site_knowledge.article_embedding import _configured_reader
+
+        with get_session(url) as db, monkeypatch.context() as patch:
+            binding = _configured_reader(db, "site_alpha").binding
+            index = db.get(Site, "site_beta")
+            index.metadata_json = dict(index.metadata_json, article_projection_pending=[123])
+            db.query(ProviderConnection).update({"enabled": False})
+            db.flush()
+            patch.setattr(az, "_backend", lambda _: pytest.fail("revoked repair opened Milvus"))
+            with pytest.raises(SiteKnowledgeBackendError):
+                az.reconcile(db, settings, "site_alpha", binding, 123)
+            assert index.metadata_json[az.PENDING] == [123]
+            db.rollback()
+
     enqueue("no-binding", "test", status=403)
     with get_session(url) as session:
         src = session.get(Site, "site_alpha")
@@ -975,6 +992,7 @@ def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False, pages=Fal
         page = {"post_type": "page", "title": "WordPress 升级前的 PHP 兼容性检查"}
         enqueue("switch-to-page", text, fields=page)
         process(True, 2, kind="page")
+        verify_revoked_repair()
         enqueue("page-url", text, fields={**page, "url": "https://example.test/new"})
         process(True, 2, kind="page")
         from app.domain.site_knowledge.service import SiteKnowledgeService
@@ -1206,6 +1224,7 @@ def _article_lifecycle(pilot, monkeypatch, projection, *, reuse=False, pages=Fal
     assert sent[-1] == "Public &amp; examples " + tutorial
     with get_session(url) as session:
         assert session.query(SiteKnowledgeChunk).one().chunk_text == sent[-1]
+    verify_revoked_repair()
     enqueue("unchanged", tutorial)
     process(True, 1)
     enqueue("metadata", tutorial, fields={

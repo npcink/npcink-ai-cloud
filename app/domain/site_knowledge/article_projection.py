@@ -92,7 +92,14 @@ def _authorized_write(
     reader = _configured_reader(session, source)
     if (
         settings.commercial_emergency_stop
-        or settings.site_knowledge_vector_backend != "zilliz_cloud"
+        or (
+            settings.site_knowledge_vector_backend != "zilliz_cloud"
+            and not (
+                settings.environment == "test"
+                and settings.site_knowledge_vector_backend == "postgres_json"
+                and not policy_projection(settings, binding)
+            )
+        )
         or not reader
         or not reader.available_in(settings.environment)
         or reader.binding != binding
@@ -182,10 +189,12 @@ def reconcile(
         meta = site.metadata_json or {}
         if binding.get("deployment") != settings.environment or post not in meta.get(PENDING, []):
             raise _invalid()
-        if rows:
-            if meta.get("milvus_manifest") != binding["manifest"]:
-                raise _invalid()
-            _authorized_write(session, settings, source, binding)
+        if rows and meta.get("milvus_manifest") != binding["manifest"]:
+            raise _invalid()
+    if rows:
+        # Repair can run long after SQL publication. Revocation blocks uploads,
+        # but must not prevent deletion of a withdrawn document.
+        _authorized_write(session, settings, source, binding)
     kind = rows[0].source_type if rows else None
     if kind == "page":
         reader = _configured_reader(session, source)
