@@ -16,7 +16,11 @@ from app.core.config import Settings
 from app.core.models import RunRecord, Site, SiteKnowledgeDocument
 from app.core.models import SiteKnowledgeChunk as Chunk
 from app.domain.runtime.errors import RuntimeErrorBase
-from app.domain.site_knowledge.article_embedding import ARTICLE_SPACE, _configured_reader
+from app.domain.site_knowledge.article_embedding import (
+    ARTICLE_SPACE,
+    NEW_ARTICLE_POLICY,
+    _configured_reader,
+)
 from app.domain.site_knowledge.backends import (
     SiteKnowledgeBackendError,
     ZillizCloudSiteKnowledgeBackend,
@@ -72,6 +76,14 @@ def _scope(session: Session, source: str, binding: dict[str, str], *, lock: bool
     return site
 
 
+def policy_projection(settings: Settings, binding: dict[str, str]) -> bool:
+    return (
+        settings.environment == "production"
+        or binding.get("deployment") == "production"
+        or binding.get("policy") == NEW_ARTICLE_POLICY
+    )
+
+
 def _authorized_write(
     session: Session, settings: Settings, source: str, binding: dict[str, str]
 ) -> None:
@@ -80,7 +92,7 @@ def _authorized_write(
         settings.commercial_emergency_stop
         or settings.site_knowledge_vector_backend != "zilliz_cloud"
         or not reader
-        or not reader.available_in("production")
+        or not reader.available_in(settings.environment)
         or reader.binding != binding
         or not reader.quote(session, source, sync=True)
     ):
@@ -91,7 +103,8 @@ def prepare_write(
     session: Session, settings: Settings, source: str, binding: dict[str, str], *, publish: bool
 ) -> None:
     """Probe before dispatch; persist readiness only in the SQL publication transaction."""
-    if settings.environment != "production":
+    if (not policy_projection(settings, binding)
+            or binding.get("deployment") != settings.environment):
         raise _invalid()
     site = _scope(session, source, binding, lock=True)
     _authorized_write(session, settings, source, binding)
@@ -143,9 +156,9 @@ def reconcile(
             .order_by(Chunk.chunk_index)
         )
     )
-    if settings.environment == "production":
+    if policy_projection(settings, binding):
         meta = site.metadata_json or {}
-        if binding.get("deployment") != "production" or post not in meta.get(PENDING, []):
+        if binding.get("deployment") != settings.environment or post not in meta.get(PENDING, []):
             raise _invalid()
         if rows:
             if meta.get("milvus_manifest") != binding["manifest"]:
@@ -186,7 +199,7 @@ def reconcile(
         backend.delete_source_index(site.site_id, "post", post)
     meta = dict(site.metadata_json or {})
     meta[PENDING] = [p for p in meta.get(PENDING, []) if p != post]
-    if settings.environment == "production" and not meta[PENDING] and "milvus_manifest" not in meta:
+    if policy_projection(settings, binding) and not meta[PENDING] and "milvus_manifest" not in meta:
         # A withdrawal before the first publication proves neither import nor readiness.
         del meta[PENDING]
     site.metadata_json = meta
@@ -248,7 +261,7 @@ def search_binding(run: RunRecord | None, *, native: bool) -> dict[str, str] | N
 def ready(
     session: Session, settings: Settings, source: str, binding: dict[str, str]
 ) -> ZillizCloudSiteKnowledgeBackend:
-    if settings.environment == "production" and binding.get("deployment") != "production":
+    if policy_projection(settings, binding) and binding.get("deployment") != settings.environment:
         raise _invalid()
     site = _scope(session, source, binding)
     # A successful incremental write is not proof of a verified initial import.

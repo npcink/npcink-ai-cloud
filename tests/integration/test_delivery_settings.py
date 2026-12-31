@@ -16,7 +16,7 @@ PATH = "/internal/admin/v1/site-knowledge-vector-profile"
 
 
 @pytest.mark.parametrize("existing", [False, True])
-@pytest.mark.parametrize("environment", ["production", "development"])
+@pytest.mark.parametrize("environment", ["production", "development", "development_both"])
 def test_delivery_policy(tmp_path, existing, monkeypatch, environment):
     db, client = portal._build_client(tmp_path)
     account = register(client, "policy@example.com")
@@ -106,7 +106,9 @@ def test_delivery_policy(tmp_path, existing, monkeypatch, environment):
         settings.environment = environment
         mount = tmp_path / "milvus"
         monkeypatch.setattr("app.domain.site_knowledge.media_projection.SECRET", mount)
-        assert read()["blocked"] == "media_mount"
+        article_mount = tmp_path / "article"
+        monkeypatch.setattr("app.domain.site_knowledge.article_projection.SECRET", article_mount)
+        assert read()["media"]["blocked"] == "media_mount"
         media = dict(body, kind="media", image_price=1, revision=read()["media"]["revision"])
         save(media, 409)
         mount.write_text("a" * 32)
@@ -114,7 +116,7 @@ def test_delivery_policy(tmp_path, existing, monkeypatch, environment):
         assert read()["blocked"] == "environment"
         settings.allow_dev_admin_internal_token_fallback = False
         view = read()
-        assert not view["blocked"] and view["article"]["blocked"] == "environment"
+        assert not view["blocked"] and view["article"]["blocked"] == "article_mount"
         save(dict(body, revision=view["article"]["revision"]), 409)
         save(dict(media, revision=before["media"]["revision"]), 409)
         old_site = connect(0) if existing else None
@@ -143,6 +145,16 @@ def test_delivery_policy(tmp_path, existing, monkeypatch, environment):
         mount.unlink()
         assert not save(dict(pause, revision=read()["media"]["revision"]))["media"]["enabled"]
         return
+    if environment == "development_both":
+        settings.environment = "development"
+        article_mount = tmp_path / "articles"
+        mount = tmp_path / "media"
+        monkeypatch.setattr("app.domain.site_knowledge.article_projection.SECRET", article_mount)
+        monkeypatch.setattr("app.domain.site_knowledge.media_projection.SECRET", mount)
+        article_mount.write_text("a" * 32)
+        assert not read()["article"]["blocked"] and read()["media"]["blocked"] == "media_mount"
+        mount.write_text("b" * 32)
+        before = read()
     body.update(revision=before["article"]["revision"])
     for bad in [
         dict(native_search=True),
@@ -176,7 +188,27 @@ def test_delivery_policy(tmp_path, existing, monkeypatch, environment):
                 site_id=site, input_payload={"include_coverage": True}
             )
 
-    if not existing:
+    if environment == "development_both":
+        if existing:
+            assert "delivery_state" not in status()
+            with get_session(db) as session:
+                assert site == old_site and _configured_reader(session, site) is None
+                assert session.get(ServiceSetting, media_index_id(site)) is None
+            return
+        article_mount.unlink()
+        assert status()["delivery_state"] == dict(article="paused", media="ready")
+        article_mount.write_text("a" * 32)
+        mount.unlink()
+        assert status()["delivery_state"] == dict(article="ready", media="paused")
+        mount.write_text("b" * 32)
+        with get_session(db) as session:
+            reader = _configured_reader(session, site)
+            assert reader.development_policy and not reader.available_in("production")
+            assert not reader.allows_surface("development", change=False, payload={})
+            assert not reader.allows_surface("development", change=False, payload={
+                "search_surface": "wordpress_native_articles_v1"
+            })
+    elif not existing:
         assert status()["delivery_state"] == dict(article="paused", media="paused")
     monkeypatch.setattr("app.domain.site_knowledge.native_zilliz.activated", lambda db: True)
     expected = "unbound" if existing else "ready"

@@ -829,7 +829,9 @@ class SiteKnowledgeService:
                 raise SiteKnowledgeBackendError(
                     "site_knowledge.refresh_incomplete", "incomplete remote refresh"
                 )
-            if article_change and self.settings.environment == "production":
+            if article_change and article_projection.policy_projection(
+                self.settings, self._publication_binding()
+            ):
                 article_projection.prepare_write(
                     self.repository.session,
                     self.settings,
@@ -1021,7 +1023,10 @@ class SiteKnowledgeService:
             "write_posture": "suggestion_only",
             "direct_wordpress_write": False,
         }
-        if (self.settings.environment == "production" or media_access) and (
+        managed_delivery = self.settings.environment == "production" or bool(
+            reader and reader.development_policy
+        )
+        if (managed_delivery or media_access) and (
             include_coverage or (media_access and (media_page or media_attachment_ids))
         ):
             # Keep the binding for free withdrawals and outstanding receipts. A temporary
@@ -1029,7 +1034,7 @@ class SiteKnowledgeService:
             delivery = site_delivery_state(
                 self.repository.session, self.settings, site_id, reader, media_access
             )
-            if include_coverage and self.settings.environment == "production":
+            if include_coverage and managed_delivery:
                 result["delivery_state"] = delivery
             if media_access and delivery["media"] != "ready":
                 media_access.update(enabled=False, native_search=False)
@@ -1572,7 +1577,9 @@ class SiteKnowledgeService:
         self._require_sql_authority()
         self._require_embedding_pricing()
         source = run.site_id
-        if self.article_index and self.settings.environment == "production":
+        if self.article_index and article_projection.policy_projection(
+            self.settings, self._publication_binding()
+        ):
             article_projection.prepare_write(
                 session, self.settings, source, self._publication_binding(), publish=True
             )

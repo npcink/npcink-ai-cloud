@@ -1874,7 +1874,8 @@ def test_auto_article_policy_stop_blocks_paid_worker_but_not_removal(pilot):
 
 
 @pytest.mark.parametrize("mode", ["empty", "withdraw_first", "remote_rows", "inactive", "pending"])
-def test_production_article_first_worker(pilot, monkeypatch, mode):
+@pytest.mark.parametrize("environment", ["production", "development"])
+def test_production_article_first_worker(pilot, monkeypatch, mode, environment):
     from app.adapters.providers.registry import resolve_execution_provider_adapters
     from app.core.models import Site
     from app.domain.site_knowledge import article_projection as az
@@ -1882,11 +1883,22 @@ def test_production_article_first_worker(pilot, monkeypatch, mode):
 
     url, settings, queue, client, _, sent = pilot
     _bind(pilot)
-    settings.environment = "production"
+    from app.domain.site_knowledge.article_embedding import NEW_ARTICLE_POLICY
+
+    settings.environment = environment
+    client.app.state.services.settings.environment = environment
+    client.app.state.services.settings.site_knowledge_vector_backend = "zilliz_cloud"
     settings.site_knowledge_vector_backend = "zilliz_cloud"
     with get_session(url) as db:
         row = db.get(ServiceSetting, reader_key("site_alpha"))
-        row.config_json = dict(row.config_json, deployment="production", retrieval="milvus")
+        row.config_json = dict(row.config_json, deployment=environment, retrieval="milvus")
+        if environment == "development":
+            db.add(ServiceSetting(
+                setting_id=NEW_ARTICLE_POLICY, setting_kind=NEW_ARTICLE_POLICY, status="ready",
+                enabled=True, config_json=dict(row.config_json),
+            ))
+            row.config_json = dict(row.config_json, policy=NEW_ARTICLE_POLICY)
+            monkeypatch.setattr(az, "SECRET", az.Path("/nonexistent/native_article_milvus"))
         index = db.get(Site, "site_beta")
         if mode == "pending":
             index.metadata_json = {**index.metadata_json, az.PENDING: [123]}

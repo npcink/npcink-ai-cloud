@@ -31,6 +31,7 @@ from app.domain.site_knowledge.article_embedding import (
     ArticleEmbeddingGrant,
     _article_policy,
     account_revision,
+    bind_new_article_index,
 )
 from app.domain.site_knowledge.native_media import (
     NEW_MEDIA_POLICY,
@@ -85,8 +86,6 @@ def _source(db: Session, settings: Settings, lock: bool) -> tuple[str, str, dict
         or settings.site_knowledge_vector_backend != "zilliz_cloud"
     ):
         return "", "environment", {}
-    if settings.environment == "development" and not media_projection.SECRET.is_file():
-        return "", "media_mount", {}
     return _provider_budget(db, settings, lock)
 
 
@@ -127,12 +126,10 @@ def _view(db: Session, settings: Settings, *, lock: bool = False) -> tuple[dict[
         enabled = bool(row and row.enabled)
         valid = None
         if enabled:
-            valid = (_article_policy(db) if kind == "article"
+            valid = (_article_policy(db, settings.environment) if kind == "article"
                      else _media_policy(db, settings.environment))
         reason = ""
-        if (kind == "article" and settings.environment == "development") or (
-            row and cfg.get("deployment") != settings.environment
-        ):
+        if row and cfg.get("deployment") != settings.environment:
             reason = "environment"
             valid = None
         elif cfg.get("native_search") is True:
@@ -148,6 +145,8 @@ def _view(db: Session, settings: Settings, *, lock: bool = False) -> tuple[dict[
             reason = "invalid"
         elif row and account and cfg.get("account_revision") != account:
             reason = "account_changed"
+        elif settings.environment == "development" and not _mounted(kind):
+            reason = kind + "_mount"
         material = [
             settings.environment,
             key,
@@ -172,16 +171,30 @@ def _view(db: Session, settings: Settings, *, lock: bool = False) -> tuple[dict[
     return result, account
 
 
-def bind_new_delivery_media(db: Session, settings: Settings, site: Site) -> None:
-    """Use the exchange transaction; no bootstrapping of policy or existing sites."""
-    if settings.environment == "development":
-        policy = _media_policy(db, settings.environment)
-        if not policy:
-            return
-        account, blocked, _ = _source(db, settings, False)
-        if blocked or policy["account_revision"] != account:
-            return
-    bind_new_media_index(db, site, deployment=settings.environment)
+def _mounted(kind: str) -> bool:
+    return (article_projection if kind == "article" else media_projection).SECRET.is_file()
+
+
+def bind_new_delivery(db: Session, settings: Settings, site: Site) -> None:
+    """Only a new activation may consume the matching operator policies."""
+    env = settings.environment
+    if env == "production":
+        bind_new_article_index(db, site)
+        bind_new_media_index(db, site, deployment=env)
+        return
+    if env != "development":
+        return
+    article = _article_policy(db, env)
+    media = _media_policy(db, env)
+    if not article and not media:
+        return
+    account, blocked, _ = _source(db, settings, False)
+    if blocked:
+        return
+    if article and article["account_revision"] == account and _mounted("article"):
+        bind_new_article_index(db, site, deployment=env)
+    if media and media["account_revision"] == account and _mounted("media"):
+        bind_new_media_index(db, site, deployment=env)
 
 
 def site_delivery_state(
@@ -195,18 +208,20 @@ def site_delivery_state(
     state = {"article": "unbound", "media": "unbound"}
     if not reader and not media:
         return state
-    if settings.environment == "development" and media:
+    if settings.environment == "development":
         account, blocked, _ = _provider_budget(db, settings, False)
-        active = (not blocked and settings.site_knowledge_vector_backend == "zilliz_cloud"
-                  and media_projection.SECRET.is_file())
-        reader = None  # No article authorization inferred from the development media binding.
+        active = not blocked and settings.site_knowledge_vector_backend == "zilliz_cloud"
+        article_active = active and _mounted("article")
+        media_active = active and _mounted("media")
+        if reader and not reader.development_policy:
+            reader = None
     else:
         account, blocked, _ = _source(db, settings, False)
-        active = not blocked and native_zilliz.activated(db)
+        article_active = media_active = not blocked and native_zilliz.activated(db)
     if reader:
         index = db.get(Site, reader.read_index) if reader.read_index else None
         ready = (
-            active
+            article_active
             and index is not None
             and (index.metadata_json or {}).get(article_projection.PENDING, []) == []
             and reader.incremental
@@ -217,7 +232,7 @@ def site_delivery_state(
     if media:
         row = db.get(ServiceSetting, media_index_id(site_id))
         ready_media = (
-            active
+            media_active
             and media["enabled"]
             and row
             and (row.metadata_json or {}).get(media_projection.STATE, "ready") == "ready"

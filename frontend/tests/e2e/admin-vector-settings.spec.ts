@@ -111,10 +111,10 @@ test('delivery requires attestation and a fresh read after conflicting writes', 
   expect(writes).toHaveLength(2);
 });
 
-test('development media enrollment leaves articles read-only and requires a mount', async ({ page }, testInfo) => {
+test('development checks each mount separately and keeps foreign policies read-only', async ({ page }, testInfo) => {
   await installAdminMocks(page);
   const off = { enabled: false, configured: false, revision: 'd'.repeat(64), blocked: '', text_price: null, image_price: null };
-  const delivery = { model: 'Qwen/Qwen3-VL-Embedding-8B', blocked: 'media_mount', article: { ...off, blocked: 'environment' }, media: off };
+  const delivery = { model: 'Qwen/Qwen3-VL-Embedding-8B', blocked: '', article: { ...off, blocked: 'environment' }, media: { ...off, blocked: 'media_mount' } };
   await page.route('**/api/admin/site-knowledge-vector-profile**', route => route.fulfill({
     json: buildAdminApiEnvelope({ runtime: { ...baseVectorProfile.runtime, backend: 'zilliz_cloud' }, article_draft: { endpoint: '', token_configured: false }, delivery })
   }));
@@ -127,7 +127,18 @@ test('development media enrollment leaves articles read-only and requires a moun
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await expect(page.getByRole('heading', { name: /文章搜索|Article search/ })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('media-mount.png'), fullPage: true, animations: 'disabled' });
-  delivery.blocked = '';
+  delivery.media.blocked = '';
+  delivery.article.blocked = 'article_mount';
   await page.reload();
   await expect(media).toBeEnabled();
+  const article = page.getByRole('button', { name: /启用文章投递|Enable Article delivery/ });
+  await expect(article).toBeDisabled();
+  await expect(page.getByText(/缺少 Milvus 文章|Development Milvus article/)).toBeVisible();
+  delivery.article.blocked = '';
+  await page.reload();
+  await expect(article).toBeEnabled();
+  delivery.article = { ...off, configured: true, enabled: true, blocked: 'article_mount' };
+  await page.reload();
+  await expect(page.getByRole('button', { name: /暂停文章投递|Pause Article delivery/ })).toBeEnabled();
+  await page.screenshot({ path: testInfo.outputPath('article-pause.png'), fullPage: true, animations: 'disabled' });
 });

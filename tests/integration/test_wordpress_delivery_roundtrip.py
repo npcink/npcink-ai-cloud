@@ -125,7 +125,8 @@ def track_projection(monkeypatch, sdk, kind, index, environment):
 
     def check(client, collection):
         expected = (
-            TOKENS[kind + "_token"] if environment == "production" else "media_runtime:" + "b" * 32
+            TOKENS[kind + "_token"] if environment == "production"
+            else kind + "_runtime:" + "b" * 32
         )
         assert client.token == expected
         assert collection == ops.COLLECTIONS[kind]
@@ -170,7 +171,8 @@ def track_projection(monkeypatch, sdk, kind, index, environment):
 
 @pytest.mark.parametrize(
     ("kind", "environment"),
-    [("article", "production"), ("media", "production"), ("media", "development")],
+    [("article", "production"), ("media", "production"),
+     ("media", "development"), ("article", "development")],
 )
 def test_signed_delivery_lost_reply_and_withdraw(tmp_path, monkeypatch, kind, environment):
     variable = (
@@ -212,7 +214,8 @@ def test_signed_delivery_lost_reply_and_withdraw(tmp_path, monkeypatch, kind, en
     if environment == "development":
         mount = tmp_path / "mount"
         mount.write_text("b" * 32)
-        monkeypatch.setattr(media_projection, "SECRET", mount)
+        projection = article_projection if kind == "article" else media_projection
+        monkeypatch.setattr(projection, "SECRET", mount)
         monkeypatch.setattr(
             sdk, "describe_index",
             lambda self, **kwargs: dict(metric_type="COSINE", index_type="FLAT"),

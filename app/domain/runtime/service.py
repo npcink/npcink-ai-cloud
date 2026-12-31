@@ -824,12 +824,9 @@ class RuntimeService:
                 sync = request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
                 if (not vl.allows_surface(self.settings.environment, change=change,
                                           payload=request.input_payload)
-                        or ((self.settings.environment == "production"
-                            and self.settings.site_knowledge_vector_backend != "zilliz_cloud")
-                            or (self.settings.environment != "production"
-                            and self.settings.site_knowledge_vector_backend not in {
-                                "postgres_json", "zilliz_cloud"
-                            }))
+                        or (self.settings.site_knowledge_vector_backend != "zilliz_cloud"
+                            and (self.settings.environment == "production" or vl.development_policy
+                                 or self.settings.site_knowledge_vector_backend != "postgres_json"))
                         or request.data_classification != "public_site_content"
                         or request.storage_mode != RUNTIME_STORAGE_MODE_RESULT_ONLY
                         or request.retry_max != 0
@@ -3255,12 +3252,9 @@ class RuntimeService:
             if change:
                 vl = _configured_for_change(repository.session, run.site_id)
                 if (not vl or not vl.permits_refresh(payload) or ARTICLE_SPACE not in article_policy
-                        or ((self.settings.environment == "production"
-                            and self.settings.site_knowledge_vector_backend != "zilliz_cloud")
-                            or (self.settings.environment != "production"
-                            and self.settings.site_knowledge_vector_backend not in {
-                                "postgres_json", "zilliz_cloud"
-                            }))
+                        or (self.settings.site_knowledge_vector_backend != "zilliz_cloud"
+                            and (self.settings.environment == "production" or vl.development_policy
+                                 or self.settings.site_knowledge_vector_backend != "postgres_json"))
                         or article_policy.get("article_revision") != [
                             payload["post_ids"][0], payload["source_revision"]
                         ]
