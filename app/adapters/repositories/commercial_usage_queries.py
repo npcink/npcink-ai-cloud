@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -12,6 +13,19 @@ from app.core.models import ProviderCallRecord, RunRecord, UsageMeterEvent
 class CommercialUsageQueries:
     def __init__(self, session: Session) -> None:
         self.session = session
+
+    def prior_billable_cny(self, event: UsageMeterEvent, version: str) -> Decimal:
+        """Account lock is held. Include even sub-cent receipts that caused no new debit."""
+        amounts = self.session.scalars(select(UsageMeterEvent.quantity).where(
+            UsageMeterEvent.run_id == event.run_id,
+            UsageMeterEvent.account_id == event.account_id,
+            UsageMeterEvent.site_id == event.site_id,
+            UsageMeterEvent.id < event.id,
+            UsageMeterEvent.meter_key == "cost_cny",
+            UsageMeterEvent.currency == "CNY",
+            UsageMeterEvent.payload_json["billable_rate_version"].as_string() == version,
+        ))
+        return sum((Decimal(str(amount)) for amount in amounts), Decimal(0))
 
     def list_usage_meter_events(
         self,

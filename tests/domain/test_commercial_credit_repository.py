@@ -74,7 +74,7 @@ def test_credit_repository_preserves_ledger_and_paid_grant_transaction_semantics
             _create_payment_order(facade, order_id=order_id, account_id=account_id)
         repository = repository_type(session)
 
-        with pytest.raises(ValueError, match="integer credit unit"):
+        with pytest.raises(ValueError, match="multiple of 0.01"):
             repository.record_credit_ledger_entry(
                 account_id=account_id,
                 site_id=None,
@@ -84,7 +84,7 @@ def test_credit_repository_preserves_ledger_and_paid_grant_transaction_semantics
                 provider_call_id=None,
                 source_type="runtime",
                 source_id="fractional-consume",
-                ai_credit_delta=-1.25,
+                ai_credit_delta=-1.2500001,
                 quantity=1.25,
                 unit="ai_credits",
                 rate=1.0,

@@ -58,7 +58,7 @@ function formatQuotaValue(
   options: { unlimited?: boolean; unlimitedLabel: string }
 ): string {
   if (options.unlimited) return options.unlimitedLabel;
-  return formatNumber(Math.round(Number(value || 0)));
+  return formatNumber(Number(value || 0));
 }
 
 function humanizeKey(key: string): string {
@@ -320,8 +320,8 @@ export function PortalEntitlementUsage({
                   const secondaryStat = perSite ? perSiteLabel : exceeded > 0
                     ? t(
                         'portal.usage.exceeded_label',
-                        { count: formatNumber(Math.round(exceeded)) },
-                        `Exceeded by ${formatNumber(Math.round(exceeded))}`
+                        { count: formatNumber(exceeded) },
+                        `Exceeded by ${formatNumber(exceeded)}`
                       )
                     : (isCredit
                       ? `${remainingPrefix}: ${creditAvailableLabel}`
@@ -455,7 +455,7 @@ export function PortalEntitlementUsage({
                         const paidRemaining = Number(metric.paid_remaining ?? 0);
                         const bonusRemaining = Number(metric.bonus_remaining ?? 0);
                         const showPaid = paidRemaining > 0;
-                        const showPackage = showPaid || Math.round(packageRemaining) !== Math.round(creditAvailable);
+                        const showPackage = showPaid || bonusRemaining > 0;
                         const breakdownItems = [
                           ...(showPackage ? [{
                             label: t('portal.usage.package_remaining_label', {}, 'Package remaining'),

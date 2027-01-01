@@ -56,8 +56,8 @@ from app.domain.catalog.pricing import (
 )
 from app.domain.commercial.credits import (
     AI_CREDIT_RATE_VERSION,
-    classify_provider_credit_component,
     estimate_runtime_request_ai_credits,
+    search_admission_credits,
 )
 from app.domain.commercial.plan_catalog import STANDARD_PLANS
 from app.domain.commercial.provider_cost import CNY_COST_METER, cny_cost_from_calls
@@ -3715,20 +3715,10 @@ class RuntimeService:
             )
             if plan is not None and not plan.is_dry_run:
                 explicit_provider = plan.provider if plan.provider != "auto" else ""
-                search_component = classify_provider_credit_component(
-                    execution_kind="web_search",
-                    ability_family="search",
-                    payload_json={
-                        "managed_source": "web_search",
-                        "source_type": plan.intent if explicit_provider else "web_search",
-                        "intent": plan.intent if explicit_provider else "",
-                        "provider": explicit_provider,
-                    },
-                )
-                estimate += max(
-                    0.0,
-                    float(self._coerce_float(search_component.get("rate")) or 0.0),
-                )
+                estimate += search_admission_credits({
+                    "provider": explicit_provider,
+                    "source_type": plan.intent if explicit_provider else "web_search",
+                })
         return round(max(0.0, estimate), 6)
 
     def _build_web_search_usage_context(
@@ -3777,21 +3767,15 @@ class RuntimeService:
         *,
         usage_context: dict[str, object],
     ) -> dict[str, object]:
-        component = classify_provider_credit_component(
-            execution_kind=run.execution_kind,
-            ability_family=run.ability_family,
-            payload_json=usage_context,
-        )
-        provider_credits = float(self._coerce_float(component.get("rate")) or 0.0)
         return {
             "rate_version": AI_CREDIT_RATE_VERSION,
             "quota_owner": "cloud_runtime_entitlement",
-            "meter_key": "provider_calls",
-            "source_type": str(component.get("source_type") or ""),
-            "unit": str(component.get("unit") or "call"),
-            "provider_call_credits": provider_credits,
-            "run_acceptance_credits": 1.0,
-            "estimated_total_ai_credits": round(1.0 + max(0.0, provider_credits), 6),
+            "meter_key": "cost_cny",
+            "source_type": "provider_usage",
+            "unit": "CNY",
+            "run_acceptance_credits": 0.0,
+            "provider_call_credits": None,
+            "estimated_total_ai_credits": None,
             "provider": str(usage_context.get("provider") or ""),
             "managed_source": str(usage_context.get("managed_source") or ""),
             "intent": str(usage_context.get("intent") or ""),

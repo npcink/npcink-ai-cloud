@@ -55,16 +55,16 @@ export function formatPortalCreditEventTime(value: string, locale: Locale): stri
 export function formatPortalCreditPoints(t: TranslateFn, value: number): string {
   return t(
     'portal.usage.credit_points_value',
-    { count: formatNumber(Math.abs(Math.round(value))) },
+    { count: formatNumber(Math.abs(value)) },
     '{{count}} AI credits',
   );
 }
 
 export function formatPortalSourceCreditAmount(t: TranslateFn, value: number): string {
-  const rounded = Math.round(Number(value || 0));
-  const points = formatPortalCreditPoints(t, rounded);
-  if (rounded > 0) return `+${points}`;
-  if (rounded < 0) return `-${points}`;
+  const amount = Number(value || 0);
+  const points = formatPortalCreditPoints(t, amount);
+  if (amount > 0) return `+${points}`;
+  if (amount < 0) return `-${points}`;
   return points;
 }
 
@@ -117,7 +117,7 @@ export function buildPortalCreditSourceSummaryMetrics(args: {
   refundCredits: number;
 }): PortalCreditSourceSummaryMetric[] {
   const { t } = args;
-  const formatQuota = (value: number) => formatNumber(Math.round(Number(value || 0)));
+  const formatQuota = (value: number) => formatNumber(Number(value || 0));
   return [
     {
       label: t('portal.usage.package_remaining_label', {}, 'Package remaining'),

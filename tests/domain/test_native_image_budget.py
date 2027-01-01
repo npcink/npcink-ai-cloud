@@ -176,7 +176,7 @@ def test_image_claim_and_meter(db: Session, database_url: str, price: float, fai
     credits = db.scalars(select(CreditLedgerEntry).where(
         CreditLedgerEntry.provider_call_id == call.id,
     )).all()
-    assert len(credits) == (0 if failure else 1)
+    assert [c.ai_credit_delta for c in credits] == ([] if failure or not price else [-16.25])
     events = meter._events(db, call.id)
     assert "cost" not in events and "provider_calls" in events
     if failure:

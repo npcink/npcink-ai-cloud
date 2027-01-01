@@ -1982,19 +1982,15 @@ def test_admin_account_quota_summary_reports_ai_credits_and_resource_limits(
     data = response.json()["data"]
     assert data["account_id"] == "acct_site_quota"
     assert data["ai_credits"]["key"] == "ai_credits"
-    assert data["ai_credits"]["used"] == 9.0
+    assert data["ai_credits"]["used"] == 0
     assert data["ai_credits"]["limit"] == 20.0
-    assert data["ai_credits"]["remaining"] == 11.0
+    assert data["ai_credits"]["remaining"] == 20.0
     assert data["ai_credits"]["status"] == "ok"
-    assert data["ai_credits"]["estimated"] is True
-    assert data["ai_credits"]["rate_version"] == "ai-credit-estimate-v2"
-    assert data["ai_credit_policy"]["rate_version"] == "ai-credit-ledger-v2"
+    assert data["ai_credits"]["estimated"] is False
+    assert data["ai_credits"]["rate_version"] == "ai-credit-ledger-v4"
+    assert data["ai_credit_policy"]["rate_version"] == "ai-credit-ledger-v4"
     assert data["ai_credit_policy"]["renewal_policy"] == "monthly_plan_grant_resets_each_period"
-    assert {item["key"]: item["ai_credits"] for item in data["breakdown"]} == {
-        "runs": 2.0,
-        "tokens_total": 2,
-        "web_search": 5.0,
-    }
+    assert data["breakdown"] == []
     resource_limits = {item["key"]: item for item in data["resource_limits"]}
     assert resource_limits["bound_sites"]["used"] == 1.0
     assert resource_limits["bound_sites"]["limit"] == 3.0
@@ -2400,7 +2396,7 @@ def test_account_quota_summary_keeps_grants_and_adjustments_out_of_used_credits(
     dispose_engine(database_url)
 
 
-def test_credit_ledger_consume_credit_delta_must_be_integer(
+def test_credit_ledger_consume_credit_delta_must_use_hundredths(
     tmp_path: Path,
 ) -> None:
     database_url, _client = _build_client(tmp_path)
@@ -2427,7 +2423,7 @@ def test_credit_ledger_consume_credit_delta_must_be_integer(
                 provider_call_id=None,
                 source_type="tokens_total",
                 source_id="run-credit-integer-1:tokens",
-                ai_credit_delta=-1.25,
+                ai_credit_delta=-1.2500001,
                 quantity=1250,
                 unit="token",
                 rate=1,
@@ -2436,9 +2432,9 @@ def test_credit_ledger_consume_credit_delta_must_be_integer(
                 idempotency_key="credit-integer-invalid-001",
             )
         except ValueError as error:
-            assert "integer credit unit" in str(error)
+            assert "multiple of 0.01" in str(error)
         else:
-            raise AssertionError("non-integer consume ai_credit_delta should be rejected")
+            raise AssertionError("sub-hundredth consume ai_credit_delta should be rejected")
         session.rollback()
 
         entry = repository.record_credit_ledger_entry(

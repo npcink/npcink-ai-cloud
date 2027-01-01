@@ -165,6 +165,7 @@ export function creditBreakdownLabel(
 ): string {
   const labels: Record<string, string> = {
     runs: t('admin.account_detail.breakdown_runs_label', undefined, 'Hosted runs'),
+    provider_usage: t('admin.account_detail.breakdown_usage_label', undefined, 'Model usage'),
     tokens_total: t('admin.account_detail.breakdown_tokens_label', undefined, 'Model tokens'),
     web_search: t('admin.account_detail.breakdown_search_label', undefined, 'Search'),
     image_recommendation: t('admin.account_detail.breakdown_image_label', undefined, 'Image recommendation'),
@@ -176,12 +177,12 @@ export function creditBreakdownLabel(
 }
 
 export function formatSignedCreditDelta(value: number): string {
-  const rounded = Math.round(Number(value || 0));
-  const formatted = formatInteger(Math.abs(rounded));
-  if (rounded > 0) {
+  const amount = Number(value || 0);
+  const formatted = formatInteger(Math.abs(amount));
+  if (amount > 0) {
     return `+${formatted}`;
   }
-  if (rounded < 0) {
+  if (amount < 0) {
     return `-${formatted}`;
   }
   return formatted;

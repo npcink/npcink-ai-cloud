@@ -526,7 +526,7 @@ def test_postgres_cny_settlement_uses_only_usage_reported_by_actual_text_adapter
                 assert events["tokens_total"].payload_json["platform_absorbed_text_fault"] is True
                 assert not credits
             else:
-                assert len(credits) == 1 and credits[0].source_type == "tokens_total"
+                assert len(credits) == 1 and credits[0].source_type == "provider_usage"
                 assert credits[0].ai_credit_delta < 0
             assert events["cost_cny"].quantity == amount and events["cost_cny"].currency == "CNY"
         if case == "timeout":

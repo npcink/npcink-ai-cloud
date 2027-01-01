@@ -541,7 +541,8 @@ def _assert_image_source_dispatch(
         credits = sorted((row.source_type, row.ai_credit_delta) for row in session.scalars(
             select(CreditLedgerEntry),
         ))
-        assert credits == ([('image_recommendation', -3.0)] if accepted else []) + [('runs', -1.0)]
+        expected_debit = {None: 0, 0: 0, 1e-9: 0.01, 0.03: 3.9}[expected_actual]
+        assert credits == ([("provider_usage", -expected_debit)] if expected_debit else [])
         if calls:
             assert calls[0].provider_id in accepted
             assert calls[0].cost == 0
@@ -1139,7 +1140,9 @@ def test_signed_image_search_never_buys_text_planning(tmp_path, monkeypatch, leg
         assert [e.quantity for e in session.scalars(select(UsageMeterEvent).where(
             UsageMeterEvent.meter_key.in_(["cost", "cost_cny"]),
         ))] == [_PRICES["unsplash"]]
-        assert [e.source_type for e in session.scalars(select(CreditLedgerEntry))].count("image_recommendation") == 1
+        assert [(e.source_type, e.ai_credit_delta) for e in session.scalars(
+            select(CreditLedgerEntry),
+        )] == [("provider_usage", -3.9)]
 
 
 def test_image_source_query_suggestions_turn_abstract_topic_into_distinct_bilingual_angles() -> None:

@@ -67,10 +67,9 @@ from app.domain.commercial.credits import (
     AI_CREDIT_COMPONENT_LABELS,
     AI_CREDIT_RATE_VERSION,
     build_credit_breakdown_from_ledger,
-    is_site_knowledge_index_meter_event,
+    ledger_rate_version,
     package_credit_net_delta,
     package_credit_remaining_from_net_delta,
-    rounded_token_credits,
 )
 from app.domain.commercial.errors import (
     CommercialNotFoundError,
@@ -2204,28 +2203,15 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
                 account_id=account_id,
                 now=now,
             )
-            # Only ledger-less accounts need usage-based estimates on the public path.
+            # Raw meters serve internal diagnostics only; never infer charges from them.
             meter_events = []
-            if not public_only or not credit_ledger_entries:
+            if not public_only:
                 meter_events = cast(Any, self)._list_account_period_meter_events(
                     usage_repository,
                     account_id=account_id,
                     subscription=primary_subscription,
                     period_start_at=period_start_at,
                     period_end_at=period_end_at,
-                )
-            if not credit_ledger_entries:
-                knowledge_index_usage = (
-                    runtime_knowledge_queries.summarize_site_knowledge_index_usage(
-                        account_id=account_id,
-                        subscription_id=(
-                            primary_subscription.subscription_id
-                            if primary_subscription is not None
-                            else None
-                        ),
-                        since=period_start_at,
-                        until=period_end_at,
-                    )
                 )
             totals = cast(Any, self)._aggregate_meter_events(meter_events)
             budgets = cast(Any, self)._resolve_effective_subscription_budgets(
@@ -2313,28 +2299,14 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
             snapshot=None,
             plan_version=plan_version,
         )
-        ledger_source = bool(credit_ledger_entries)
-        credit_rate_version = AI_CREDIT_RATE_VERSION if ledger_source else "ai-credit-estimate-v2"
+        credit_rate_version = ledger_rate_version(credit_ledger_entries)
         ai_credit_ledger_summary = self._summarize_credit_ledger_entries(credit_ledger_entries)
         credit_breakdown = build_credit_breakdown_from_ledger(credit_ledger_entries)
-        if not credit_breakdown and not ledger_source:
-            credit_breakdown = self._build_admin_account_credit_breakdown(
-                meter_events=meter_events,
-                totals=totals,
-                indexed_document_count=service._coerce_int(
-                    knowledge_index_usage.get("indexed_documents")
-                ),
-                indexed_chunk_count=service._coerce_int(
-                    knowledge_index_usage.get("indexed_chunks")
-                ),
-            )
         credit_used = round(
             sum(service._coerce_float(item.get("ai_credits")) for item in credit_breakdown),
             6,
         )
-        package_net_delta = 0.0
-        if ledger_source:
-            package_net_delta = package_credit_net_delta(credit_ledger_entries)
+        package_net_delta = package_credit_net_delta(credit_ledger_entries)
         package_credit_limit = service._coerce_float(
             budgets.get("max_ai_credits_per_period")
         )
@@ -2346,8 +2318,8 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
                 package_credit_limit,
                 package_net_delta,
             )
-            if ledger_source and package_credit_limit > 0
-            else max(0.0, package_credit_limit - credit_used)
+            if package_credit_limit > 0
+            else 0.0
         )
         ai_credit_limit = round(
             credit_used + package_remaining + bonus_remaining + paid_credit_remaining,
@@ -2490,9 +2462,9 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
                 unit="ai_credits",
                 status=credit_status,
                 extra={
-                    "estimated": not ledger_source,
+                    "estimated": False,
                     "rate_version": credit_rate_version,
-                    "source": "ledger" if ledger_source else "estimate",
+                    "source": "ledger",
                     "limit_source": (
                         "max_ai_credits_per_period"
                         if service._coerce_float(budgets.get("max_ai_credits_per_period")) > 0
@@ -2818,7 +2790,7 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
             "generated_at": self._serialize_datetime(now),
             "period_start_at": self._serialize_datetime(period_start_at),
             "period_end_at": self._serialize_datetime(period_end_at),
-            "rate_version": AI_CREDIT_RATE_VERSION,
+            "rate_version": ledger_rate_version(summary_entries),
             "filters": {
                 "source_type": normalized_source_type,
                 "site_ids": site_ids or [],
@@ -3095,7 +3067,7 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
             return "image"
         if source_type.startswith("vector_"):
             return "site_knowledge"
-        if source_type == "runs":
+        if source_type in ("runs", "provider_usage"):
             return "hosted_runtime"
         return "other"
 
@@ -3310,108 +3282,6 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
             )
         return payload
 
-
-    def _build_admin_account_credit_breakdown(
-        self,
-        *,
-        meter_events: Sequence[object],
-        totals: dict[str, float],
-        indexed_document_count: int,
-        indexed_chunk_count: int,
-    ) -> list[dict[str, object]]:
-        service = cast(Any, self)
-        web_search_calls = 0.0
-        image_calls = 0.0
-        other_provider_calls = 0.0
-        maintenance_totals: dict[str, float] = defaultdict(float)
-        for event in meter_events:
-            if is_site_knowledge_index_meter_event(event):
-                meter_key = str(getattr(event, "meter_key", "") or "")
-                maintenance_totals[meter_key] += service._coerce_float(
-                    getattr(event, "quantity", 0.0)
-                )
-                continue
-            if str(getattr(event, "meter_key", "") or "") != "provider_calls":
-                continue
-            execution_kind = str(getattr(event, "execution_kind", "") or "").lower()
-            ability_family = str(getattr(event, "ability_family", "") or "").lower()
-            quantity = service._coerce_float(getattr(event, "quantity", 0.0))
-            if "web_search" in execution_kind or "search" in execution_kind:
-                web_search_calls += quantity
-            elif "image" in execution_kind or ability_family in {"vision"}:
-                image_calls += quantity
-            else:
-                other_provider_calls += quantity
-        run_count = max(
-            0.0,
-            service._coerce_float(totals.get("runs")) - maintenance_totals["runs"],
-        )
-        token_count = max(
-            0.0,
-            service._coerce_float(totals.get("tokens_total"))
-            - maintenance_totals["tokens_total"],
-        )
-        token_credits = rounded_token_credits(token_count)
-        items = [
-            {
-                "key": "runs",
-                "label": "Hosted runs",
-                "quantity": round(run_count, 6),
-                "unit": "run",
-                "rate": 1.0,
-                "ai_credits": round(run_count, 6),
-            },
-            {
-                "key": "tokens_total",
-                "label": "Model tokens",
-                "quantity": round(token_count, 6),
-                "unit": "token",
-                "rate": 1.0,
-                "rate_unit": "1000_tokens_rounded_up",
-                "ai_credits": token_credits,
-            },
-            {
-                "key": "web_search",
-                "label": "Search calls",
-                "quantity": round(web_search_calls, 6),
-                "unit": "call",
-                "rate": 5.0,
-                "ai_credits": round(web_search_calls * 5.0, 6),
-            },
-            {
-                "key": "image_recommendation",
-                "label": "Image recommendation calls",
-                "quantity": round(image_calls, 6),
-                "unit": "call",
-                "rate": 3.0,
-                "ai_credits": round(image_calls * 3.0, 6),
-            },
-            {
-                "key": "provider_calls_other",
-                "label": "Other provider calls",
-                "quantity": round(other_provider_calls, 6),
-                "unit": "call",
-                "rate": 0.0,
-                "ai_credits": 0.0,
-            },
-            {
-                "key": "vector_documents",
-                "label": "Vector indexed articles (meter only)",
-                "quantity": indexed_document_count,
-                "unit": "document",
-                "rate": 0.0,
-                "ai_credits": 0.0,
-            },
-            {
-                "key": "vector_chunks",
-                "label": "Vector indexed chunks (meter only)",
-                "quantity": indexed_chunk_count,
-                "unit": "chunk",
-                "rate": 0.0,
-                "ai_credits": 0.0,
-            },
-        ]
-        return [item for item in items if service._coerce_float(item.get("quantity")) > 0]
 
     def _quota_metric(
         self,
