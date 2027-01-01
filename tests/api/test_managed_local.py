@@ -72,10 +72,21 @@ async def test_local_window(tmp_path, monkeypatch):
             dict(site_id="other"),
             dict(delivery_credits=0),
             dict(extra=1),
+            dict(approved_task={"browser_tasks": 4, "seconds": 300}),
+            dict(approved_task={"browser_tasks": 1, "seconds": 3601}),
+            dict(approved_task={"browser_tasks": True, "seconds": 300}),
+            dict(approved_task={"browser_tasks": 1, "seconds": 300}, max_cny=0.1),
         ):
             r, w, _ = await open_grant(**bad)
             assert not await r.read()
             w.close()
+        r, w, _ = await open_grant(approved_task={"browser_tasks": 1, "seconds": 300})
+        assert await r.readline() == b"ready\n"
+        assert (await api.post(PATH)).status_code == 401
+        w.write_eof()
+        assert not await r.read()
+        w.close()
+        assert (await api.post(PATH)).status_code == 404
         r, w, nonce = await open_grant()
         assert await r.readline() == b"ready\n"
         assert (await api.post(PATH)).status_code == 401

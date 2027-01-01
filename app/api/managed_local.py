@@ -9,11 +9,12 @@ import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from tempfile import TemporaryDirectory
+from typing import Annotated
 
 from fastapi import FastAPI
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.api.routes.managed_agent import ManagedApproval
+from app.api.routes.managed_agent import BrowserAllowance, ManagedApproval
 from app.core.deployment_identity import DeploymentIdentity
 from app.core.runtime_config import production_runtime_enabled
 
@@ -26,7 +27,7 @@ class _Grant(BaseModel):
     site_id: str = Field(pattern=r"^site_127-0-0-1_p18020$")
     key_id: str = Field(min_length=1, max_length=191)
     actor: str = Field(pattern=r"^[0-9a-f]{64}$")
-    approved_task: str = Field(min_length=1, max_length=1000)
+    approved_task: Annotated[str, Field(min_length=1, max_length=1000)] | BrowserAllowance
     agent_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")
     environment_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")
     account_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
@@ -83,8 +84,16 @@ async def supervised(app: FastAPI) -> AsyncIterator[None]:
                 or app.state.services.settings.commercial_emergency_stop
             ):
                 return
-            approval = ManagedApproval(**grant.model_dump(exclude={"challenge"}))
-            async with approval.lifespan(app), asyncio.timeout(_WINDOW_SECONDS):
+            approval = ManagedApproval(
+                **grant.model_dump(exclude={"challenge", "approved_task"}),
+                approved_task=grant.approved_task,
+            )
+            ttl = (
+                grant.approved_task.seconds
+                if isinstance(grant.approved_task, BrowserAllowance)
+                else _WINDOW_SECONDS
+            )
+            async with approval.lifespan(app), asyncio.timeout(ttl):
                 writer.write(b"ready\n")
                 await writer.drain()
                 await reader.read(1)  # EOF or any byte revokes. Never renew on traffic.
