@@ -103,7 +103,7 @@ def test_image_search_withdraw(pilot):
     assert (
         list(sent[0]) == ["image"]
         and sent[0]["image"].startswith("data:image/jpeg;base64,")
-        and sent[1] == PREFIX + QUERY
+        and sent[1] == QUERY
         and len(sent) == 2
     )
     with get_session(settings.database_url) as s:
