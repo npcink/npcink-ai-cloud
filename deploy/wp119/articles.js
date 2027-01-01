@@ -92,20 +92,26 @@ function articles(p) {
         keys(d.delivery_evidence,'contract_version projection_version length_basis source_bytes source_chars delivered_bytes delivered_chars max_bytes truncated') &&
         d.delivery_evidence.projection_version === 'wordpress_public_text_bytes.v3';
 }
-// Private, synthetic draft selectors only. The operator pre-approves the exact
-// request except for its fresh article UUID. No grant directory in normal use.
-function selector(p, key, bytes) {
-    if (bytes > 3200 || !/^smart_ask_read_followup_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key) ||
-        !keys(p, envelope + ' profile_id execution_kind retention_ttl policy') ||
+// Exact bytes for both Smart Ask steps. No Workspace proof or reusable grant.
+function askGrant(body) {
+    return consume('/run/wp119-selector/ask-' + crypto.createHash('sha256').update(body).digest('hex'));
+}
+function selector(p, key, body, proof) {
+    const ask = /^smart_ask_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key);
+    if (ask ? proof !== undefined || body.length > 8192 :
+        body.length > 3200 || !/^smart_ask_read_followup_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key)) return false;
+    if (!keys(p, envelope + ' profile_id execution_kind retention_ttl policy') ||
         p.ability_name !== 'npcink-toolbox/ai-content-support' || p.contract_version !== 'hosted_ai_content_support.v1' ||
         p.profile_id !== 'text.ai' || p.execution_kind !== 'text' || p.execution_pattern !== 'inline' ||
         p.data_classification !== 'pii' || p.storage_mode !== 'no_store' || p.retention_ttl !== 0 ||
         !within(p.timeout_seconds, 15) || p.retry_max !== 0 || !keys(p.policy,'allow_fallback') || p.policy.allow_fallback !== false ||
         !keys(p.input,'messages params') || !keys(p.input.params,'temperature max_tokens') ||
-        p.input.params.temperature !== 0 || !within(p.input.params.max_tokens, 1200)) return false;
+        p.input.params.temperature !== 0 || !within(p.input.params.max_tokens, ask ? 600 : 1200)) return false;
     const m = p.input.messages;
     if (!Array.isArray(m) || m.length !== 2 || !keys(m[0],'role content') || !keys(m[1],'role content') ||
         m[0].role !== 'system' || m[1].role !== 'user' || typeof m[0].content !== 'string' || typeof m[1].content !== 'string') return false;
+    if (ask) return askGrant(body);
+    // Only the synthetic draft follow-up normalizes its fresh article UUID.
     const q = JSON.parse(m[1].content);
     if (!q.observation || typeof q.observation.reference !== 'string' ||
         !/^article_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(q.observation.reference)) return false;
@@ -139,6 +145,12 @@ function connector(p, key, body, proof) {
     const op = i.operation_contract;
     if (!keys(op, 'contract_version task request') || op.contract_version !== 'wordpress_operation.v1') return false;
     const fields = envelope + ' site_id ability_family channel execution_kind retention_ttl';
+    if (op.task === 'site_answer') {
+        return proof === undefined && body.length <= 8192 && keys(p, fields + ' profile_id') &&
+            p.profile_id === 'text.ai' && p.storage_mode === 'result_only' && p.retention_ttl === 86400 &&
+            /^site_content_answer_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key) &&
+            op.request && within(op.request.max_tokens, 2400) && askGrant(body);
+    }
     const digest = crypto.createHash('sha256').update(key + '\n').update(body).digest('hex');
     if (op.task === 'text_generation') {
         if (!keys(p, fields) || p.storage_mode !== 'result_only' ||
@@ -192,7 +204,7 @@ function gate(r) {
         }
         if (r.variables.request_uri !== '/v1/runtime/execute') return deny(r);
         const p = JSON.parse(r.requestText);
-        if (knowledge(p, key) || selector(p, key, r.requestBuffer.length) || review(p, key, r.requestBuffer) ||
+        if (knowledge(p, key) || selector(p, key, r.requestBuffer, h['X-Npcink-Workspace-Proof']) || review(p, key, r.requestBuffer) ||
             connector(p, key, r.requestBuffer, h['X-Npcink-Workspace-Proof'])) return r.internalRedirect('@native_article_checked');
     } catch (e) { /* No request contents in logs. */ }
     return deny(r);
