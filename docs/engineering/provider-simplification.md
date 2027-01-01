@@ -4,6 +4,14 @@ Status: current
 Owner: Cloud provider configuration
 Authority: self; referenced by `AGENTS.md`.
 
+### 2027-01-01｜连接测试与目录发布（改动前归档）
+
+基线 `dce6fb33`：Admin 保存、更多菜单测试、目录同步及重试均经 `/provider-connections/{id}/test` → `test_connection` → `fetch_catalog` → `store_provider_snapshot`，连运维 smoke 也会发布。开发站换凭据后五次已取得目录却因 `catalog.cost_evidence_protected` 被拒，测试和同步无法区分。不能删除同步：首次接入、模型选择及能力声明发布需要它。价格保护和模型身份检查必须保留。
+
+计划：同一接口空请求只验证，明确 `sync_catalog: true` 才发布。模型连接测试仅保存验证结果，不推进同步时间、不改模型、报价或路由。核对 Admin 手动测试、仅换凭据、首次接入、显式同步、原价保护、空目录与错误脱敏。Web 搜索和独立能力探测不变。常显、按需入口不变，不新增 CLI：已有 `resources providers` 和 `audit events` 读取状态和审计，不提供测试写入。前后端成组升级，先后端；旧页面缺省请求不再发布，刷新页面后使用同步。回退先还原页面再回退服务，恢复旧版联动风险；仅有消费者证据再调整。
+
+**账户恢复边界**：同账户换 Key 也会改变授权版本。测试成功不能续签。旧站文章及媒体仍属原站和原模型空间；保留索引、撤回和历史回执。恢复前需独立核对同账户声明、执行源、模型空间、分项授权与报价、预算、站点归属、在途调用及修订；旧站不通过开关或重连自动补绑。先取同范围验证证据，再申请限站、带审计及回退的更新窗口。重复提交相同凭据的旧候选不是本次真实换钥的恢复办法。
+
 **生产向量连接（候选）**：`app.ops.native_zilliz` 复用 `native_zilliz_production_v1`，不是模型供应商或 Admin 草稿。`stage` 加密保存同目标两份不同凭据，`verify` 只检元数据，二者均不启用。获准后 `activate` 锁定同一行，复核两种身份及预置集合后原子启用；`deactivate` 只停止新客户端，不撤回在途请求。轮换须先停用，禁止借轮换换库。运行时只解密固定用途对应的凭据，不使用环境令牌或开发挂载。无新增模型配置、报价或账本。权限与数据核验见[向量切换记录](native-media-milvus.md)。
 
 ### 2026-12-31｜托管 Agent 账户配置（独立候选）
