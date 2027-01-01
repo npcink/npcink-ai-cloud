@@ -137,12 +137,39 @@ def _state(url):
 
 
 def _publish(client, surface, *, providers=("beta",), idempotency="publish"):
-    kwargs = {"json": {"providers": list(providers)}} if surface == "refresh" else {}
+    body = {"providers": list(providers)} if surface == "refresh" else {"sync_catalog": True}
     return client.post(
         REFRESH if surface == "refresh" else TEST,
         headers=build_internal_headers(idempotency_key=idempotency),
-        **kwargs,
+        json=body,
     )
+
+
+def test_connection_check_never_publishes_or_claims_sync(catalog_setup):
+    url, client, adapters = catalog_setup
+    _connection(url)
+    _mark(url, QUOTE)
+    before = _state(url)
+    before.pop("ProviderConnection")
+    for index, body in enumerate((None, {"sync_catalog": False})):
+        response = client.post(
+            TEST, json=body, headers=build_internal_headers(idempotency_key=f"check-{index}")
+        )
+        assert response.status_code == 200, response.text
+        data = response.json()["data"]
+        assert data["ok"] and data["catalog"]["sync"] == {"status": "not_requested"}
+        assert data["connection"]["last_tested_at"] and not data["connection"]["last_sync_at"]
+    for index, body in enumerate(({"sync_catalog": "true"}, {"publish": True})):
+        response = client.post(
+            TEST, json=body, headers=build_internal_headers(idempotency_key=f"bad-{index}")
+        )
+        assert response.status_code == 422
+    adapters["beta"].snapshot.provider_id = "alpha"
+    rejected = client.post(TEST, headers=build_internal_headers(idempotency_key="wrong-provider"))
+    assert rejected.status_code == 409 and rejected.json()["error_code"] == WRONG_IDENTITY
+    after = _state(url)
+    after.pop("ProviderConnection")
+    assert after == before
 
 
 @pytest.mark.parametrize("surface", ["refresh", "test"])

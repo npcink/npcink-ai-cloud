@@ -435,6 +435,23 @@ test('model supplier workspace does not expose capability-service controls', asy
   await expect(page.locator('[data-connection-id="search_ready"]')).toHaveCount(0);
 });
 
+test('replacing only the credential tests without publishing models', async ({ page }) => {
+  await installProviderDirectoryHarness(page);
+  await page.goto('/admin/ai-resources');
+  const dialog = await openReadySupplier(page);
+  await dialog.getByRole('button', { name: /Replace credential|替换凭据|更换 Key/ }).click();
+  await dialog.getByLabel(/API Key|Credential|凭据/).fill('fixture-replacement');
+  await page.route('**/api/admin/provider-connections/model_ready', async route => {
+    expect(route.request().method()).toBe('PATCH');
+    expect(route.request().postDataJSON().credential).toBe('fixture-replacement');
+    await route.fulfill({ json: buildAdminApiEnvelope({ connection_id: 'model_ready' }) });
+  });
+  const probe = page.waitForRequest('**/api/admin/provider-connections/model_ready/test');
+  await dialog.getByRole('button', { name: /Save supplier|保存供应商/i }).click();
+  expect((await probe).postData()).toBeNull();
+  await expect(dialog).toHaveCount(0);
+});
+
 test('supplier row keeps test feedback nearby and deletion under more actions', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 1440, height: 1050 });
@@ -443,7 +460,9 @@ test('supplier row keeps test feedback nearby and deletion under more actions', 
 
   const supplierRow = page.locator('[data-connection-id="model_ready"]');
   await supplierRow.getByRole('button', { name: /More actions|更多操作/i }).click();
+  const probe = page.waitForRequest('**/api/admin/provider-connections/model_ready/test');
   await page.getByRole('menuitem', { name: /^Test$|^测试$/i }).click();
+  expect((await probe).postData()).toBeNull();
   const feedbackRow = page.locator('[data-feedback-for="model_ready"]');
   await expect(feedbackRow.getByRole('status').filter({ hasText: /Test passed|连接测试通过/i })).toBeVisible();
 
@@ -1043,7 +1062,9 @@ test('save uses one compact toast, actionable next step, and no automatic test s
   await page.getByRole('button', { name: /Add model supplier|添加模型供应商/i }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel(/API Key|Credential|凭据/i).fill('test-secret');
+  const sync = page.waitForRequest('**/api/admin/provider-connections/*/test');
   await dialog.getByRole('button', { name: /Save supplier|保存供应商/i }).click();
+  expect((await sync).postDataJSON()).toEqual({ sync_catalog: true });
 
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('status').filter({ hasText: /Supplier saved\.|供应商已保存。/ })).toHaveCount(1);
@@ -2262,7 +2283,7 @@ for (const readback of ['available', 'unavailable'] as const) {
     });
     await page.route('**/api/admin/provider-connections/model_ready/test', async route => {
       tested = true;
-      Object.assign(rows[1], { status: 'upstream_error', verification_status: 'failed', attention_required: true, attention_reasons: ['last_test_failed'] });
+      Object.assign(rows[1], { status: 'ready', catalog_handoff: { state: 'synced', configurable_model_count: 1 }, verification_status: 'failed', attention_required: true, attention_reasons: ['last_test_failed'] });
       await route.fulfill({ json: buildAdminApiErrorEnvelope('provider connection catalog request failed', 'provider_connection.upstream_error', {
         connection_id: 'model_ready', provider_id: 'openai', kind: 'openai_compatible', ok: false,
         stage: 'catalog_fetch', error_code: 'provider_connection.upstream_error', message: 'catalog request failed',
@@ -2276,7 +2297,8 @@ for (const readback of ['available', 'unavailable'] as const) {
     await expect(page.locator('[data-feedback-for="model_ready"]').getByRole('alert')).toContainText(/upstream|供应商返回异常/);
     if (readback === 'available') {
       await expect(row).toContainText(/Last verification failed|上次验证失败/);
-      await expect(row).not.toContainText(/Account catalog fetched|目录已获取/);
+      await expect(row).not.toContainText(/Account catalog fetched|目录已获取|Catalog sync failed|目录同步失败/);
+      await expect(row.getByRole('button', { name: /Retry test|重试测试|重新测试/ })).toBeVisible();
     } else {
       await expect(page.locator('[data-ui="supplier-directory-stale"]')).toContainText(/unknown|当前状态未知/);
       await expect(row.getByRole('button', { name: /^Configure$|^配置$/ })).toBeDisabled();
@@ -2457,6 +2479,7 @@ test('supplier catalog handoff survives reload and retries sync without another 
   }) }));
   await page.route('**/api/admin/provider-connections/model_ready/test', async route => {
     expect(route.request().method()).toBe('POST');
+    expect(route.request().postDataJSON()).toEqual({ sync_catalog: true });
     synced = true;
     count += 1;
     await route.fallback();
@@ -2513,7 +2536,9 @@ test('exact supplier model link and last model interruption preserve the draft',
   await expect(model.getByRole('switch')).not.toBeChecked();
   expect(requests[0]).not.toHaveProperty('confirm_interrupted_profile_ids');
   await page.screenshot({ path: testInfo.outputPath('supplier-runtime-interruption-1440.png') });
+  const sync = page.waitForRequest('**/api/admin/provider-connections/model_ready/test');
   await notice.getByRole('button', { name: /Confirm interruption and save|确认中断并保存/ }).click();
+  expect((await sync).postDataJSON()).toEqual({ sync_catalog: true });
   await expect(dialog).toBeHidden();
   expect(requests[1].confirm_interrupted_profile_ids).toEqual(['wp-ai.short-text']);
 });

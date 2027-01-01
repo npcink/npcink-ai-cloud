@@ -102,7 +102,7 @@ assert.match(
 );
 assert.doesNotMatch(pageSource, /providerConnectionForm\.(priority|note)|field_channel_priority|field_channel_note/);
 assert.match(pageSource, /buildProviderConnectionForm\(connection\)/);
-assert.match(pageSource, /setSavedSupplier[\s\S]*directoryError: testFailed \? testErrorMessage/, 'a directory failure must retain saved connection state and retry action');
+assert.match(pageSource, /setSavedSupplier[\s\S]*directoryError: syncCatalog \? testErrorMessage : ''[\s\S]*setError\(syncCatalog \? '' : testErrorMessage\)/, 'only catalog failures retain a directory retry; failed probes must report a connection error');
 assert.match(
   pageSource,
   /useState<AsyncOperationState>\(IDLE_ASYNC_OPERATION\)/,

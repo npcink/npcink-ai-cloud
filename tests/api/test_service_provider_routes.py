@@ -703,9 +703,16 @@ def test_admin_provider_connection_test_syncs_catalog_for_openai_compatible_supp
                     if item["connection_id"] == "deepseek")
 
     assert handoff() == {"state": "pending", "configurable_model_count": 0}
+    probe = client.post(
+        "/internal/admin/v1/provider-connections/deepseek/test",
+        headers=build_internal_headers(idempotency_key="deepseek-probe-only"),
+    )
+    assert probe.json()["data"]["ok"]
+    assert handoff() == {"state": "pending", "configurable_model_count": 0}
 
     test_response = client.post(
         "/internal/admin/v1/provider-connections/deepseek/test",
+        json={"sync_catalog": True},
         headers=build_internal_headers(idempotency_key="provider-connection-deepseek-test"),
     )
 
@@ -716,6 +723,13 @@ def test_admin_provider_connection_test_syncs_catalog_for_openai_compatible_supp
     assert test_data["catalog"]["display_name"] == "DeepSeek"
     assert test_data["catalog"]["adapter_type"] == "openai"
     assert test_data["catalog"]["sync"]["status"] == "synced"
+    synced_at = test_data["connection"]["last_sync_at"]
+    probe = client.post(
+        "/internal/admin/v1/provider-connections/deepseek/test",
+        headers=build_internal_headers(idempotency_key="deepseek-after-sync"),
+    )
+    assert synced_at and probe.json()["data"]["connection"]["last_sync_at"] == synced_at
+    assert handoff() == {"state": "synced", "configurable_model_count": 1}
     assert test_data["receipt"]["event_kind"] == "provider_connection.test"
     assert test_data["receipt"]["scope_id"] == "deepseek"
     assert test_data["receipt"]["audit_filters"]["event_kind"] == "provider_connection.test"
@@ -920,6 +934,7 @@ def test_provider_catalog_sync_keeps_enabled_models_missing_from_partial_upstrea
 
     test_response = client.post(
         "/internal/admin/v1/provider-connections/partial_gateway/test",
+        json={"sync_catalog": True},
         headers=build_internal_headers(idempotency_key="partial-catalog-test"),
     )
     assert test_response.status_code == 200, test_response.text
@@ -1504,6 +1519,7 @@ def _assert_admin_provider_test_failure_is_redacted(
 ) -> None:
     response = client.post(
         f"/internal/admin/v1/provider-connections/{connection_id}/test",
+        json={"sync_catalog": expected_stage == "catalog_sync"},
         headers=build_internal_headers(idempotency_key=idempotency_key),
     )
 
@@ -1538,6 +1554,7 @@ def _assert_admin_provider_test_failure_is_redacted(
         audit_payload = audit_event.payload_json or {}
         assert audit_payload["error_code"] == expected_error_code
         assert audit_payload["message"] == expected_message
+        assert audit_payload["sync_catalog"] is (expected_stage == "catalog_sync")
         assert audit_payload["result"]["test"]["stage"] == expected_stage
         serialized_audit = json.dumps(audit_payload)
         for value in redacted_values:
@@ -1556,6 +1573,11 @@ def _assert_admin_provider_test_failure_is_redacted(
     assert listed["status"] == "ready"
     assert listed["configuration_status"] == "ready"
     assert listed["verification_status"] == "failed"
+    if expected_stage == "web_search_probe":
+        assert "catalog_handoff" not in listed
+    else:
+        expected_handoff = "failed" if expected_stage == "catalog_sync" else "pending"
+        assert listed["catalog_handoff"]["state"] == expected_handoff
     assert listed["attention_required"] is True
     assert "last_test_failed" in listed["attention_reasons"]
 
@@ -2494,6 +2516,7 @@ def test_image_capability_config_survives_refresh_and_removes_disabled_routes(
     for index, missing in enumerate((False, True, False)):
         partial = missing
         refreshed = client.post('/internal/admin/v1/provider-connections/image_gateway/test',
+                                json={"sync_catalog": True},
                                 headers=build_internal_headers(idempotency_key=f'image-sync-{index}'))
         assert refreshed.status_code == 200, refreshed.text
         with get_session(database_url) as session:

@@ -82,7 +82,7 @@ function ConnectionIssue({ connection, translate }: { connection: SupplierConnec
     image_output_hosts_missing: translate('provider_issue_image_output_hosts_missing', 'Image download hosts are missing'),
   };
   const attentionMessages = (connection.attention_reasons || [])
-    .filter((reason) => !connection.catalog_handoff || !['last_test_failed', 'verification_not_observed'].includes(reason))
+    .filter((reason) => connection.catalog_handoff?.state !== 'failed' || reason !== 'last_test_failed')
     .map((reason) => attentionLabels[reason])
     .filter(Boolean);
   if (!connection.enabled || (connection.configured && !attentionMessages.length)) return null;
@@ -132,7 +132,7 @@ type SharedTableProps = {
   onCancelDelete: () => void;
   providerTestStageLabel: (stage: string) => string;
   providerTestMessage: (result: ProviderConnectionTestResult) => string;
-  onTest: (connectionId: string) => void;
+  onTest: (connectionId: string, syncCatalog?: boolean) => void;
   onApproveImageHost: (connection: SupplierConnection) => void;
   translate: Translate;
 };
@@ -152,7 +152,7 @@ type SupplierMoreActionsProps = {
   providerLinks: ReferenceLinkItem[];
   isDeleting: boolean;
   isTesting: boolean;
-  onTest: (connectionId: string) => void;
+  onTest: (connectionId: string, syncCatalog?: boolean) => void;
   onSelectConnection: () => void;
   onRequestDelete: (connection: SupplierConnection) => void;
   translate: Translate;
@@ -346,7 +346,7 @@ export function ModelSupplierTable({
                             disabled={isTesting || isDeleting || isPreflightingDelete}
                             onClick={() => {
                               selectConnection();
-                              onTest(connection.connection_id);
+                              onTest(connection.connection_id, catalogNeedsSync);
                             }}
                           >
                             {isTesting ? translate('testing', 'Testing...') : catalogNeedsSync ? translate('action_sync_supplier_catalog', 'Sync catalog') : translate('action_retry_test', 'Retry test')}

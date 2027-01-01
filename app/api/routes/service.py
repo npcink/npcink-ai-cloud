@@ -705,6 +705,12 @@ class PaymentRefundSucceededPayload(BaseModel):
     raw_event: dict[str, Any] = Field(default_factory=dict)
 
 
+class ProviderConnectionTestPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    sync_catalog: bool = False
+
+
 class ProviderConnectionPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -987,6 +993,7 @@ def _record_provider_connection_audit(
     outcome: str,
     scope_id: str,
     request_payload: ProviderConnectionPayload | None = None,
+    sync_catalog: bool | None = None,
     result: dict[str, Any] | None = None,
     error_code: str = "",
     message: str = "",
@@ -1000,6 +1007,7 @@ def _record_provider_connection_audit(
             scope_id=scope_id,
             payload_json=_provider_connection_audit_payload(
                 request_payload=request_payload,
+                sync_catalog=sync_catalog,
                 result=result,
                 error_code=error_code,
                 message=message,
@@ -1117,6 +1125,7 @@ def _service_setting_audit_result(result: dict[str, Any]) -> dict[str, Any]:
 def _provider_connection_audit_payload(
     *,
     request_payload: ProviderConnectionPayload | None,
+    sync_catalog: bool | None = None,
     result: dict[str, Any] | None,
     error_code: str,
     message: str,
@@ -1126,6 +1135,8 @@ def _provider_connection_audit_payload(
         "credential_value_exposure": "presence_only",
         "content_exposed": False,
     }
+    if sync_catalog is not None:
+        payload["sync_catalog"] = sync_catalog
     if request_payload is not None:
         raw = request_payload.model_dump(mode="json")
         payload["request"] = {
@@ -5275,20 +5286,24 @@ async def delete_admin_provider_connection(
 
 
 @admin_router.post("/provider-connections/{connection_id}/test")
-async def test_admin_provider_connection(request: Request, connection_id: str) -> Any:
+async def test_admin_provider_connection(
+    request: Request, connection_id: str, payload: ProviderConnectionTestPayload | None = None,
+) -> Any:
     auth = await authorize_internal_request(request, require_idempotency=True)
     if auth is not None:
         return auth
     services = get_cloud_services(request)
+    sync_catalog = bool(payload and payload.sync_catalog)
     try:
         result = await run_in_threadpool(ProviderConnectionAdminService(
             services.settings.database_url,
             services.settings,
-        ).test_connection, connection_id)
+        ).test_connection, connection_id, sync_catalog=sync_catalog)
     except ProviderConnectionAdminError as error:
         _record_provider_connection_audit(
             request,
             event_kind="provider_connection.test",
+            sync_catalog=sync_catalog,
             outcome="error",
             scope_id=connection_id,
             error_code=error.error_code,
@@ -5306,6 +5321,7 @@ async def test_admin_provider_connection(request: Request, connection_id: str) -
     audit_event = _record_provider_connection_audit(
         request,
         event_kind="provider_connection.test",
+        sync_catalog=sync_catalog,
         outcome="succeeded" if result.get("ok") else "error",
         scope_id=connection_id,
         result=result,

@@ -219,14 +219,17 @@ class ProviderConnectionAdminService:
             connection["model_usage_references"] = usages.get(provider_id, [])
             if str(connection["kind"]).lower() not in _RUNTIME_CONFIG_CONNECTION_KINDS:
                 selected = allowlist.allowed_model_ids_by_provider.get(provider_id, set())
+                sync_failed = (
+                    connection["last_error_code"] == "provider_connection.catalog_sync_failed"
+                )
                 connection["catalog_handoff"] = {
                     "state": (
                         "disabled" if not connection["enabled"] else
                         "unsupported" if connection["status"] == "unsupported" else
                         "connection_required" if not connection["configured"] else
-                        "failed" if connection["verification_status"] == "failed" else
-                        "pending" if (selected - synced.get(provider_id, set())
-                                      or connection["verification_status"] != "passed") else
+                        "failed" if sync_failed else
+                        "pending" if (not connection["last_sync_at"]
+                                      or selected - synced.get(provider_id, set())) else
                         "synced"
                     ),
                     "configurable_model_count": len(configurable.get(provider_id, set()) & selected)
@@ -341,6 +344,12 @@ class ProviderConnectionAdminService:
                     or row.source_role != normalized["source_role"]
                     or credential is not None
                 )
+                # A successful directory read cannot publish a changed model declaration.
+                if model_connection and any(
+                    (_dict(row.config_json).get(key) or None) != (config.get(key) or None)
+                    for key in ("model_ids", "model_metadata_overrides")
+                ):
+                    row.last_sync_at = None
                 row.provider_type = normalized["provider_type"]
                 row.display_name = normalized["display_name"]
                 row.enabled = normalized["enabled"]
@@ -837,7 +846,7 @@ class ProviderConnectionAdminService:
                 "connection": self._serialize(row),
             }
 
-    def test_connection(self, connection_id: str) -> dict[str, Any]:
+    def test_connection(self, connection_id: str, *, sync_catalog: bool = False) -> dict[str, Any]:
         normalized_id = _normalize_identifier(connection_id, field="connection_id")
         now = datetime.now(UTC)
         with get_session(self.database_url) as session:
@@ -854,11 +863,12 @@ class ProviderConnectionAdminService:
             if not saved_connection_allowed(self.settings.environment, row):
                 raise _unsupported_connection()
             serialized = self._serialize(row)
-            result = self._build_test_result(row, serialized, now=now, session=session)
+            result = self._build_test_result(row, serialized, now=now, sync_catalog=sync_catalog)
             row.last_tested_at = now
             if result["status"] == "ready":
                 row.status = "ready"
-                row.last_sync_at = now
+                if sync_catalog or result["stage"] != "catalog_fetch":
+                    row.last_sync_at = now
                 row.last_error_code = None
                 row.last_error_message = None
             else:
@@ -1193,7 +1203,7 @@ class ProviderConnectionAdminService:
         serialized: dict[str, Any],
         *,
         now: datetime,
-        session: Session,
+        sync_catalog: bool,
     ) -> dict[str, Any]:
         if not bool(row.enabled):
             return _test_result(
@@ -1262,16 +1272,27 @@ class ProviderConnectionAdminService:
                 now=now,
             )
 
-        try:
-            snapshot = merge_configured_catalog_candidates(row, snapshot, adapter=adapter)
-            result = CatalogService(
-                self.database_url, providers={}, settings=self.settings,
-            ).store_provider_snapshot(
-                snapshot, notes=f"connection={row.connection_id}",
-                expected_provider_id=connection_runtime_provider_id(
-                    row.connection_id, _dict(row.config_json),
-                ),
+        provider_id = connection_runtime_provider_id(row.connection_id, _dict(row.config_json))
+        if not provider_id or snapshot.provider_id != provider_id:
+            raise ProviderConnectionAdminError(
+                "catalog.snapshot_identity_conflict",
+                "catalog snapshot does not match the selected provider",
+                status_code=409,
             )
+        sync: dict[str, Any] = {"status": "not_requested"}
+        try:
+            if sync_catalog:
+                snapshot = merge_configured_catalog_candidates(row, snapshot, adapter=adapter)
+                result = CatalogService(
+                    self.database_url, providers={}, settings=self.settings,
+                ).store_provider_snapshot(
+                    snapshot, notes=f"connection={row.connection_id}",
+                    expected_provider_id=provider_id,
+                )
+                sync = {
+                    "status": "synced", "revision": result["revision"],
+                    "provider_id": provider_id, "model_count": len(snapshot.models),
+                }
         except CatalogPublishConflict as error:
             raise ProviderConnectionAdminError(
                 error.error_code, str(error), status_code=409,
@@ -1301,12 +1322,7 @@ class ProviderConnectionAdminService:
                 "model_count": len(models),
                 "upstream_model_count": len(upstream_models),
                 "sample_model_ids": [str(model.model_id) for model in models[:5]],
-                "sync": {
-                    "status": "synced",
-                    "revision": result["revision"],
-                    "provider_id": str(snapshot.provider_id or ""),
-                    "model_count": len(models),
-                },
+                "sync": sync,
             },
         )
 
