@@ -8,7 +8,7 @@ Cloud remains the billing and runtime detail owner. This contract does not move 
 
 ## Source Of Truth
 
-The code truth is `app/domain/commercial/credits.py`.
+See [current charging boundaries](engineering/credit-cost.md#当前计费边界) for the applicable rate and exception. Ordinary usage is priced in `app/domain/commercial/credits.py`. The existing development-only managed delivery component is written by `app/domain/runtime/managed_settlement.py` to the same ledger, not by the ordinary usage registry. Its absence from the registries below is a development gap, not a precedent for new integrations or approval for production.
 
 The [v4 rate decision](engineering/credit-cost.md) applies to new consumption only. For ordinary hosted calls, multiply verified billable CNY by 1.30 and 100 credits per yuan. Round the cumulative run total up to 0.01 credits and debit only the increase. Never add a run, token or tool fee. Missing evidence is not a zero quote. Admission estimates are not debits. Local media processing and separately accepted managed delivery retain their own rules. Purchases remain whole credits. Preserve the original delta and rate on replay. Statement versions describe consumption rows (`mixed` across versions); the policy version describes new debits.
 
