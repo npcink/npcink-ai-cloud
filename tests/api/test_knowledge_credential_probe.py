@@ -35,7 +35,8 @@ def rotated(tmp_path, monkeypatch):
         },
     )
     sent, options = seed_media(url, settings, monkeypatch)
-    _customer_media((client, url, sent, options), search=False, deployment="development")
+    _customer_media((client, url, sent, options), search=False, deployment="development",
+                    legacy=True)
     settings.allow_dev_admin_internal_token_fallback = False
     with get_session(url) as db:
         conn = db.get_one(ProviderConnection, "sf")
@@ -182,7 +183,9 @@ def test_budget_replay_outlives_http_receipt(rotated):
     assert len(sent) == 1
 
 
-@pytest.mark.parametrize("fault", ["budget", "disabled", "no_rotation", "repriced", "fallback"])
+@pytest.mark.parametrize("fault", [
+    "budget", "disabled", "no_rotation", "repriced", "fallback", "other_source",
+])
 def test_probe_requires_current_rotation_and_budget(rotated, fault):
     client, settings, payload, sent, _ = rotated
     with get_session(settings.database_url) as db:
@@ -199,6 +202,8 @@ def test_probe_requires_current_rotation_and_budget(rotated, fault):
 
             current = account_revision(db.get_one(ProviderConnection, "sf"))
             policy.config_json = dict(policy.config_json, account_revision=current)
+        if fault == "other_source":
+            policy.config_json = dict(policy.config_json, account_revision="source:v1:" + "0" * 64)
         if fault == "repriced":
             policy.config_json = dict(policy.config_json, query_price=0.5)
         if fault == "fallback":

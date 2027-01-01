@@ -240,6 +240,24 @@ def test_delivery_policy(tmp_path, existing, monkeypatch, environment):
             and not grant.config_json["items"]
         )
         generation = grant.config_json["generation"]
+    with get_session(db) as session:
+        before_quote = reader.quote(session, site)
+    # Saving a new credential does not change the grant or the selected index.
+    with get_session(db) as session:
+        conn = session.get(ProviderConnection, "siliconflow")
+        conn.secret_ciphertext = "second-fixture"
+        session.commit()
+        current = _configured_reader(session, site)
+        after_quote = current.quote(session, site)
+        assert after_quote["dispatch_revision"] != before_quote["dispatch_revision"]
+        assert current.binding == reader.binding and current.read_index == reader.read_index
+        assert current.price_revision == reader.price_revision and not current.native_search
+        stored = session.get(ServiceSetting, media_index_id(site))
+        assert stored.config_json["generation"] == generation
+    assert status()["delivery_state"] == dict(article="ready", media="ready")
+    previous = media
+    media = read()
+    assert previous["article"]["revision"] != media["article"]["revision"]
     # Already bound without search: changing the shared policy must not upgrade this site.
     search = dict(operation="search", kind="article", enabled=True, confirmed=True,
                   revision=media["article"]["revision"])
@@ -288,6 +306,24 @@ def test_delivery_policy(tmp_path, existing, monkeypatch, environment):
         policy = session.get(ServiceSetting, NEW_MEDIA_POLICY)
         policy.config_json = {**policy.config_json, "native_search": False}
         session.get(ProviderConnection, "siliconflow").secret_ciphertext = "rotated"
+        session.commit()
+    assert not read()["media"]["blocked"]
+    assert status()["delivery_state"] == dict(article="paused", media="ready")
+    assert not status()["media_delivery"]["native_search"]
+    # Recreating a connection under its old ID must not inherit the previous grant.
+    from datetime import timedelta
+
+    with get_session(db) as session:
+        conn = session.get(ProviderConnection, "siliconflow")
+        created = conn.created_at
+        conn.created_at = created + timedelta(seconds=1)
+        session.commit()
+    assert read()["media"]["blocked"] == "account_changed"
+    # A different organization on the same endpoint is not a credential edit.
+    with get_session(db) as session:
+        conn = session.get(ProviderConnection, "siliconflow")
+        conn.created_at = created
+        conn.config_json = dict(conn.config_json, organization="different")
         session.commit()
     assert read()["media"]["blocked"] == "account_changed"
     rotated = status()

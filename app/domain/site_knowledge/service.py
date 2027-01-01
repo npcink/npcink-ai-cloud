@@ -46,8 +46,9 @@ from app.domain.site_knowledge.article_embedding import (
     ARTICLE_SPACE,
     ArticleEmbeddingGrant,
     _configured_reader,
-    account_revision,
+    dispatch_pin,
     has_article_partition,
+    matches_source,
     rejects_parallel_write,
 )
 from app.domain.site_knowledge.backends import (
@@ -1688,7 +1689,10 @@ class SiteKnowledgeService:
         if ARTICLE_SPACE in run.policy_json:
             binding = run.policy_json[ARTICLE_SPACE]
             verified = isinstance(binding, dict) and binding.get("space") == VL_SPACE_ID and (
-                binding.get("account") == account_revision(source)
+                isinstance(binding.get("account"), str)
+                and matches_source(source, binding["account"])
+                and all(run.policy_json["embedding_price_cny"].get(k) == v
+                        for k, v in dispatch_pin(source, binding["account"]).items())
                 and binding.get("index", "") == self.article_index
             )
         else:

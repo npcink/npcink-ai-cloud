@@ -92,8 +92,9 @@ from app.domain.site_knowledge.article_embedding import (
     ANSWER_QUERY,
     ARTICLE_SPACE,
     ArticleEmbeddingGrant,
-    account_revision,
     article_fence,
+    is_source_binding,
+    matches_source,
 )
 from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_SEARCH_ABILITY,
@@ -112,6 +113,14 @@ SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET = "provider_account_spend_budget"
 IMAGE_PROMPT_ROUTE = "image_prompt_text_route"
 DEFAULT_WARNING_RATIO = 0.8
 _CNY = "CNY"
+
+
+def _knowledge_quote_fields(policy: dict[str, Any]) -> set[str]:
+    fields = {"model_id", "route", "unit", "source", "revision", "price_input", "max_input_tokens"}
+    binding = policy.get(ARTICLE_SPACE)
+    if isinstance(binding, dict) and is_source_binding(binding.get("account")):
+        fields.add("dispatch_revision")
+    return fields
 
 
 def has_saved_text_price_cny(policy: dict[str, object]) -> bool:
@@ -506,16 +515,7 @@ class ProviderBudgetService:
             or request.retry_count != 0
             or any(getattr(request, field) is not None for field in TEXT_PRICE_FIELDS)
             or not isinstance(quote, dict)
-            or set(quote)
-            != {
-                "model_id",
-                "route",
-                "unit",
-                "source",
-                "revision",
-                "price_input",
-                "max_input_tokens",
-            }
+            or set(quote) != _knowledge_quote_fields(policy)
             or quote["model_id"] != VL_MODEL
             or quote["source"] != "operator_embedding_price_cny"
             or type(quote["max_input_tokens"]) is not int
@@ -554,7 +554,7 @@ class ProviderBudgetService:
         if (
             row is None
             or (shared and (self.article_grant is None
-                            or account_revision(row) != self.article_grant.account_revision))
+                            or not matches_source(row, self.article_grant.account_revision)))
             or (not shared and not matches_vl_profile(row))
             or not row.secret_ciphertext
             or type(provider) is not SiliconFlowProviderAdapter
@@ -603,10 +603,7 @@ class ProviderBudgetService:
             run.ability_name != SITE_KNOWLEDGE_SEARCH_ABILITY or run.status != "running"
             or run.cancel_requested_at is not None or group not in ("exact", "semantic")
             or not isinstance(quote, dict)
-            or set(quote) != {
-                "model_id", "route", "unit", "source", "revision",
-                "price_input", "max_input_tokens",
-            }
+            or set(quote) != _knowledge_quote_fields(run.policy_json or {})
             or quote["source"] != "operator_rerank_price_cny" or quote["model_id"] != RERANK_MODEL
             or type(quote["max_input_tokens"]) is not int
             or not 0 < quote["max_input_tokens"] <= 2147483647
@@ -632,7 +629,7 @@ class ProviderBudgetService:
                 raise self._native_budget_error("article rerank authorization changed")
             slot = getattr(provider, "provider_connection_id", None)
             row = session.get(ProviderConnection, slot) if slot else None
-            if (not row or account_revision(row) != grant.account_revision
+            if (not row or not matches_source(row, grant.account_revision)
                     or provider.base_url != row.base_url or provider.extra_headers != {}
                     or getattr(provider, "connection_route", None) != provider_connection_route(row)
                     or not provider.api_key or not hmac.compare_digest(

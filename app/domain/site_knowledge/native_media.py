@@ -38,7 +38,12 @@ from app.domain.runtime.provider_execution import (
     RuntimeProviderExecutionService,
 )
 from app.domain.site_knowledge import media_projection
-from app.domain.site_knowledge.article_embedding import account_revision
+from app.domain.site_knowledge.article_embedding import (
+    account_revision,
+    dispatch_pin,
+    is_source_binding,
+    matches_source,
+)
 from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_CONTRACTS,
     SITE_KNOWLEDGE_PROFILE_ID,
@@ -142,7 +147,8 @@ def bind_new_media_index(session: Session, site: Site, *, deployment: str = "pro
     providers = execution_connections_by_provider(
         session.scalars(select(ProviderConnection).where(ProviderConnection.enabled.is_(True)))
     ).get("siliconflow", [])
-    if len(providers) != 1 or not _ready_provider(providers[0], cfg):
+    if (len(providers) != 1 or not _ready_provider(providers[0])
+            or not matches_source(providers[0], cfg["account_revision"])):
         return
     session.add(Site(site_id=index, account_id=site.account_id, name="Media index",
                      metadata_json={"media_source_site": site.site_id}))
@@ -156,11 +162,10 @@ def bind_new_media_index(session: Session, site: Site, *, deployment: str = "pro
     session.flush()
 
 
-def _ready_provider(row: ProviderConnection, cfg: dict[str, Any]) -> bool:
+def _ready_provider(row: ProviderConnection) -> bool:
     return bool(row.base_url == SITE_KNOWLEDGE_VECTOR_BASE_URL
                 and row.source_role == "execution_source" and row.provider_type == "siliconflow"
-                and row.status == "ready" and row.secret_ciphertext
-                and cfg.get("account_revision") == account_revision(row))
+                and row.status == "ready" and row.secret_ciphertext)
 
 
 def managed_media(session: Session, site_id: str) -> bool:
@@ -192,6 +197,11 @@ def _deployed(session: Session, settings: Settings, cfg: dict[str, Any], action:
     assert policy
     if action == "search":
         _require(cfg.get("native_search") is True and policy.get("native_search") is True)
+    # Only the transient manifest participates in run pins, never the stored grant.
+    if is_source_binding(policy["account_revision"]):
+        row = _media_source(session)
+        _require(matches_source(row, policy["account_revision"]))
+        cfg.update(dispatch_pin(row, policy["account_revision"]))
     cfg.update({k: policy[k] for k in ("revision", "image_price", "query_price")})
     return True
 
@@ -289,7 +299,7 @@ def _manifest(session: Session, index: Site) -> dict[str, Any]:
         raise ProviderExecutionError("provider.invalid_request", "No media grant", retryable=False)
     config = row.config_json or {}
     _require(
-        isinstance(config, dict)
+        isinstance(config, dict) and "dispatch_revision" not in config
         and not ("host_sync_v1" in config and ("policy" in config or "deployment" in config))
         and config.get("probe") == "vl8b-pixels-4096.v1"
         and _manifest_valid(
@@ -369,16 +379,23 @@ def _claim_image(session: Session, index: Site, cfg: dict[str, Any], aid: int) -
     grant.metadata_json = {**metadata, "image_attempts_v1": sorted(attempts | {key})}
 
 
+def _media_source(session: Session) -> ProviderConnection:
+    rows = session.scalars(select(ProviderConnection).where(
+        ProviderConnection.enabled.is_(True)
+    ).execution_options(populate_existing=True))
+    providers = execution_connections_by_provider(rows).get("siliconflow", [])
+    _require(len(providers) == 1 and _ready_provider(providers[0]))
+    return providers[0]
+
+
 def media_route(
     session: Session, settings: Settings, tariff: dict[str, Any], *, account: str, image: bool,
 ) -> tuple[ProviderConnection, SiliconFlowProviderAdapter, dict[str, Any]]:
     """Resolve the shared execution account and its fixed per-modality quote."""
-    providers = execution_connections_by_provider(
-        session.scalars(select(ProviderConnection).where(ProviderConnection.enabled.is_(True)))
-    ).get("siliconflow", [])
-    _require(len(providers) == 1)
-    row = providers[0]
-    _require(_ready_provider(row, {"account_revision": account}))
+    row = _media_source(session)
+    _require(account_revision(row) == account)
+    if "dispatch_revision" in tariff:
+        _require(matches_source(row, tariff.get("account_revision")))
     adapter = build_provider_adapter_from_connection(settings, row)
     if (
         not isinstance(adapter, SiliconFlowProviderAdapter)
@@ -513,8 +530,9 @@ def execute_media(
             ):
                 return [attachment_id]
             _capacity(repo, index, attachment_id, media_limit, settings)
+        pin = cfg.get("dispatch_revision", cfg.get("account_revision", ""))
         row, adapter, quote = media_route(
-            session, settings, cfg, account=cfg.get("account_revision", ""), image=sync,
+            session, settings, cfg, account=pin, image=sync,
         )
         payload = (
             {"image": "data:image/jpeg;base64," + _thumbnail(jpeg)} if sync else PREFIX + query
@@ -579,7 +597,7 @@ def execute_media(
             and run.account_id == index.account_id
             and row.enabled
             and row.status == "ready"
-            and account_revision(row) == cfg["account_revision"]
+            and account_revision(row) == pin
             and _matches(run, policy)
             and media_policy(current, digest, attachment_id) == policy
         )
