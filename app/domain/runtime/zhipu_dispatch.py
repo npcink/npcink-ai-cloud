@@ -1,4 +1,4 @@
-"""One pre-approved development task. Not a route, replay switch or source of spending authority."""
+"""Fixed-origin transport for one signed Smart Ask task."""
 
 from datetime import UTC, datetime
 from math import isfinite
@@ -7,16 +7,15 @@ import httpx
 from sqlalchemy.orm import Session
 
 from app.adapters.providers.zhipu_managed import _id, _require, _ZhipuSession
-from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.config import Settings
-from app.core.db import begin_sqlite_write, get_session
+from app.core.db import get_session
 from app.core.models import ProviderConnection, RunRecord, Site
 from app.core.runtime_config import production_runtime_enabled
-from app.core.secrets import decrypt_provider_connection_secret, decrypt_runtime_execution_input
+from app.core.secrets import decrypt_provider_connection_secret
 from app.core.security import RequestAuthContext
 from app.domain.commercial.currency import cny_amount
 from app.domain.provider_connections.zhipu_account import ACCOUNT, ORIGIN, revision, stored_account
-from app.domain.runtime.managed_agent import ABILITY, Step, _digest, _save, advance
+from app.domain.runtime.managed_agent import ABILITY, Step, _digest, advance
 from app.domain.runtime.provider_budget import NativeTextBudgetAttempt, ProviderBudgetService
 
 
@@ -115,43 +114,6 @@ class ZhipuManaged(_ZhipuSession):
         )
         _require(not receipt.replayed and len(receipt.claim_ids) == 2)
         run.policy_json = {**(run.policy_json or {}), "zhipu_dispatch": self.dispatch_tag}
-
-    def finish_waiting(self) -> None:
-        """The grant is gone. Fail only its local tool wait, never infer provider settlement."""
-        cfg = self._settings
-        with get_session(cfg.database_url) as db:
-            begin_sqlite_write(db)
-            repo = RuntimeRepository(db)
-            run = repo.get_run_for_update(self._run_id)
-            if (
-                not run
-                or run.status != "running"
-                or run.site_id != self._site
-                or run.ability_name != ABILITY
-                or run.execution_kind != "managed_agent"
-                or (run.policy_json or {}).get("zhipu_dispatch") != self.dispatch_tag
-                or run.cancel_requested_at
-                or run.canceled_at
-                or run.result_purged_at
-                or not run.retention_expires_at
-                or run.retention_expires_at.replace(tzinfo=UTC) <= datetime.now(UTC)
-            ):
-                return
-            state = decrypt_runtime_execution_input(run.execution_input_ciphertext, settings=cfg)
-            if (
-                state.get("binding") != _digest(self.session_scope)
-                or state.get("status") != "waiting"
-                or not state.get("calls")
-                or "sending" in state
-                or state.get("receipt_required")
-            ):
-                return
-            code = "managed_tool_window_closed"
-            repo.mark_run_failed(
-                run, error_code=code, error_message="Approval closed awaiting tool result"
-            )
-            _save(run, cfg, dict(owner=state["owner"], status="failed", code=code))
-            db.commit()
 
     def _eligible(
         self, db: Session, run: RunRecord, *, delivery: bool = False
@@ -260,9 +222,5 @@ def trusted_step(
     step: Step,
     delivery_credits: int,
 ) -> dict:
-    """Execute one step from a trusted Cloud host; never mount on the public router.
-
-    The adapter instance is constructed for one run with its account revision and
-    CNY cap. ``advance`` calls ``reserve`` before the first provider POST.
-    """
+    """Reserve inside the start transaction, before the first provider POST."""
     return advance(settings, adapter, auth, step, None, delivery_credits=delivery_credits)

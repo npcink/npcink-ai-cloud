@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import OperationalError
 
 from app.api.main import create_app
-from app.api.routes.managed_agent import approved_host_app
+from app.core.config import ManagedBinding
 from app.core.db import get_session
 from app.core.models import (
     CreditLedgerEntry,
@@ -70,7 +70,16 @@ def bound_tasks(tmp_path, monkeypatch, historical_vector_hits):
         settings=settings.model_copy(update={"environment": "development"}),
     )
     host = TestClient(create_app(services))
-    revision = configure_dispatch_account(host, url)
+    revision = configure_dispatch_account(host, url, daily=2)
+    services.settings.managed_binding = ManagedBinding(
+        site_id=site,
+        key_id="key_default",
+        actor="b" * 64,
+        agent_id="agt_pilot",
+        environment_id="env_pilot",
+        account_revision=revision,
+    )
+    host = TestClient(create_app(services))
     sent = []
 
     def transport(request):
@@ -87,24 +96,12 @@ def bound_tasks(tmp_path, monkeypatch, historical_vector_hits):
         if task == tasks[1]:
             _history(url, settings)
         wire = ZhipuWire()
-        with approved_host_app(
-            host.app,
-            site_id=site,
-            key_id="key_default",
-            actor="b" * 64,
-            approved_task=START["task"],
-            agent_id="agt_pilot",
-            environment_id="env_pilot",
-            account_revision=revision,
-            delivery_credits=5,
-            max_cny=0.2,
-        ):
-            assert send(host, task_id=task, **START).json()["data"]["status"] == "running"
-            (call,) = send(host, task_id=task).json()["data"]["calls"]
-            calls.append(call)
-            item = receipt(call, native(client, call), titles)
-            children.append(item["search_run_id"])
-            assert send(host, task_id=task, action="submit", results=[item]).status_code == 200
+        assert send(host, task_id=task, **START).json()["data"]["status"] == "running"
+        (call,) = send(host, task_id=task).json()["data"]["calls"]
+        calls.append(call)
+        item = receipt(call, native(client, call), titles)
+        children.append(item["search_run_id"])
+        assert send(host, task_id=task, action="submit", results=[item]).status_code == 200
     assert children[0] != children[1] and calls[0]["id"] == calls[1]["id"]
     pid, other_pid = [managed_run_id(site, task) for task in tasks]
     return url, client, sent, calls, children, pid, other_pid, titles
