@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import KW_ONLY, dataclass
+from datetime import UTC
 from functools import lru_cache
 from hashlib import sha256
 
@@ -38,6 +39,32 @@ def account_revision(row: ProviderConnection) -> str:
     return sha256(
         f"{row.connection_id}:{route.identity}:{row.secret_ciphertext}".encode()
     ).hexdigest()
+
+
+def source_binding(row: ProviderConnection) -> str:
+    """Durable Cloud connection instance, not a claim about an upstream account ID."""
+    created = row.created_at
+    if created.tzinfo is not None:
+        created = created.astimezone(UTC).replace(tzinfo=None)
+    route = provider_connection_route(row)
+    identity = f"{created.isoformat()}:{route.image_identity}"
+    return "source:v1:" + sha256(identity.encode()).hexdigest()
+
+
+def is_source_binding(binding: object) -> bool:
+    return isinstance(binding, str) and binding.startswith("source:v1:")
+
+
+def matches_source(row: ProviderConnection, binding: object) -> bool:
+    # Old pins are one-way hashes. Never infer their source after a mismatch.
+    return binding == (source_binding(row) if is_source_binding(binding) else account_revision(row))
+
+
+def dispatch_pin(row: ProviderConnection, binding: str) -> dict[str, str]:
+    # The legacy grant itself already pins its credential. Withdrawals have no quote.
+    if is_source_binding(binding):
+        return {"dispatch_revision": account_revision(row)}
+    return {}
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,11 +168,12 @@ class ArticleEmbeddingGrant:
             or row.status != "ready"
             or row.base_url != SITE_KNOWLEDGE_VECTOR_BASE_URL
             or not row.secret_ciphertext
-            or self.account_revision != account_revision(row)
+            or not matches_source(row, self.account_revision)
         ):
             return None
         return {
             "unit": "per_million_tokens_cny",
+            **dispatch_pin(row, self.account_revision),
             "source": "operator_embedding_price_cny",
             "revision": self.price_revision,
             "model_id": VL_MODEL,
@@ -257,8 +285,10 @@ def bind_new_article_index(
     if (session.get(ServiceSetting, key) or session.get(Site, index)
             or has_article_partition(session, site.site_id)):
         return
-    probe = ArticleEmbeddingGrant(site.site_id, cfg["account_revision"], cfg["probe_revision"],
-                                  cfg["price_revision"], cfg["price_input"], 1024)
+    probe = ArticleEmbeddingGrant(
+        site.site_id, cfg["account_revision"], cfg["probe_revision"],
+        cfg["price_revision"], cfg["price_input"], 1024,
+    )
     if not probe.quote(session, site.site_id):
         return
     digest = sha256(f"{site.account_id}:{site.site_id}:{index}:{VL_SPACE_ID}".encode()).hexdigest()

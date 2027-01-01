@@ -277,6 +277,8 @@ def seed_media(url, settings, monkeypatch):
     options = {}
 
     def reply(request):
+        if "expected_credential" in options:
+            assert request.headers["authorization"] == "Bearer " + options["expected_credential"]
         assert str(request.url) == "https://api.siliconflow.cn/v1/embeddings"
         data = json.loads(request.content)
         assert set(data) == {"model", "input"} and data["model"] == VL_MODEL

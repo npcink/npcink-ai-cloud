@@ -32,6 +32,8 @@ from app.domain.site_knowledge.article_embedding import (
     _article_policy,
     account_revision,
     bind_new_article_index,
+    matches_source,
+    source_binding,
 )
 from app.domain.site_knowledge.native_media import (
     NEW_MEDIA_POLICY,
@@ -83,7 +85,9 @@ class DeliveryConflict(ValueError):
     pass
 
 
-def _source(db: Session, settings: Settings, lock: bool) -> tuple[str, str, dict[str, Any]]:
+def _source(
+    db: Session, settings: Settings, lock: bool,
+) -> tuple[ProviderConnection | None, str, dict[str, Any]]:
     if (
         settings.environment not in {"production", "development"}
         or (settings.environment == "development" and (
@@ -91,15 +95,15 @@ def _source(db: Session, settings: Settings, lock: bool) -> tuple[str, str, dict
         ))
         or settings.site_knowledge_vector_backend != "zilliz_cloud"
     ):
-        return "", "environment", {}
+        return None, "environment", {}
     return _provider_budget(db, settings, lock)
 
 
 def _provider_budget(
     db: Session, settings: Settings, lock: bool
-) -> tuple[str, str, dict[str, Any]]:
+) -> tuple[ProviderConnection | None, str, dict[str, Any]]:
     if settings.commercial_emergency_stop:
-        return "", "emergency_stop", {}
+        return None, "emergency_stop", {}
     query = select(ProviderConnection).where(ProviderConnection.enabled.is_(True))
     if lock:
         db.scalars(
@@ -109,22 +113,21 @@ def _provider_budget(
         db.scalars(query.options(defer(ProviderConnection.secret_ciphertext)))
     ).get(PROVIDER, [])
     if len(rows) != 1:
-        return "", "provider", {}
+        return None, "provider", {}
     row = rows[0]
-    revision = account_revision(row)
-    if row.connection_id == VL_CONNECTION_ID or not _ready_provider(
-        row, {"account_revision": revision}
-    ):
-        return "", "provider", {}
+    if row.connection_id == VL_CONNECTION_ID or not _ready_provider(row):
+        return None, "provider", {}
     try:
         limits, _ = ProviderBudgetService().native_limits(db, [PROVIDER])
     except ProviderExecutionError:
-        return "", "budget", {}
-    return revision, "", limits
+        return None, "budget", {}
+    return row, "", limits
 
 
-def _view(db: Session, settings: Settings, *, lock: bool = False) -> tuple[dict[str, Any], str]:
-    account, blocked, limits = _source(db, settings, lock)
+def _view(
+    db: Session, settings: Settings, *, lock: bool = False,
+) -> tuple[dict[str, Any], ProviderConnection | None]:
+    source, blocked, limits = _source(db, settings, lock)
     result: dict[str, Any] = {"model": VL_MODEL, "blocked": blocked}
     for kind, key in POLICIES.items():
         row = db.get(ServiceSetting, key)
@@ -157,14 +160,15 @@ def _view(db: Session, settings: Settings, *, lock: bool = False) -> tuple[dict[
             or (not enabled and not (row.metadata_json or {}).get("delivery_revision"))
         ):
             reason = "invalid"
-        elif row and account and cfg.get("account_revision") != account:
+        elif row and source and not matches_source(source, cfg.get("account_revision")):
             reason = "account_changed"
         elif settings.environment == "development" and not _mounted(kind):
             reason = kind + "_mount"
         material = [
             settings.environment,
             key,
-            account,
+            account_revision(source) if source else "",
+            source_binding(source) if source else "",
             limits,
             blocked,
             enabled,
@@ -185,7 +189,7 @@ def _view(db: Session, settings: Settings, *, lock: bool = False) -> tuple[dict[
             else None,
             "image_price": cfg.get("image_price") if valid and kind == "media" else None,
         }
-    return result, account
+    return result, source
 
 
 def _mounted(kind: str) -> bool:
@@ -205,12 +209,12 @@ def bind_new_delivery(db: Session, settings: Settings, site: Site) -> None:
     media = _media_policy(db, env)
     if not article and not media:
         return
-    account, blocked, _ = _source(db, settings, False)
-    if blocked:
+    source, blocked, _ = _source(db, settings, False)
+    if blocked or not source:
         return
-    if article and article["account_revision"] == account and _mounted("article"):
+    if article and matches_source(source, article["account_revision"]) and _mounted("article"):
         bind_new_article_index(db, site, deployment=env)
-    if media and media["account_revision"] == account and _mounted("media"):
+    if media and matches_source(source, media["account_revision"]) and _mounted("media"):
         bind_new_media_index(db, site, deployment=env)
 
 
@@ -226,14 +230,14 @@ def site_delivery_state(
     if not reader and not media:
         return state
     if settings.environment == "development":
-        account, blocked, _ = _provider_budget(db, settings, False)
+        source, blocked, _ = _provider_budget(db, settings, False)
         active = not blocked and settings.site_knowledge_vector_backend == "zilliz_cloud"
         article_active = active and _mounted("article")
         media_active = active and _mounted("media")
         if reader and not reader.development_policy:
             reader = None
     else:
-        account, blocked, _ = _source(db, settings, False)
+        source, blocked, _ = _source(db, settings, False)
         article_active = media_active = not blocked and native_zilliz.activated(db)
     if reader:
         index = db.get(Site, reader.read_index) if reader.read_index else None
@@ -243,7 +247,7 @@ def site_delivery_state(
             and (index.metadata_json or {}).get(article_projection.PENDING, []) == []
             and reader.incremental
             and reader.price_revision
-            and reader.account_revision == account
+            and source is not None and matches_source(source, reader.account_revision)
         )
         state["article"] = "ready" if ready else "paused"
     if media:
@@ -254,7 +258,8 @@ def site_delivery_state(
             and row
             and (row.metadata_json or {}).get(media_projection.STATE, "ready") == "ready"
             and row.config_json
-            and row.config_json.get("account_revision") == account
+            and source is not None
+            and matches_source(source, row.config_json.get("account_revision"))
         )
         state["media"] = "ready" if ready_media else "paused"
     return state
@@ -276,7 +281,7 @@ def save_delivery(
                 ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET, with_for_update=True
             )
         row = db.get(ServiceSetting, key, with_for_update=True)
-        view, account = _view(db, settings, lock=change.enabled)
+        view, source = _view(db, settings, lock=change.enabled)
         old = view[change.kind]
         search = change.operation == "search"
         if (
@@ -299,12 +304,14 @@ def save_delivery(
             if change.enabled:
                 meta["search_price_revision"] = price_revision
         elif change.enabled:
+            if source is None:
+                raise DeliveryConflict
             price_revision = uuid4().hex
             cfg.update(
                 deployment=settings.environment,
                 retrieval="milvus",
                 incremental=True,
-                account_revision=account,
+                account_revision=cfg.get("account_revision") or source_binding(source),
             )
             if change.kind == "article":
                 cfg.update(

@@ -1964,6 +1964,46 @@ def test_production_article_delivery_requires_site_bound_reader(pilot):
         assert queued and queued.status == "queued"
 
 
+def test_rotated_paid_article_queue_cannot_spend_against_fresh_credential(pilot):
+    from app.adapters.providers.registry import resolve_execution_provider_adapters
+    from app.domain.site_knowledge.article_embedding import (
+        NEW_ARTICLE_POLICY,
+        reader_key,
+        source_binding,
+    )
+
+    url, settings, queue, client, _, sent = pilot
+    _bind(pilot)
+    for env in (settings, client.app.state.services.settings):
+        env.environment = "development"
+        env.site_knowledge_vector_backend = "zilliz_cloud"
+    with get_session(url) as db:
+        reader = db.get_one(ServiceSetting, reader_key("site_alpha"))
+        conn = db.get_one(ProviderConnection, "siliconflow")
+        cfg = dict(reader.config_json, deployment="development", retrieval="milvus",
+                   account_revision=source_binding(conn))
+        db.add(ServiceSetting(setting_id=NEW_ARTICLE_POLICY, setting_kind=NEW_ARTICLE_POLICY,
+                              status="ready", enabled=True, config_json=cfg))
+        reader.config_json = dict(cfg, policy=NEW_ARTICLE_POLICY)
+        db.commit()
+    response = _execute(client, _change(), idempotency_key="before-rotation")
+    assert response["json"]["data"]["status"] == "queued"
+    with get_session(url) as db:
+        conn = db.get_one(ProviderConnection, "siliconflow")
+        conn.secret_ciphertext = encrypt_provider_connection_secret(
+            "new-fixture", settings=settings,
+        )
+        db.commit()
+    worker = RuntimeService(url, settings=settings, runtime_queue=queue,
+                            providers=resolve_execution_provider_adapters(settings))
+    result = worker.process_next_queued_run(timeout_seconds=0)
+    assert result["status"] == "failed" and not sent
+    with get_session(url) as db:
+        run = db.get_one(RunRecord, result["run_id"])
+        assert run.error_code == "provider.budget_configuration_missing"
+        assert not db.query(ProviderBudgetClaim).count()
+
+
 def test_auto_article_policy_stop_blocks_paid_worker_but_not_removal(pilot):
     from app.adapters.providers.registry import resolve_execution_provider_adapters
     from app.core.models import Site
@@ -2027,7 +2067,7 @@ def test_production_article_first_worker(pilot, monkeypatch, mode, environment):
 
     url, settings, queue, client, _, sent = pilot
     _bind(pilot)
-    from app.domain.site_knowledge.article_embedding import NEW_ARTICLE_POLICY
+    from app.domain.site_knowledge.article_embedding import NEW_ARTICLE_POLICY, source_binding
 
     settings.environment = environment
     client.app.state.services.settings.environment = environment
@@ -2037,6 +2077,8 @@ def test_production_article_first_worker(pilot, monkeypatch, mode, environment):
         row = db.get(ServiceSetting, reader_key("site_alpha"))
         row.config_json = dict(row.config_json, deployment=environment, retrieval="milvus")
         if environment == "development":
+            conn = db.get_one(ProviderConnection, "siliconflow")
+            row.config_json = dict(row.config_json, account_revision=source_binding(conn))
             db.add(ServiceSetting(
                 setting_id=NEW_ARTICLE_POLICY, setting_kind=NEW_ARTICLE_POLICY, status="ready",
                 enabled=True, config_json=dict(row.config_json),
@@ -2086,6 +2128,17 @@ def test_production_article_first_worker(pilot, monkeypatch, mode, environment):
         early["input"].pop("operation_source")
         early["input"].update(documents=[], withdrawn_post_ids=[123])
         assert _execute(client, early, idempotency_key="early")["status_code"] == 200
+        if environment == "development":
+            # A queued free withdrawal must survive rotation. The next paid run uses the new key.
+            with get_session(url) as db:
+                conn = db.get_one(ProviderConnection, "siliconflow")
+                conn.secret_ciphertext = encrypt_provider_connection_secret(
+                    "replacement-fixture", settings=settings,
+                )
+                db.commit()
+            worker = RuntimeService(url, settings=settings, runtime_queue=queue,
+                                    providers=resolve_execution_provider_adapters(settings))
+            assert worker.providers["siliconflow"].api_key == "replacement-fixture"
         assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
         assert writes == [("site_beta", "post", 123)] and not sent
         writes.clear()

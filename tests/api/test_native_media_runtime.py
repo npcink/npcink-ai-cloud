@@ -9,11 +9,14 @@ from app.core.models import (
     MediaArtifact,
     ProviderBudgetClaim,
     ProviderCallRecord,
+    ProviderConnection,
     RunRecord,
     ServiceSetting,
     SiteKnowledgeChunk,
 )
+from app.core.secrets import encrypt_provider_connection_secret
 from app.domain.media_artifacts.store import LocalVolumeArtifactStore
+from app.domain.site_knowledge.article_embedding import source_binding
 from app.domain.site_knowledge.media_projection import _backend as real_media_backend
 from app.domain.site_knowledge.native_media import SURFACE
 from tests.api.test_site_knowledge_runtime import (
@@ -514,7 +517,7 @@ def test_budget_refusal_is_not_a_dispatch_or_permission_to_replay(media, monkeyp
         assert claim.index_bucket == ("monthly" if case == "incremental" else "initial")
 
 
-def _customer_media(media, *, search=True, deployment="production"):
+def _customer_media(media, *, search=True, deployment="production", legacy=False):
     from app.core.models import Site
     from app.domain.site_knowledge.native_media import NEW_MEDIA_POLICY, bind_new_media_index
 
@@ -529,6 +532,8 @@ def _customer_media(media, *, search=True, deployment="production"):
         policy = {k: old.config_json[k] for k in (
             "probe", "revision", "image_price", "query_price", "account_revision"
         )}
+        if not legacy:
+            policy["account_revision"] = source_binding(db.get_one(ProviderConnection, "sf"))
         db.delete(old)
         db.delete(db.get(Site, INDEX))
         db.flush()
@@ -630,6 +635,39 @@ def test_development_managed_media_fails_closed(media, tmp_path, monkeypatch, fa
     assert not sent and not options["flat"].rows
 
 
+def test_rotation_during_media_dispatch_charges_once_without_publication(media, deployment):
+    from app.domain.site_knowledge.vector_profile_contract import VL_MODEL
+
+    _customer_media(media, deployment=deployment)
+    client, url, sent, options = media
+    settings = client.app.state.services.settings
+
+    def rotate():
+        with get_session(url) as db:
+            db.get_one(ProviderConnection, "sf").secret_ciphertext = (
+                encrypt_provider_connection_secret("replacement-fixture", settings=settings)
+            )
+            db.commit()
+        return httpx.Response(200, json={
+            "model": VL_MODEL,
+            "usage": {"prompt_tokens": 18, "image_tokens": 100, "total_tokens": 118,
+                      "completion_tokens": 0},
+            "data": [{"index": 0, "embedding": [1] * 4096}],
+        })
+
+    options["response"] = rotate
+    request = body("index")
+    request["input"]["generation"] = _media_state(client, "initial")["generation"]
+    run = _execute(client, request, idempotency_key="rotate")["json"]["data"]
+    assert run["status"] == "failed" and len(sent) == 1 and not options["flat"].rows
+    with get_session(url) as db:
+        assert not db.query(SiteKnowledgeChunk).count()
+        assert db.query(ProviderCallRecord).filter_by(run_id=run["run_id"]).count() == 1
+        claims = db.query(ProviderBudgetClaim).filter_by(run_id=run["run_id"]).all()
+        assert len(claims) == 2 and all(c.actual_cost == 0.0001926 for c in claims)
+        assert "dispatch_revision" not in db.get_one(ServiceSetting, INDEX).config_json
+
+
 def test_customer_media_lifecycle(media, deployment):
     from app.domain.site_knowledge.native_media import NEW_MEDIA_POLICY
 
@@ -656,6 +694,14 @@ def test_customer_media_lifecycle(media, deployment):
     request["input"]["generation"] = current["generation"]
     same = _execute(client, request, idempotency_key="unchanged")
     assert same["json"]["data"]["status"] == "succeeded" and len(sent) == 1
+    with get_session(url) as db:
+        conn = db.get_one(ProviderConnection, "sf")
+        conn.secret_ciphertext = encrypt_provider_connection_secret(
+            "replacement-fixture", settings=client.app.state.services.settings,
+        )
+        db.commit()
+    assert _media_state(client, "rotated") == current
+    options["expected_credential"] = "replacement-fixture"
     search = _execute(client, body("search"), idempotency_key="find")
     assert search["json"]["data"]["result"]["results"] == [dict(attachment_id=7, sha256=DIGEST)]
     assert len(flat.calls) == 1

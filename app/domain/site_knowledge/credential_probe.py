@@ -24,6 +24,7 @@ from app.domain.runtime.provider_budget import (
     VL_CREDENTIAL_PROBE,
     ProviderBudgetService,
 )
+from app.domain.site_knowledge.article_embedding import account_revision, is_source_binding
 from app.domain.site_knowledge.delivery_settings import DeliveryConflict, _view
 from app.domain.site_knowledge.native_media import (
     NEW_MEDIA_POLICY,
@@ -56,12 +57,12 @@ def _current(db: Session, settings: Settings, probe: CredentialProbe) -> str:
     begin_sqlite_write(db)
     db.get(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET, with_for_update=True)
     db.get(ServiceSetting, NEW_MEDIA_POLICY, with_for_update=True)
-    view, account = _view(db, settings, lock=True)
+    view, source = _view(db, settings, lock=True)
     policy = view["media"]
     if (view["blocked"] or not policy["enabled"] or policy["blocked"] != "account_changed"
-            or policy["revision"] != probe.revision or not account):
+            or policy["revision"] != probe.revision or not source):
         raise DeliveryConflict
-    return account
+    return account_revision(source)
 
 
 def _audit(db: Session, ctx: ServiceAuditContext, outcome: str, data: dict[str, Any]) -> int:
@@ -95,6 +96,9 @@ def probe_credential(
         policy = db.get_one(ServiceSetting, NEW_MEDIA_POLICY)
         # Use the operator's frozen tariff, not the old site's authorization.
         cfg = dict(policy.config_json or {})
+        # This endpoint is only for legacy pins, never a route-change override.
+        if is_source_binding(cfg.get("account_revision")):
+            raise DeliveryConflict
         row, adapter, quote = media_route(
             db, settings, cfg, account=account, image=probe.kind == "image",
         )
