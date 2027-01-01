@@ -84,8 +84,10 @@ def probe_credential(
     # One dispatch per operation key, even if a replay changes the requested modality.
     run = RunRecord(
         run_id="vl_probe_" + sha256(audit.idempotency_key.encode()).hexdigest(),
-        site_id="admin-capability-probe", ability_name=VL_CREDENTIAL_PROBE,
-        profile_id=VL_CREDENTIAL_PROBE, execution_kind="embedding",
+        execution_kind="embedding",
+        site_id="admin-capability-probe",
+        ability_name=VL_CREDENTIAL_PROBE,
+        profile_id=VL_CREDENTIAL_PROBE,
         policy_json={"input_kind": probe.kind},
     )
     with get_session(settings.database_url) as db:
