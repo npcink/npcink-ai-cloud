@@ -364,3 +364,23 @@ for (const defect of ['null-item', 'wrong-row-account', 'missing-summary', 'miss
     expect(writes).toEqual([]);
   });
 }
+
+test('account summary preserves hundredths without writes', async ({ page }, info) => {
+  const quota = quotaFixture(id);
+  Object.assign(quota.ai_credits, { used: 1.99, remaining: 98.01, usage_ratio: 0.0199 });
+  const ledger = ledgerFixture(id);
+  Object.assign(ledger.summary, { net_used_ai_credits: 1.99, consumed_ai_credits: 1.99,
+    total_ai_credits: 1.99, net_ai_credit_delta: -1.99, entry_count: 2 });
+  await mocks(page, { quotaPayloadController: { value: quota }, ledgerPayloadController: { value: ledger } });
+  const writes = writesOn(page);
+  await page.goto(`/admin/accounts/${id}`);
+  await page.getByRole('tab', { name: creditTab }).click();
+  const summary = page.locator('[data-ui="account-credit-summary"]');
+  for (const width of [1440, 1056]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(summary).toContainText('1.99');
+    await expect(summary).toContainText('98.01');
+    await summary.screenshot({ path: info.outputPath(`credits-${width}.png`) });
+  }
+  expect(writes).toEqual([]);
+});

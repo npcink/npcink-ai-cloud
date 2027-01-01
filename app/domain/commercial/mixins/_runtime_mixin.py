@@ -37,6 +37,7 @@ from app.domain.catalog.pricing import (
     NATIVE_TEXT_COST,
 )
 from app.domain.commercial.credits import (
+    AI_CREDIT_RATE_VERSION,
     SITE_KNOWLEDGE_INDEX_METERING_CLASS,
     TEXT_PROVIDER_FAULTS,
     package_credit_net_delta,
@@ -576,10 +577,7 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
                 if request_kind == "execute"
                 else 0.0
             )
-            projected_total = self._coerce_float(current_total) + max(
-                0.0,
-                request_projection,
-            )
+            projected_total = round(self._coerce_float(current_total) + request_projection, 6)
             if limit <= 0 or projected_total <= limit:
                 continue
             budget_action = self._resolve_budget_policy_action(
@@ -941,7 +939,9 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
             metadata_json=metadata_json,
             created_at=getattr(event, "created_at", None),
         )
-        self.allocate_runtime_credit(repository, ledger_entry)
+        # A pre-cutover idempotency hit can lack package allocation metadata.
+        if getattr(ledger_entry, "rate_version", None) == AI_CREDIT_RATE_VERSION:
+            self.allocate_runtime_credit(repository, ledger_entry)
 
     def allocate_runtime_credit(
         self, repository: CommercialCreditRepository, ledger_entry: object | None
@@ -952,7 +952,9 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
         entry = cast(Any, ledger_entry)
         entry_metadata = getattr(entry, "metadata_json", None)
         entry_metadata = dict(entry_metadata) if isinstance(entry_metadata, dict) else {}
-        if self._coerce_float(entry_metadata.get("paid_credit_consumed")) > 0:
+        # Allocation commits with the debit. A replay after the account has spent more
+        # must not reassign an earlier package-only or bonus-only debit to a paid grant.
+        if "package_credit_consumed" in entry_metadata or "paid_credit_consumed" in entry_metadata:
             return
         subscription_id = str(getattr(entry, "subscription_id", "") or "")
         subscription = (
@@ -1002,8 +1004,10 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
             package_limit,
             package_net_before,
         )
-        paid_credits = max(0.0, current_credits - package_remaining_before)
+        paid_credits = round(max(0.0, current_credits - package_remaining_before), 6)
         if paid_credits <= 0:
+            entry_metadata["package_credit_consumed"] = current_credits
+            entry.metadata_json = entry_metadata
             return
         bonus_used = 0.0
         if bonus is not None:

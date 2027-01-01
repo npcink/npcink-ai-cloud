@@ -460,10 +460,10 @@ export function PortalSiteUsageDialog({
     };
   }, [activeView, isDayMode, isOpen, loadDayPage, siteId, siteContextReady]);
 
-  const formatQuotaValue = (value: unknown) => formatNumber(Math.round(Number(value || 0)));
-  const formatCreditAmount = (value: number) => formatNumber(Math.abs(Math.round(value)));
+  const formatQuotaValue = (value: unknown) => formatNumber(Number(value || 0));
+  const formatCreditAmount = (value: number) => formatNumber(Math.abs(value));
   const formatCreditPoints = (value: number) =>
-    t('portal.usage.credit_points_value', { count: formatNumber(Math.abs(Math.round(value))) }, '{{count}} AI credits');
+    t('portal.usage.credit_points_value', { count: formatNumber(Math.abs(value)) }, '{{count}} AI credits');
   const eventFeatureText = (entry: PortalCreditEvent, field: 'title' | 'detail') =>
     t(
       `portal.usage.credit_ledger_feature_${entry.feature_key}_${field}`,

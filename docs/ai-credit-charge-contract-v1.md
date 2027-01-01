@@ -10,6 +10,8 @@ Cloud remains the billing and runtime detail owner. This contract does not move 
 
 The code truth is `app/domain/commercial/credits.py`.
 
+The [v3 rate decision](engineering/credit-cost.md) applies to new consumption only. A positive token receipt costs 0.01 credits per started ten tokens, independently of the unchanged run fee. Purchases remain whole credits. Preserve the original delta and rate on replay. Statement versions describe consumption rows (`mixed` across versions); the policy version describes new debits.
+
 Every billable AI capability must be represented by:
 
 - `AI_CREDIT_COMPONENT_POLICY_REGISTRY` for ledger components.

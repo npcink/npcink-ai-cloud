@@ -16,7 +16,9 @@ from app.domain.commercial.credits import (
     AI_CREDIT_FEATURE_CHARGE_RULES,
     AI_CREDIT_FEATURE_CHARGE_RULES_VERSION,
     AI_CREDIT_RATE_VERSION,
+    build_credit_breakdown_from_ledger,
     estimate_runtime_request_ai_credits,
+    ledger_rate_version,
     list_ai_credit_feature_charge_rules,
     record_credit_ledger_component,
     usage_meter_credit_component,
@@ -172,8 +174,10 @@ def test_native_article_estimate_matches_short_metered_search(tmp_path: Path) ->
     )
     assert service._estimate_runtime_request_ai_credits(request) == 1
     request.input_payload["search_surface"] = "wordpress_native_articles_v1"
-    assert service._estimate_runtime_request_ai_credits(request) == 2
-    for quantity, expected in [(0, 0), (20, 1), (1000, 1), (1001, 2)]:
+    assert service._estimate_runtime_request_ai_credits(request) == 1.01
+    for quantity, expected in [
+        (0, 0), (1, 0.01), (10, 0.01), (11, 0.02), (1000, 1), (1001, 1.01),
+    ]:
         event = SimpleNamespace(meter_key="tokens_total", quantity=quantity,
                                 execution_kind="knowledge", payload_json={})
         component = usage_meter_credit_component(event)
@@ -333,7 +337,7 @@ def test_cache_usage_meters_do_not_discount_token_credit_component() -> None:
     assert token_component is not None
     assert token_component["source_type"] == "tokens_total"
     assert token_component["quantity"] == 4233
-    assert token_component["ai_credits"] == 5
+    assert token_component["ai_credits"] == 4.24
     assert cache_components == [None, None, None, None]
 
 
@@ -341,9 +345,9 @@ def test_record_credit_ledger_component_is_idempotent(tmp_path: Path) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     component = {
-        **AI_CREDIT_COMPONENT_POLICY_REGISTRY["runs"],
-        "quantity": 2.0,
-        "ai_credits": 2.0,
+        **AI_CREDIT_COMPONENT_POLICY_REGISTRY["tokens_total"],
+        "quantity": 7.0,
+        "ai_credits": 0.01,
     }
     with get_session(database_url) as session:
         repository = CommercialRepository(session)
@@ -378,7 +382,8 @@ def test_record_credit_ledger_component_is_idempotent(tmp_path: Path) -> None:
     assert first is not None
     assert second is not None
     assert first.ledger_entry_id == second.ledger_entry_id
-    assert first.ai_credit_delta == -2.0
+    assert first.ai_credit_delta == -0.01
+    assert first.rate == 0.01 and first.rate_unit == "10_tokens_rounded_up"
     assert first.rate_version == AI_CREDIT_RATE_VERSION
     dispose_engine(database_url)
 
@@ -422,7 +427,21 @@ def test_admin_credit_estimate_excludes_site_knowledge_index_maintenance(
 
     assert by_key["runs"]["ai_credits"] == 1.0
     assert by_key["tokens_total"]["quantity"] == 500.0
-    assert by_key["tokens_total"]["ai_credits"] == 1
+    assert by_key["tokens_total"]["ai_credits"] == 0.5
     assert by_key["vector_documents"]["ai_credits"] == 0.0
     assert by_key["vector_chunks"]["ai_credits"] == 0.0
     assert "provider_calls_other" not in by_key
+
+
+def test_mixed_credit_versions_keep_debits_without_repricing() -> None:
+    old = SimpleNamespace(event_type="consume", source_type="tokens_total", quantity=1,
+                          rate_version="ai-credit-ledger-v2", rate=1, ai_credit_delta=-1,
+                          rate_unit="1000_tokens_rounded_up")
+    new = SimpleNamespace(event_type="consume", source_type="tokens_total", quantity=1,
+                          rate_version=AI_CREDIT_RATE_VERSION, rate=0.01, ai_credit_delta=-0.01,
+                          rate_unit="10_tokens_rounded_up")
+    for entries in ([old, new], [new, old]):
+        assert ledger_rate_version(entries) == "mixed"
+        item, = build_credit_breakdown_from_ledger(entries)
+        assert item["rate_unit"] == "1000_tokens_mixed_rounding"
+        assert item["ai_credits"] == 1.01

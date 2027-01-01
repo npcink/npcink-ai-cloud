@@ -169,7 +169,9 @@ def test_dispatch_returns_connection_with_durable_admission_and_spend_claims(
                 "runs": 1, "provider_calls": 1, "tokens_in": 1, "tokens_out": 1, "tokens_total": 1,
                 "cost_cny": 1, "input_tokens_uncached": 1,
             }
-            assert sum(c.ai_credit_delta for c in session.scalars(select(CreditLedgerEntry))) == -2
+            assert sorted(session.scalars(select(CreditLedgerEntry.ai_credit_delta))) == [
+                -1, -0.15,
+            ]
             assert all(
                 c.status == "reconciled" for c in session.scalars(select(ProviderBudgetClaim))
             )
@@ -201,7 +203,9 @@ def test_inflight_replay_reuses_durable_run_without_another_provider_call(tmp_pa
                 "runs": 1, "provider_calls": 1, "tokens_in": 1, "tokens_out": 1, "tokens_total": 1,
                 "cost_cny": 1, "input_tokens_uncached": 1,
             }
-            assert sum(c.ai_credit_delta for c in session.scalars(select(CreditLedgerEntry))) == -2
+            assert sorted(session.scalars(select(CreditLedgerEntry.ai_credit_delta))) == [
+                -1, -0.15,
+            ]
 
 
 @pytest.mark.parametrize("limit", ["concurrency", "credits"])
@@ -355,7 +359,9 @@ def test_idempotency_replays_before_resolving_current_routes(tmp_path: Path, mon
         assert replay.run_id == first.run_id and replay.idempotent_replay
         assert len(adapter.attempts) == 1
         with get_session(harness.database_url) as session:
-            assert sum(c.ai_credit_delta for c in session.scalars(select(CreditLedgerEntry))) == -2
+            assert sorted(session.scalars(select(CreditLedgerEntry.ai_credit_delta))) == [
+                -1, -0.15,
+            ]
 
 
 def test_legacy_identity_can_replay_and_upgrade_without_current_candidates(

@@ -176,12 +176,12 @@ export function creditBreakdownLabel(
 }
 
 export function formatSignedCreditDelta(value: number): string {
-  const rounded = Math.round(Number(value || 0));
-  const formatted = formatInteger(Math.abs(rounded));
-  if (rounded > 0) {
+  const amount = Number(value || 0);
+  const formatted = formatInteger(Math.abs(amount));
+  if (amount > 0) {
     return `+${formatted}`;
   }
-  if (rounded < 0) {
+  if (amount < 0) {
     return `-${formatted}`;
   }
   return formatted;

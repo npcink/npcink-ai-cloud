@@ -11,7 +11,7 @@ from app.domain.commercial.credits import usage_meter_credit_component
 from tests.domain.test_native_text_pricing import QUOTE
 
 
-def debit(key: str, quantity: int, kind: str = "text") -> int:
+def debit(key: str, quantity: int, kind: str = "text") -> Decimal:
     component = usage_meter_credit_component(
         SimpleNamespace(
             meter_key=key,
@@ -22,35 +22,35 @@ def debit(key: str, quantity: int, kind: str = "text") -> int:
     )
     assert component is not None
     value = component["ai_credits"]
-    assert isinstance(value, (int, float)) and int(value) == value
-    return int(value)
+    assert isinstance(value, (int, float))
+    return Decimal(str(value))
 
 
 @pytest.mark.parametrize(
     ("runs", "calls", "points", "capacity", "yuan"),
     [
-        pytest.param(1, [(800, 100)], 2, 50, "0.002400", id="title"),
-        pytest.param(1, [(2400, 300)], 4, 25, "0.007200", id="summary"),
+        pytest.param(1, [(800, 100)], 1.9, 52, "0.002400", id="title"),
+        pytest.param(1, [(2400, 300)], 3.7, 27, "0.007200", id="summary"),
         pytest.param(1, [(3000, 3000)], 7, 14, "0.030000", id="translation"),
-        pytest.param(2, [(500, 100), (3200, 600)], 7, 14, "0.013000", id="ask"),
-        pytest.param(1, [(800, 100), (800, 100)], 3, 33, "0.004800", id="two-billable-calls"),
+        pytest.param(2, [(500, 100), (3200, 600)], 6.4, 15, "0.013000", id="ask"),
+        pytest.param(1, [(800, 100), (800, 100)], 2.8, 35, "0.004800", id="two-billable-calls"),
         pytest.param(1, [(900, 100)], 2, 50, "0.002600", id="exact-thousand"),
-        pytest.param(1, [(450, 50), (450, 50)], 3, 33, "0.002600", id="split"),
-        pytest.param(1, [(900, 101)], 3, 33, "0.002608", id="over-thousand"),
+        pytest.param(1, [(450, 50), (450, 50)], 2, 50, "0.002600", id="split"),
+        pytest.param(1, [(900, 101)], 2.01, 49, "0.002608", id="over-thousand"),
     ],
 )
 def test_text_workload(
     runs: int,
     calls: list[tuple[int, int]],
-    points: int,
+    points: float,
     capacity: int,
     yuan: str,
 ) -> None:
     total, cost = text_workload(runs, calls)
-    assert (total, 100 // total, cost) == (points, capacity, Decimal(yuan))
+    assert (total, 100 // total, cost) == (Decimal(str(points)), capacity, Decimal(yuan))
 
 
-def text_workload(runs: int, calls: list[tuple[int, int]]) -> tuple[int, Decimal]:
+def text_workload(runs: int, calls: list[tuple[int, int]]) -> tuple[Decimal, Decimal]:
     total = runs * debit("runs", 1)
     cost = Decimal(0)
     for incoming, outgoing in calls:
@@ -76,23 +76,23 @@ ASK = [(500, 100), (3200, 600)]
 @pytest.mark.parametrize(
     ("calls", "points", "yuan", "capacities"),
     [
-        pytest.param(TITLE, 2, "0.0024", (150, 250, 400), id="title"),
-        pytest.param(SUMMARY, 4, "0.0072", (75, 125, 200), id="summary"),
-        pytest.param(ASK, 7, "0.0130", (42, 71, 114), id="ask"),
-        pytest.param(TITLE + SUMMARY, 6, "0.0096", (50, 83, 133), id="editor"),
-        pytest.param(TITLE + SUMMARY + ASK, 13, "0.0226", (23, 38, 61), id="editor-ask"),
+        pytest.param(TITLE, 1.9, "0.0024", (157, 263, 421), id="title"),
+        pytest.param(SUMMARY, 3.7, "0.0072", (81, 135, 216), id="summary"),
+        pytest.param(ASK, 6.4, "0.0130", (46, 78, 125), id="ask"),
+        pytest.param(TITLE + SUMMARY, 5.6, "0.0096", (53, 89, 142), id="editor"),
+        pytest.param(TITLE + SUMMARY + ASK, 12, "0.0226", (25, 41, 66), id="editor-ask"),
         pytest.param(
             [(8000, 100), (8000, 300), (500, 100), (8800, 600)],
-            33, "0.0594", (9, 15, 24), id="long-context",
+            30.4, "0.0594", (9, 16, 26), id="long-context",
         ),
     ],
 )
 def test_free_and_bonus_capacity(
-    calls: list[tuple[int, int]], points: int, yuan: str, capacities: tuple[int, int, int]
+    calls: list[tuple[int, int]], points: float, yuan: str, capacities: tuple[int, int, int]
 ) -> None:
     # One accepted run per call. Combine balances before rounding down.
     total, cost = text_workload(len(calls), calls)
-    assert (total, cost) == (points, Decimal(yuan))
+    assert (total, cost) == (Decimal(str(points)), Decimal(yuan))
     assert tuple(balance // total for balance in (300, 500, 800)) == capacities
 
 
@@ -109,9 +109,10 @@ def test_additional_tool_costs() -> None:
         (2, 8, 0.04, "0.05260"),
         (4.5, 13.5, 0.15, "0.09990"),
         (9, 27, 0.30, "0.19980"),
+        (13, 68, 1.30, "0.40750"),  # Kimi K3.1 Pro, base tokens only
     ],
 )
-def test_public_price_sensitivity_20261220(
+def test_public_price_sensitivity_20270101(
     incoming: float,
     outgoing: float,
     cached: float,
@@ -127,4 +128,4 @@ def test_public_price_sensitivity_20261220(
         assert amount is not None
         total += Decimal(str(amount))
         points += debit("tokens_total", usage.total_tokens)
-    assert (points, total) == (20, Decimal(expected))
+    assert (points, total) == (19, Decimal(expected))

@@ -65,9 +65,11 @@ from app.core.models import (
 from app.domain.commercial.audit_context import ServiceAuditContext
 from app.domain.commercial.credits import (
     AI_CREDIT_COMPONENT_LABELS,
+    AI_CREDIT_COMPONENT_POLICY_REGISTRY,
     AI_CREDIT_RATE_VERSION,
     build_credit_breakdown_from_ledger,
     is_site_knowledge_index_meter_event,
+    ledger_rate_version,
     package_credit_net_delta,
     package_credit_remaining_from_net_delta,
     rounded_token_credits,
@@ -2314,7 +2316,9 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
             plan_version=plan_version,
         )
         ledger_source = bool(credit_ledger_entries)
-        credit_rate_version = AI_CREDIT_RATE_VERSION if ledger_source else "ai-credit-estimate-v2"
+        credit_rate_version = (
+            ledger_rate_version(credit_ledger_entries) if ledger_source else "ai-credit-estimate-v3"
+        )
         ai_credit_ledger_summary = self._summarize_credit_ledger_entries(credit_ledger_entries)
         credit_breakdown = build_credit_breakdown_from_ledger(credit_ledger_entries)
         if not credit_breakdown and not ledger_source:
@@ -2818,7 +2822,7 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
             "generated_at": self._serialize_datetime(now),
             "period_start_at": self._serialize_datetime(period_start_at),
             "period_end_at": self._serialize_datetime(period_end_at),
-            "rate_version": AI_CREDIT_RATE_VERSION,
+            "rate_version": ledger_rate_version(summary_entries),
             "filters": {
                 "source_type": normalized_source_type,
                 "site_ids": site_ids or [],
@@ -3366,8 +3370,8 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
                 "label": "Model tokens",
                 "quantity": round(token_count, 6),
                 "unit": "token",
-                "rate": 1.0,
-                "rate_unit": "1000_tokens_rounded_up",
+                "rate": AI_CREDIT_COMPONENT_POLICY_REGISTRY["tokens_total"]["rate"],
+                "rate_unit": AI_CREDIT_COMPONENT_POLICY_REGISTRY["tokens_total"]["rate_unit"],
                 "ai_credits": token_credits,
             },
             {

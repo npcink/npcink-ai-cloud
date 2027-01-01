@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from decimal import Decimal
 from itertools import batched
 from uuid import uuid4
 
@@ -65,14 +66,12 @@ class CommercialCreditRepository(CommercialCreditLedgerQueries):
         if existing is not None:
             return existing
 
-        normalized_credit_delta = round(float(ai_credit_delta or 0.0), 6)
-        if (
-            event_type == CREDIT_LEDGER_EVENT_CONSUME
-            and not float(normalized_credit_delta).is_integer()
-        ):
-            raise ValueError("consume ai_credit_delta must be an integer credit unit")
         if event_type == CREDIT_LEDGER_EVENT_CONSUME:
-            normalized_credit_delta = float(int(normalized_credit_delta))
+            # Validate before legacy six-place normalization, never round a malformed debit.
+            units = Decimal(str(ai_credit_delta)) * 100
+            if not units.is_finite() or units != units.to_integral_value():
+                raise ValueError("consume ai_credit_delta must be a multiple of 0.01")
+        normalized_credit_delta = round(float(ai_credit_delta or 0.0), 6)
 
         entry = CreditLedgerEntry(
             ledger_entry_id=f"cle_{uuid4().hex}",

@@ -707,7 +707,7 @@ def test_native_distinct_retry_settles_each_attempt_once(
         )))
         assert len(rows) == 2
         assert {(r.provider_call_id, r.ai_credit_delta) for r in rows} == {
-            (None, -1), (later.id, -2),
+            (None, -1), (later.id, -1.1),
         }
 
 
@@ -1074,7 +1074,7 @@ def test_context_cannot_waive_text_credit(database_url: str, error: str | None) 
             runtime.run_lifecycle_service.fail_run(
                 RuntimeRepository(session), run, error_code=error, error_message="rejected",
             )
-        assert sorted(session.scalars(select(CreditLedgerEntry.ai_credit_delta))) == [-2, -1]
+        assert sorted(session.scalars(select(CreditLedgerEntry.ai_credit_delta))) == [-1.1, -1]
 
 
 def test_legacy_unpriced_flash_stays_unknown_on_replay(database_url: str) -> None:
@@ -1146,8 +1146,26 @@ def test_text_charge_splits_bonus_before_purchase(
         call = _record(session, commercial, COMMAND, USAGE_CONTEXT)
         session.flush()
         entry = session.scalars(select(CreditLedgerEntry).where(
-            CreditLedgerEntry.provider_call_id == call.id, CreditLedgerEntry.ai_credit_delta == -2,
+            CreditLedgerEntry.provider_call_id == call.id,
+            CreditLedgerEntry.ai_credit_delta == -1.1,
         )).one()
         assert entry.metadata_json["connection_bonus_consumed"] == 1
-        assert entry.metadata_json["paid_credit_consumed"] == 1
-        assert bonus.remaining == 0 and grant.remaining_ai_credits == 2
+        assert entry.metadata_json["paid_credit_consumed"] == 0.1
+        assert bonus.remaining == 0 and grant.remaining_ai_credits == 2.9
+        # Replay both package-only and split allocations after the bonus is exhausted.
+        for debit in session.scalars(select(CreditLedgerEntry).where(
+            CreditLedgerEntry.run_id == RUN_ID,
+        )):
+            commercial.allocate_runtime_credit(repo, debit)
+        assert bonus.remaining == 0 and grant.remaining_ai_credits == 2.9
+        # A v2 package-only receipt may predate allocation metadata entirely.
+        accepted = session.scalars(select(CreditLedgerEntry).where(
+            CreditLedgerEntry.run_id == RUN_ID, CreditLedgerEntry.source_type == "runs",
+        )).one()
+        accepted.rate_version = "ai-credit-ledger-v2"
+        accepted.metadata_json = {}
+        session.flush()
+        commercial._record_credit_for_usage_meter_event(
+            repository=repo, event=session.get_one(UsageMeterEvent, int(accepted.source_id)),
+        )
+        assert accepted.metadata_json == {} and grant.remaining_ai_credits == 2.9

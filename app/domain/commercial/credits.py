@@ -14,7 +14,7 @@ from app.domain.site_knowledge.contracts import (
 
 # Bound checkout to the previous largest supported single purchase.
 MAX_CREDIT_QUANTITY = 150_000
-AI_CREDIT_RATE_VERSION = "ai-credit-ledger-v2"
+AI_CREDIT_RATE_VERSION = "ai-credit-ledger-v3"
 AI_CREDIT_CHARGE_CONTRACT_VERSION = "ai-credit-charge-contract-v1"
 SITE_KNOWLEDGE_INDEX_METERING_CLASS = "site_knowledge_index_maintenance"
 PAID_CREDIT_BALANCE_SOURCE_TYPES = frozenset(
@@ -131,9 +131,10 @@ AI_CREDIT_COMPONENT_POLICY_REGISTRY: dict[str, dict[str, object]] = {
         "label": AI_CREDIT_COMPONENT_LABELS["tokens_total"],
         "charge_mode": "consume",
         "unit": "token",
-        "rate": 1.0,
-        "rate_unit": "1000_tokens_rounded_up",
-        "rounding": "ceil_per_1000",
+        "rate": 0.01,
+        "rate_unit": "10_tokens_rounded_up",
+        "rounding": "ceil_per_10",
+        "minimum_charge": 0.01,
     },
     "web_search": {
         "source_type": "web_search",
@@ -628,8 +629,20 @@ def record_credit_ledger_component(
     )
 
 
-def rounded_token_credits(quantity: int | float) -> int:
-    return _ceil_positive(_coerce_float(quantity) / 1000.0)
+def rounded_token_credits(quantity: int | float) -> float:
+    """Count whole hundredths per receipt before converting to the public credit unit."""
+    tokens = max(0, ceil(quantity))
+    return ((tokens + 9) // 10) / 100
+
+
+def ledger_rate_version(entries: Iterable[object]) -> str:
+    """Report actual consumption versions, not today's policy on historical statements."""
+    versions = {
+        str(version) for entry in entries
+        if getattr(entry, "event_type", None) == "consume"
+        and (version := getattr(entry, "rate_version", None))
+    }
+    return "mixed" if len(versions) > 1 else next(iter(versions), AI_CREDIT_RATE_VERSION)
 
 
 def build_credit_breakdown_from_ledger(entries: Iterable[object]) -> list[dict[str, object]]:
@@ -661,6 +674,9 @@ def build_credit_breakdown_from_ledger(entries: Iterable[object]) -> list[dict[s
                 "ai_credits": 0.0,
             },
         )
+        if source_type == "tokens_total" and item["rate_unit"] != getattr(entry, "rate_unit", None):
+            # Both versions price 1 credit/1k; individual receipts retain their rounding.
+            item.update(rate=1.0, rate_unit="1000_tokens_mixed_rounding")
         item["quantity"] = _coerce_float(item.get("quantity")) + _coerce_float(
             getattr(entry, "quantity", 0.0)
         )
@@ -706,9 +722,3 @@ def _payload_token(payload: dict[str, object], *keys: str) -> str:
         if value:
             return value
     return ""
-
-
-def _ceil_positive(value: float) -> int:
-    if value <= 0:
-        return 0
-    return int(ceil(value))

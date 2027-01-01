@@ -7969,7 +7969,7 @@ def test_portal_summary_usage_entitlements_and_audit_routes(tmp_path: Path) -> N
     assert quota_summary["ai_credits"]["key"] == "ai_credits"
     assert quota_summary["ai_credits"]["limit"] == 2000.0
     assert quota_summary["ai_credits"]["estimated"] is False
-    assert quota_summary["ai_credit_policy"]["rate_version"] == "ai-credit-ledger-v2"
+    assert quota_summary["ai_credit_policy"]["rate_version"] == "ai-credit-ledger-v3"
     assert quota_summary["ai_credit_policy"]["topup_policy"] == (
         "operator_topups_apply_to_target_period_only"
     )
