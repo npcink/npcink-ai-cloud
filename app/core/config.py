@@ -6,7 +6,7 @@ import re
 from functools import lru_cache
 from urllib.parse import urlsplit
 
-from pydantic import Field, PrivateAttr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core import database_defaults
@@ -56,6 +56,18 @@ def _validate_encryption_root(field_name: str, raw_value: str | None) -> None:
         )
 
 
+class ManagedBinding(BaseModel):
+    """Non-secret resource assignment. Never supplied by a task request."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    site_id: str = Field(min_length=1, max_length=128)
+    key_id: str = Field(min_length=1, max_length=128)
+    actor: str = Field(pattern=r"^[0-9a-f]{64}$")
+    agent_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")
+    environment_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")
+    account_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class Settings(BaseSettings):
     _vector_settings_db_owned: bool = PrivateAttr(default=False)
 
@@ -71,6 +83,7 @@ class Settings(BaseSettings):
 
     project_name: str = Field(default="Npcink AI Cloud")
     environment: str = Field(default="production")
+    managed_binding: ManagedBinding | None = None
     commercial_emergency_stop: bool = Field(default=False)
     first_connection_bonus_budget: int = Field(default=0, ge=0)
     deployment_release: str = Field(default="development")

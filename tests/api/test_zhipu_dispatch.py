@@ -532,3 +532,81 @@ def test_scoped_browser_dispatch(tmp_path, monkeypatch, denied_first):
         clock[0] = 300
         assert send(client).status_code == 403
     assert send(client).status_code == 404
+
+
+@pytest.mark.parametrize("case", ["answer", "pending_revoke", "ack_revoke", "unknown"])
+def test_daily_rebuilds_transport(tmp_path, monkeypatch, case):
+    from hashlib import sha256
+
+    from fastapi.testclient import TestClient
+
+    from app.api.main import create_app
+    from app.core.config import ManagedBinding
+    from app.core.models import CreditLedgerEntry
+    from tests.api.test_managed_agent import READ, SEARCH, bound_search, send
+
+    url, settings, _, original = _build_client(
+        tmp_path, settings_overrides={"environment": "development"}
+    )
+    service, _, replay, wire = setup_replay(url, settings, original, "site_alpha")
+    settings.managed_binding = ManagedBinding(
+        site_id="site_alpha",
+        key_id="key_default",
+        actor="b" * 64,
+        agent_id="agt_pilot",
+        environment_id="env_pilot",
+        account_revision=replay.grant.account_revision,
+    )
+
+    def restart():
+        return TestClient(create_app(original.app.state.services))
+
+    def transport(request):
+        assert request.headers["authorization"] == "Bearer synthetic-only-key"
+        request.headers["authorization"] = "Bearer offline"
+        response = wire.handle(request)
+        if case == "unknown" and wire.posts:
+            raise httpx.ReadTimeout("unknown")
+        return response
+
+    monkeypatch.setattr(httpx, "HTTPTransport", lambda **kw: httpx.MockTransport(transport))
+    client = restart()
+    assert send(client, actor="c" * 64, **START).status_code == 403
+    assert send(client, **START, agent_id="other").status_code == 400
+    first = send(client, **START)
+    assert first.status_code == 200, first.text
+    assert send(restart(), **START).json()["data"] == first.json()["data"]
+    assert wire.created == 1
+    if case == "unknown":
+        assert first.json()["data"]["status"] == "failed"
+        assert wire.posts.count("user.message") == 1
+        return
+    for result in (SEARCH, READ):
+        pending = send(restart()).json()["data"]
+        assert pending["status"] == "waiting", pending
+        if case == "pending_revoke":
+            service.save_connection(dict(DRAFT, enabled=False), operation="update")
+            assert send(restart()).status_code == 403
+            assert wire.posts == ["user.message"]
+            return
+        if result is SEARCH:
+            result = bound_search(client, pending["calls"][0], result)
+        for _ in range(2):
+            assert (
+                send(restart(), action="submit", results=[result]).json()["data"]["status"]
+                == "running"
+            )
+    final = send(restart()).json()["data"]
+    assert final["receipt_required"]
+    ack = dict(action="delivered", answer_sha256=sha256(final["answer"].encode()).hexdigest())
+    if case == "ack_revoke":
+        service.save_connection(dict(DRAFT, enabled=False), operation="update")
+    for _ in range(2):
+        assert send(restart(), **ack).status_code == (403 if case == "ack_revoke" else 200)
+    assert wire.posts == ["user.message", "user.custom_tool_result", "user.custom_tool_result"]
+    with get_session(url) as db:
+        fees = db.scalars(
+            select(CreditLedgerEntry).filter_by(source_type="managed_agent_delivery")
+        ).all()
+        assert [e.ai_credit_delta for e in fees] == ([-5] if case == "answer" else [])
+        assert len(db.scalars(select(ProviderBudgetClaim)).all()) == 2

@@ -6,7 +6,7 @@ from math import isfinite
 import httpx
 from sqlalchemy.orm import Session
 
-from app.adapters.providers.zhipu_managed import _require, _ZhipuSession
+from app.adapters.providers.zhipu_managed import _id, _require, _ZhipuSession
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.config import Settings
 from app.core.db import begin_sqlite_write, get_session
@@ -33,12 +33,19 @@ class ZhipuManaged(_ZhipuSession):
         site_id: str,
         agent_id: str,
         environment_id: str,
-        approved_task: str,
+        approved_task: str | None,
         account_revision: str,
         max_cny: float,
     ) -> None:
         _require(type(max_cny) in (float, int) and isfinite(max_cny) and max_cny > 0)
-        _require(bool(approved_task.strip()) and len(approved_task) <= 1000)
+        _require(
+            (approved_task is None and settings.managed_binding is not None)
+            or (
+                isinstance(approved_task, str)
+                and bool(approved_task.strip())
+                and len(approved_task) <= 1000
+            )
+        )
         self._settings = settings
         self._run_id = run_id
         self._site = site_id
@@ -46,9 +53,32 @@ class ZhipuManaged(_ZhipuSession):
         self._limit = max_cny
         self._task_hash = _digest(approved_task)
         self._init_session(
-            agent_id, environment_id, approved_task, httpx.HTTPTransport(retries=0, trust_env=False)
+            agent_id,
+            environment_id,
+            approved_task or "",
+            httpx.HTTPTransport(retries=0, trust_env=False),
         )
         self._http.event_hooks["request"].append(self._authorize)
+
+        if settings.managed_binding is not None:
+            self._trial_id = _digest(["daily.v1", run_id, settings.managed_binding.model_dump()])
+
+    def resume(self, run: RunRecord, state: dict) -> None:
+        if self._settings.managed_binding is None:
+            return
+        if not run.request_fingerprint:
+            raise ValueError("Missing task fingerprint")
+        self._task_hash = run.request_fingerprint
+        _require((run.policy_json or {}).get("zhipu_dispatch") == self.dispatch_tag)
+        if run.status == "running" and state.get("session"):
+            self._sid = _id(state["session"], self.session_prefix)
+            self._sent = set(state["seen"])
+            if state.get("event_anchor"):
+                self._anchors[self._sid] = _id(state["event_anchor"])
+
+    def checkpoint(self, state: dict) -> None:
+        if self._settings.managed_binding is not None:
+            state["event_anchor"] = self._anchors.get(self._sid)
 
     @property
     def dispatch_tag(self) -> str:

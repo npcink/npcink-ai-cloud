@@ -27,6 +27,7 @@ from app.domain.runtime.errors import RuntimeErrorBase
 from app.domain.runtime.managed_agent import Step, _digest, advance, managed_run_id
 from app.domain.runtime.zhipu_dispatch import ZhipuManaged, trusted_step
 
+daily_router = APIRouter()
 router = APIRouter()
 _HOST_LOCK = Lock()
 _PATH = "/v1/runtime/managed-agent"
@@ -60,6 +61,41 @@ def validate_client(environment: str, client: ZhipuReplay) -> None:
 @router.post(_PATH, include_in_schema=False)
 async def managed_agent(request: Request) -> JSONResponse:
     return await _signed_step(request, _replay)
+
+
+@daily_router.post(_PATH, include_in_schema=False)
+async def daily_agent(request: Request) -> JSONResponse:
+    return await _signed_step(request, _daily)
+
+
+def _daily(request: Request, auth: RequestAuthContext, step: Step) -> dict:
+    settings = get_cloud_services(request).settings
+    assignment = settings.managed_binding
+    if (
+        not assignment
+        or settings.environment != "development"
+        or production_runtime_enabled()
+        or (auth.site_id, auth.key_id, step.actor)
+        != (assignment.site_id, assignment.key_id, assignment.actor)
+    ):
+        raise _disabled()
+    try:
+        adapter = ZhipuManaged(
+            settings=settings,
+            run_id=managed_run_id(auth.site_id, step.task_id),
+            site_id=auth.site_id,
+            agent_id=assignment.agent_id,
+            environment_id=assignment.environment_id,
+            approved_task=step.task,
+            account_revision=assignment.account_revision,
+            max_cny=1.0,
+        )
+        try:
+            return trusted_step(settings, adapter, auth, step, 5)
+        finally:
+            adapter.close()
+    except (ValueError, ProviderExecutionError):
+        raise _disabled() from None
 
 
 def _replay(request: Request, auth: RequestAuthContext, step: Step) -> dict:

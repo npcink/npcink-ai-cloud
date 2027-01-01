@@ -77,7 +77,14 @@ def create_app(
         warm_native_sdk()
 
     lifespan = managed_approval.lifespan if managed_approval is not None else None
-    if _local_supervisor and settings.environment == "development":
+    if settings.managed_binding is not None:
+        if (
+            managed_approval is not None
+            or settings.environment != "development"
+            or getattr(services, "managed_agent", None) is not None
+        ):
+            raise ValueError("Invalid managed binding")
+    elif _local_supervisor and settings.environment == "development":
         from app.api.managed_local import supervised
 
         if managed_approval is not None:
@@ -256,6 +263,10 @@ def create_app(
 
         validate_client(settings.environment, managed_agent)
         app.include_router(managed_agent_router)
+    elif settings.managed_binding is not None:
+        from app.api.routes.managed_agent import daily_router
+
+        app.include_router(daily_router)
     app.include_router(agent_feedback_router)
     app.include_router(media_derivatives_router)
     app.include_router(runs_router)

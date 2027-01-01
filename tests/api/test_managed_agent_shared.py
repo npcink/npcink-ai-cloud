@@ -141,7 +141,7 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
 
             import httpx
 
-            from app.api.routes.managed_agent import ManagedApproval
+            from app.core.config import ManagedBinding
             from tests.api.test_zhipu_dispatch import configure_dispatch_account
             from tests.api.test_zhipu_managed import ZhipuWire
 
@@ -163,21 +163,18 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
                 else "https://cloud.example.test"
             )
             scope = hashlib.sha256(f"{base}|site_test|key_test".encode()).hexdigest()
-            approval = ManagedApproval(
+            settings.managed_binding = ManagedBinding(
                 site_id="site_test",
                 key_id="key_test",
                 # Fixed helpers.php test identity; never authorize from the incoming body.
                 actor=hmac.digest(
                     b"maca-test-auth-salt", f"managed-agent:{scope}:1:1".encode(), "sha256"
                 ).hex(),
-                approved_task=task,
                 agent_id="agt_pilot",
                 environment_id="env_pilot",
                 account_revision=account_revision,
-                delivery_credits=5,
-                max_cny=0.2,
             )
-            client = TestClient(create_app(client.app.state.services, managed_approval=approval))
+            client = TestClient(create_app(client.app.state.services))
             if not direct:
                 host.enter_context(client)
         else:
