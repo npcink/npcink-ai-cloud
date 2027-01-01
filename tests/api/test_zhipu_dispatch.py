@@ -461,7 +461,8 @@ def test_managed_approval_single_startup(tmp_path, monkeypatch):
         assert not db.scalars(select(RunRecord)).all()
 
 
-def test_scoped_browser_dispatch(tmp_path, monkeypatch):
+@pytest.mark.parametrize("denied_first", [False, True])
+def test_scoped_browser_dispatch(tmp_path, monkeypatch, denied_first):
     from app.api.routes import managed_agent as host
     from tests.api.test_managed_agent import send
     from tests.api.test_zhipu_managed import ZhipuWire
@@ -499,6 +500,23 @@ def test_scoped_browser_dispatch(tmp_path, monkeypatch):
         assert send(client, actor="c" * 64, **START).status_code == 403
         assert send(client).status_code == 403
         assert not wires
+        if denied_first:
+            from app.domain.runtime import managed_agent
+
+            def deny(*args, **kwargs):
+                raise host._disabled()
+
+            with monkeypatch.context() as patch:
+                patch.setattr(managed_agent, "authorize_delivery_fee", deny)
+                assert send(client, **START).status_code == 403
+            assert not any(w.created for w in wires)
+            clock[0] = 250
+            assert send(client, **START).status_code == 403
+            assert not any(w.created for w in wires)
+            with get_session(url) as db:
+                assert not db.scalars(select(ProviderBudgetClaim)).all()
+                assert not db.scalars(select(RunRecord)).all()
+            return
         assert send(client, **START).json()["data"]["status"] == "running"
         assert send(client, **START).status_code == 200
         assert send(client, task_id="c" * 32, **START).status_code == 403

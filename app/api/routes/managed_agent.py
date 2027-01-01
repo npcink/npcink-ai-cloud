@@ -220,7 +220,11 @@ def approved_host_step(
                 or settings.environment != "development"
                 or production_runtime_enabled()
                 or settings.commercial_emergency_stop
-                or (adapter is None and monotonic() >= expires)
+                # Cached adapters can predate fee admission; they do not prove a run exists.
+                or (
+                    monotonic() >= expires
+                    and (adapter is None or (allowance and step.action == "start"))
+                )
                 or (auth.site_id, auth.key_id, step.actor) != (site_id, key_id, actor)
                 or (not allowance and step.action == "start" and step.task != approved_task)
                 or (allowance and monotonic() >= expires + 120)
