@@ -74,7 +74,6 @@ def bound_tasks(tmp_path, monkeypatch, historical_vector_hits):
     services.settings.managed_binding = ManagedBinding(
         site_id=site,
         key_id="key_default",
-        actor="b" * 64,
         agent_id="agt_pilot",
         environment_id="env_pilot",
         account_revision=revision,

@@ -1,7 +1,5 @@
 """Optional offline cross-repository replay with real PHP tool and signing code."""
 
-import hashlib
-import hmac
 import json
 import os
 import socket
@@ -157,19 +155,9 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
             monkeypatch.setattr(httpx, "HTTPTransport", lambda **kw: httpx.MockTransport(transport))
             host = ExitStack()
             request.addfinalizer(host.close)
-            base = (
-                f"http://127.0.0.1:{sock.getsockname()[1]}"
-                if direct
-                else "https://cloud.example.test"
-            )
-            scope = hashlib.sha256(f"{base}|site_test|key_test".encode()).hexdigest()
             settings.managed_binding = ManagedBinding(
                 site_id="site_test",
                 key_id="key_test",
-                # Fixed helpers.php test identity; never authorize from the incoming body.
-                actor=hmac.digest(
-                    b"maca-test-auth-salt", f"managed-agent:{scope}:1:1".encode(), "sha256"
-                ).hex(),
                 agent_id="agt_pilot",
                 environment_id="env_pilot",
                 account_revision=account_revision,

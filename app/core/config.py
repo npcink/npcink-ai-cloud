@@ -62,7 +62,6 @@ class ManagedBinding(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
     site_id: str = Field(min_length=1, max_length=128)
     key_id: str = Field(min_length=1, max_length=128)
-    actor: str = Field(pattern=r"^[0-9a-f]{64}$")
     agent_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")
     environment_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")
     account_revision: str = Field(pattern=r"^[0-9a-f]{64}$")

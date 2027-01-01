@@ -189,7 +189,6 @@ def test_signed_daily_host(tmp_path, monkeypatch, case):
     settings.managed_binding = ManagedBinding(
         site_id="site_alpha",
         key_id="key_default",
-        actor="b" * 64,
         agent_id="agt_pilot",
         environment_id="env_pilot",
         account_revision=replay.grant.account_revision,
@@ -207,7 +206,11 @@ def test_signed_daily_host(tmp_path, monkeypatch, case):
         original = client
         client = active
         assert client.post(PATH, json=START).status_code in (401, 403)
-        assert send(client, actor="c" * 64, **START).status_code == 403
+        binding = settings.managed_binding
+        for field in ("site_id", "key_id"):
+            settings.managed_binding = binding.model_copy(update={field: "other"})
+            assert send(client, **START).status_code == 403
+        settings.managed_binding = binding
         assert send(client).status_code == 404
         settings.commercial_emergency_stop = True
         assert send(client, **START).status_code == 403
@@ -333,7 +336,6 @@ def test_daily_rebuilds_transport(tmp_path, monkeypatch, case):
     settings.managed_binding = ManagedBinding(
         site_id="site_alpha",
         key_id="key_default",
-        actor="b" * 64,
         agent_id="agt_pilot",
         environment_id="env_pilot",
         account_revision=replay.grant.account_revision,
@@ -352,10 +354,11 @@ def test_daily_rebuilds_transport(tmp_path, monkeypatch, case):
 
     monkeypatch.setattr(httpx, "HTTPTransport", lambda **kw: httpx.MockTransport(transport))
     client = restart()
-    assert send(client, actor="c" * 64, **START).status_code == 403
     assert send(client, **START, agent_id="other").status_code == 400
     first = send(client, **START)
     assert first.status_code == 200, first.text
+    assert send(restart(), actor="c" * 64).status_code == 404
+    assert send(restart(), actor="c" * 64, **START).status_code == 404
     assert send(restart(), **START).json()["data"] == first.json()["data"]
     assert wire.created == 1
     if case == "unknown":
@@ -391,3 +394,41 @@ def test_daily_rebuilds_transport(tmp_path, monkeypatch, case):
         ).all()
         assert [e.ai_credit_delta for e in fees] == ([-5] if case == "answer" else [])
         assert len(db.scalars(select(ProviderBudgetClaim)).all()) == 2
+
+
+def test_site_assignment_separates_two_administrators(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.api.main import create_app
+    from app.core.config import ManagedBinding
+    from tests.api.test_managed_agent import send
+    from tests.api.test_zhipu_managed import ZhipuWire
+
+    url, settings, _, original = _build_client(
+        tmp_path, settings_overrides={"environment": "development"}
+    )
+    settings.managed_binding = ManagedBinding(
+        site_id="site_alpha",
+        key_id="key_default",
+        agent_id="agt_pilot",
+        environment_id="env_pilot",
+        account_revision=configure_dispatch_account(original, url, daily=2),
+    )
+    wires = []
+
+    def transport(request):
+        if request.url.path.endswith("/sessions"):
+            wire = ZhipuWire()
+            wire.sid = wire.snapshot["id"] = f"sess_test{len(wires)}"
+            wires.append(wire)
+        request.headers["authorization"] = "Bearer offline"
+        return wires[-1].handle(request)
+
+    monkeypatch.setattr(httpx, "HTTPTransport", lambda **kw: httpx.MockTransport(transport))
+    with TestClient(create_app(original.app.state.services)) as client:
+        for actor, other in [("b", "c"), ("c", "b")]:
+            task = dict(task_id=actor * 32, actor=actor * 64)
+            assert send(client, **task, **START).json()["data"]["status"] == "running"
+            assert send(client, **task, **START).status_code == 200
+            assert send(client, task_id=actor * 32, actor=other * 64).status_code == 404
+        assert [w.created for w in wires] == [1, 1]
