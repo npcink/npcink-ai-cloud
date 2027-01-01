@@ -96,8 +96,10 @@ function articles(p) {
 function askGrant(body) {
     return consume('/run/wp119-selector/ask-' + crypto.createHash('sha256').update(body).digest('hex'));
 }
-function selector(p, key, body, proof) {
-    const ask = /^smart_ask_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key);
+function selector(p, key, body, h) {
+    const proof = h['X-Npcink-Workspace-Proof'];
+    const direct = /^smart_ask_direct_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key);
+    const ask = direct || /^smart_ask_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key);
     if (ask ? proof !== undefined || body.length > 8192 :
         body.length > 3200 || !/^smart_ask_read_followup_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key)) return false;
     if (!keys(p, envelope + ' profile_id execution_kind retention_ttl policy') ||
@@ -110,6 +112,14 @@ function selector(p, key, body, proof) {
     const m = p.input.messages;
     if (!Array.isArray(m) || m.length !== 2 || !keys(m[0],'role content') || !keys(m[1],'role content') ||
         m[0].role !== 'system' || m[1].role !== 'user' || typeof m[0].content !== 'string' || typeof m[1].content !== 'string') return false;
+    if (direct) {
+        // Forward only the plain composer envelope. Cloud verifies the signed key, bytes and nonce.
+        const input = JSON.parse(m[1].content);
+        return /^[a-f0-9]{64}$/.test(h['X-Npcink-Signature']) &&
+            /^00-[a-f0-9]{32}-[a-f0-9]{16}-01$/.test(h.traceparent) &&
+            keys(input, 'question source_hint') && input.source_hint === '' &&
+            typeof input.question === 'string' && input.question.trim().length > 0;
+    }
     if (ask) return askGrant(body);
     // Only the synthetic draft follow-up normalizes its fresh article UUID.
     const q = JSON.parse(m[1].content);
@@ -204,7 +214,7 @@ function gate(r) {
         }
         if (r.variables.request_uri !== '/v1/runtime/execute') return deny(r);
         const p = JSON.parse(r.requestText);
-        if (knowledge(p, key) || selector(p, key, r.requestBuffer, h['X-Npcink-Workspace-Proof']) || review(p, key, r.requestBuffer) ||
+        if (knowledge(p, key) || selector(p, key, r.requestBuffer, h) || review(p, key, r.requestBuffer) ||
             connector(p, key, r.requestBuffer, h['X-Npcink-Workspace-Proof'])) return r.internalRedirect('@native_article_checked');
     } catch (e) { /* No request contents in logs. */ }
     return deny(r);
