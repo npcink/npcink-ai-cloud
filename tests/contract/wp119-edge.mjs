@@ -366,6 +366,27 @@ try {
   check(selector, false, key);
   const ask = structuredClone(selector);
   ask.input.messages[1].content = JSON.stringify({ question: '公开文章' });
+  const direct = structuredClone(ask);
+  direct.input.messages[1].content = JSON.stringify({ question: '公开文章', source_hint: '' });
+  const directKey = 'smart_ask_direct_' + uuid;
+  const directHeaders = { 'X-Npcink-Signature': sha, traceparent: '00-' + 'b'.repeat(32) + '-' + 'c'.repeat(16) + '-01' };
+  check(direct, true, directKey, directHeaders);
+  check(direct, false, 'smart_ask_' + uuid, directHeaders);
+  check(direct, false, directKey, directHeaders, { requestBuffer: Buffer.alloc(8193) });
+  for (const patch of [{ traceparent: '' }, { 'X-Npcink-Signature': 'bad' }, { 'X-Npcink-Nonce': '' },
+    { 'X-Npcink-Site-Id': 'other' }, { 'X-Npcink-Workspace-Proof': sha }]) {
+    check(direct, false, directKey, { ...directHeaders, ...patch });
+  }
+  for (const patch of [{ source_hint: 'site_content' }, { previous_answer: 'x' }, { question: ' ' }, { details: ['x'] }]) {
+    const invalid = structuredClone(direct);
+    invalid.input.messages[1].content = JSON.stringify({ question: '公开文章', source_hint: '', ...patch });
+    check(invalid, false, directKey, directHeaders);
+  }
+  const oversize = structuredClone(direct);
+  oversize.input.params.max_tokens++;
+  check(oversize, false, directKey, directHeaders);
+  check({ ...direct, retry_max: 1 }, false, directKey, directHeaders);
+  check({ ...direct, policy: { allow_fallback: true } }, false, directKey, directHeaders);
   const answer = { ...structuredClone(workspace), profile_id: 'text.ai', storage_mode: 'result_only', retention_ttl: 86400 };
   answer.input.operation_contract = { contract_version: 'wordpress_operation.v1', task: 'site_answer',
     request: { prompt: '公开文章', max_tokens: 2400 } };
