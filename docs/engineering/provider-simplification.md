@@ -4,6 +4,14 @@ Status: current
 Owner: Cloud provider configuration
 Authority: self; referenced by `AGENTS.md`.
 
+### 2027-01-01｜换钥后单次 VL 核验（本地候选）
+
+基线 `f3fffb00`：目录可读不等于 VL 能力可用；通用 `embedding.probe` 未接入对应计量，暂停的旧站不应成为测试调用方。仅内部管理员可用 `POST /internal/admin/v1/site-knowledge-vector-profile/credential-probe`，无浏览器代理、CLI 写权限或自动触发。要求有效的已启用媒体策略因 `account_changed` 阻断，使用该策略已保存的文本和视觉单价。操作人先独立核实同一账户及报价，再提交当前媒体 `revision`、`kind`（`text` 或 `image`）、`confirmed: true`、本次 `max_cost_cny` 和独立幂等键。一次一类，仅固定蓝色方块描述或合成 JPEG；不可指定目标、模型、业务数据、密钥或报价。
+
+仅核实本次输入、指定模型、4096 维有效向量与可信用量，不代表文章链路、图片排序、Rerank、站点授权或账户归属。核对 `site_knowledge.credential_probe` 终态审计和同 `run_id` 的日月预占；只见 started、错误、修订变化或费用不明时停止，不换键自动重试。后续恢复仍需独立授权。回退撤销本候选，保留历史审计及预算；不恢复旧槽、修改投递或重建索引。见[预算约束](site-knowledge-budget-plan.md)。
+
+本地验证：含[核验接口](../../tests/api/test_knowledge_credential_probe.py)、原生计量、投递授权、文章与媒体、只读 CLI 的 12 个测试文件共 492 项通过。模拟文本和图片各一次；回放、超限、紧停、过期修订不发；401 费用未知保留占用，响应在途换钥和无效向量有可信用量时结算但不通过。未验证真实网络、PostgreSQL 并发、119、生产或人工验收。
+
 ### 2027-01-01｜连接测试与目录发布（改动前归档）
 
 基线 `dce6fb33`：Admin 保存、更多菜单测试、目录同步及重试均经 `/provider-connections/{id}/test` → `test_connection` → `fetch_catalog` → `store_provider_snapshot`，连运维 smoke 也会发布。开发站换凭据后五次已取得目录却因 `catalog.cost_evidence_protected` 被拒，测试和同步无法区分。不能删除同步：首次接入、模型选择及能力声明发布需要它。价格保护和模型身份检查必须保留。

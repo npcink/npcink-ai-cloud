@@ -146,6 +146,9 @@ def test_gitleaks_fixture_ignores_are_exact_reviewed_fingerprints() -> None:
         "tests/domain/test_runtime_run_projection.py:generic-api-key:332",
         "2a4feb3b9c2a60e6421aea8fca00c4170a4bff1f:"
         "tests/api/test_runtime_request_mapping.py:generic-api-key:95",
+        # Historical RunRecord profile constant followed by execution_kind, not a key.
+        "e15e90c3a1fd61bd6a7375da895d46eaba7e9978:"
+        "app/domain/site_knowledge/credential_probe.py:generic-api-key:88",
     ]
 
 

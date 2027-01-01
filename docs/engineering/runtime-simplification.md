@@ -3,6 +3,10 @@
 Status: current
 Owner: Cloud runtime
 
+### 2027-01-01：换钥能力验证的计量边界（本地候选）
+
+[单次核验](../../app/domain/site_knowledge/credential_probe.py)和正式媒体调用共用 `media_route`、`embed_media`、`claim_media_input`。只有固定供应商、型号、实例、零重试、无客户或订阅的临时核验上下文可只核销预算而不消费客户计量凭证。图片按较高费率预占、分别核算；文本只计输入。派发前提交预占及开始审计，外发时不持锁；结算时重新核对当前修订，失效响应按可信用量计费但不给通过证据。无用量保留预占。管理员测试不伪造客户运行、搜索、供应商调用或积分账目，不能用于衡量站点召回。原站点权限、撤回、投影和结算契约不变。
+
 ### 2027-01-01：媒体向量请求失败分类（改动前）
 
 基线 `e5a48b8a`：`SiliconFlowProviderAdapter.embed_media` 将 HTTP 失败、超时、网络异常与非法响应统一报为 `provider.output_contract_invalid`。119 一次查询缺失可信用量，无法反推具体原因；离线 401、429、503、超时和非法 JSON 均复现混淆。计划仅将传输失败交回已有供应商错误分类，HTTP 状态复用 `_map_http_status_error`，不读取上游错误正文。文章向量已有映射，Rerank 保留独立失败与降级语义。
