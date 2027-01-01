@@ -168,7 +168,7 @@ def test_model_trial_requires_verified_priced_responses_and_budget(
 ) -> None:
     db, client = _build_client(tmp_path, providers={})
     assert mutate(client, "POST", "", "create", supplier()).is_success
-    assert mutate(client, "POST", "/first-gateway/test", "sync").is_success
+    assert mutate(client, "POST", "/first-gateway/test", "sync", {"sync_catalog": True}).is_success
     seed_responses_trial(db, "deepseek/zeta", missing=missing)
     upstream[1].clear()
     rejected = mutate(client, "POST", "/first-gateway/model-tests", f"missing-{missing}", {
@@ -202,7 +202,7 @@ def test_saved_model_id_round_trips_from_account_to_request(
     preview = mutate(client, "POST", "/preview-catalog", "preview", body)
     assert preview.json()["data"]["model_ids"] == [catalog_id]
     assert mutate(client, "POST", "", "save", body).is_success
-    assert mutate(client, "POST", "/first-gateway/test", "sync").is_success
+    assert mutate(client, "POST", "/first-gateway/test", "sync", {"sync_catalog": True}).is_success
     with get_session(db) as session:
         assert list(session.scalars(select(CatalogModel.model_id).where(
             CatalogModel.provider_id == provider_id,
@@ -237,7 +237,7 @@ def test_replacement_key_proves_retained_models_before_switching_accounts(
     accounts, calls = upstream
     db, client = _build_client(tmp_path, providers={})
     assert mutate(client, "POST", "", "create", supplier()).is_success
-    assert mutate(client, "POST", "/first-gateway/test", "sync").is_success
+    assert mutate(client, "POST", "/first-gateway/test", "sync", {"sync_catalog": True}).is_success
     with get_session(db) as session:
         original = session.get(ProviderConnection, "first-gateway")
         assert original is not None
@@ -302,7 +302,7 @@ def test_title_dispatch_matches_enabled_model_after_catalog_sync(
         "deepseek/alpha", "deepseek/beta", "deepseek/zeta",
     }
     assert mutate(client, "POST", "", "enable-zeta", supplier()).is_success
-    sync = mutate(client, "POST", "/first-gateway/test", "sync")
+    sync = mutate(client, "POST", "/first-gateway/test", "sync", {"sync_catalog": True})
     assert sync.json()["data"]["status"] == "ready"
     projection = client.get(RUNTIME_PROFILES, headers=build_internal_headers()).json()["data"]
     instances = projection["available_instances"]["text"]
@@ -373,7 +373,7 @@ def test_title_dispatch_matches_enabled_model_after_catalog_sync(
         binding.candidate_instance_ids = []
         binding.revision = "runtime-profiles-admin-test-preserve"
         session.commit()
-    refreshed = mutate(client, "POST", "/first-gateway/test", "resync")
+    refreshed = mutate(client, "POST", "/first-gateway/test", "resync", {"sync_catalog": True})
     assert (
         refreshed.status_code == 409
         and refreshed.json()["error_code"] == "catalog.cost_evidence_protected"
@@ -412,7 +412,7 @@ def test_empty_connection_catalog_cannot_be_filled_from_saved_selection(
     before = service.get_revision()
     empty = ProviderCatalogSnapshot("deepseek", "Fixture", "openai", [])
     monkeypatch.setattr(OpenAIProviderAdapter, "fetch_catalog", lambda self: empty)
-    result = mutate(client, "POST", "/first-gateway/test", "empty").json()
+    result = mutate(client, "POST", "/first-gateway/test", "empty", {"sync_catalog": True}).json()
     assert result["error_code"] == "provider_connection.catalog_empty"
     assert result["data"]["stage"] == "catalog_fetch"
     assert service.get_revision() == before
@@ -432,7 +432,9 @@ def test_partial_catalog_preserves_exact_route_without_promoting_missing_model(
         if source == "provider_refresh":
             revision = service.refresh_catalog(["deepseek"])["revision"]
         else:
-            result = mutate(client, "POST", "/first-gateway/test", f"sync-{n}")
+            result = mutate(
+                client, "POST", "/first-gateway/test", f"sync-{n}", {"sync_catalog": True},
+            )
             catalog = result.json()["data"]["catalog"]
             assert catalog["upstream_model_count"] == len(models)
             assert catalog["model_count"] == catalog["sync"]["model_count"] == 2
@@ -473,7 +475,9 @@ def test_partial_catalog_does_not_turn_a_declared_embedding_into_text(
     assert mutate(client, "POST", "", "save-vector", body).is_success
     for n, listed in enumerate((["alpha", "zeta"], ["alpha"], ["alpha", "zeta"])):
         upstream[0]["fixture-key-a"] = listed
-        result = mutate(client, "POST", "/first-gateway/test", f"sync-vector-{n}")
+        result = mutate(
+            client, "POST", "/first-gateway/test", f"sync-vector-{n}", {"sync_catalog": True},
+        )
         assert result.json()["data"]["catalog"]["model_count"] == 2
         with get_session(db) as session:
             model = session.get(CatalogModel, "deepseek/zeta")

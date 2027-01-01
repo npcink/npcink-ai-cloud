@@ -793,17 +793,18 @@ function AiResourcesContent() {
       });
       const savedConnectionId = String(response.data.connection_id || normalizedConnectionId);
       setLastReceipt(response.data.receipt || null);
-      let testFailed = false;
+      const syncCatalog = !savedProviderConnection?.enabled
+        || JSON.stringify(payload.config.model_ids) !== JSON.stringify(savedProviderConnection.model_ids ?? [])
+        || JSON.stringify(providerConnectionForm.modelMetadataOverrides) !== JSON.stringify(modelMetadataOverrides(savedProviderConnection.config?.model_metadata_overrides));
       let testErrorMessage = '';
       if (providerConnectionForm.enabled) {
-        setMessage(aiText('message_connection_saved_testing', 'Provider connection saved. Running connection test now.'));
+        setMessage(syncCatalog ? aiText('message_connection_saved_testing', 'Connection saved. Syncing catalog…') : aiText('testing', 'Testing...'));
         try {
-          await runProviderConnectionTest(savedConnectionId, { announce: false, reload: false, recordResult: false });
+          await runProviderConnectionTest(savedConnectionId, { syncCatalog, announce: false, reload: false, recordResult: false });
         } catch (testError) {
-          testFailed = true;
           setMessage('');
           testErrorMessage = aiText(
-            'message_connection_saved_test_failed',
+            syncCatalog ? 'message_connection_saved_test_failed' : 'message_saved_probe_failed',
             'Provider connection saved, but the connection test failed: {{message}}',
             {
               message: providerErrorMessage(testError, aiText('error_test_connection', 'Provider connection test failed.')),
@@ -819,11 +820,11 @@ function AiResourcesContent() {
         hasModels: payload.config.model_ids.length > 0,
         enabled: providerConnectionForm.enabled,
         awaitingConfirmation: !confirmed,
-        directoryError: testFailed ? testErrorMessage : '',
+        directoryError: syncCatalog ? testErrorMessage : '',
       });
-      setError('');
+      setError(syncCatalog ? '' : testErrorMessage);
       setMessage('');
-      if (confirmed) toast.success(aiText('message_supplier_saved', 'Supplier saved.'), t('common.success'));
+      if (confirmed && !testErrorMessage) toast.success(aiText('message_supplier_saved', 'Supplier saved.'), t('common.success'));
       setSavingConnection(succeedAsyncOperation(normalizedConnectionId));
     } catch (saveError) {
       if (saveError instanceof ApiError && saveError.errorCode === 'provider_connection.last_runtime_candidate') {
@@ -1119,7 +1120,7 @@ function AiResourcesContent() {
 
   async function runProviderConnectionTest(
     connectionId: string,
-    options: { announce?: boolean; reload?: boolean; recordResult?: boolean } = {}
+    options: { syncCatalog?: boolean; announce?: boolean; reload?: boolean; recordResult?: boolean } = {}
   ) {
     if (directoryStale || (saveInFlight.current && options.reload !== false)) return;
     const announce = options.announce !== false;
@@ -1138,7 +1139,7 @@ function AiResourcesContent() {
     try {
       const response = await aiResourcesClient.request<ProviderConnectionTestResponse>(
         `/api/admin/provider-connections/${encodeURIComponent(connectionId)}/test`,
-        { method: 'POST' }
+        { method: 'POST', ...(options.syncCatalog ? { body: { sync_catalog: true } } : {}) }
       );
       const result = response.data;
       if (recordResult && result?.connection_id) {
@@ -1184,7 +1185,7 @@ function AiResourcesContent() {
     if (!savedSupplier || directoryStale || !savedSupplier.enabled) return;
     const connectionId = savedSupplier.connectionId;
     try {
-      await runProviderConnectionTest(connectionId, { announce: false, recordResult: false });
+      await runProviderConnectionTest(connectionId, { syncCatalog: true, announce: false, recordResult: false });
       setSavedSupplier((current) => current?.connectionId === connectionId ? { ...current, directoryError: '' } : current);
     } catch (cause) {
       const directoryError = aiText('message_connection_saved_test_failed', 'Connection saved; catalog sync failed: {{message}}', {
@@ -2423,8 +2424,8 @@ function AiResourcesContent() {
           providerTestMessage={providerTestMessage}
           referenceLinksForConnection={connectionExternalLinkItems}
           onConfigure={editProviderConnection}
-          onTest={(connectionId) => void (savedSupplier?.connectionId === connectionId && savedSupplier.directoryError
-            ? retrySavedSupplierCatalog() : runProviderConnectionTest(connectionId).catch(() => undefined))}
+          onTest={(connectionId, syncCatalog) => void (syncCatalog && savedSupplier?.connectionId === connectionId && savedSupplier.directoryError
+            ? retrySavedSupplierCatalog() : runProviderConnectionTest(connectionId, { syncCatalog }).catch(() => undefined))}
           onApproveImageHost={(connection) => void approveDetectedImageHost(connection)}
           onDelete={(connection) => void deleteProviderConnection(connection)}
           onRequestDelete={(connection) => void requestProviderConnectionDelete(connection)}
