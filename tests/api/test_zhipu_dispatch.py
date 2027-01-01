@@ -230,7 +230,9 @@ def test_signed_daily_host(tmp_path, monkeypatch, case):
         assert first.status_code == 200, first.text
         assert first.json()["data"]["status"] == "running"
         assert send(client, **START).json()["data"]["status"] == "running"
-        assert send(client, task_id="d" * 32, **START).status_code == 403
+        denied = send(client, task_id="d" * 32, **START)
+        assert denied.status_code == 403
+        assert denied.json()["error_code"] == "managed_agent.budget_exceeded"
         assert wire.created == 1
         if case == "budget":
             with get_session(url) as db:
