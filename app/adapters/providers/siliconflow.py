@@ -135,8 +135,22 @@ class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
             if response_too_large(response, max_bytes=2_000_000):
                 raise invalid
             body = response.json()
-        except (httpx.HTTPError, ValueError, RecursionError):
+        except httpx.HTTPStatusError as exc:
+            raise ProviderExecutionError(
+                self._map_http_status_error(exc.response.status_code),
+                "Media embedding request failed",
+                retryable=False,
+            ) from None
+        except httpx.TimeoutException:
+            raise ProviderExecutionError(
+                "provider.timeout", "Media embedding request timed out", retryable=False
+            ) from None
+        except (httpx.DecodingError, ValueError, RecursionError):
             raise invalid from None
+        except httpx.HTTPError:
+            raise ProviderExecutionError(
+                "provider.network_error", "Media embedding request failed", retryable=False
+            ) from None
         if not isinstance(body, dict) or body.get("model") != VL_MODEL:
             raise invalid
         u = body.get("usage")
