@@ -27,7 +27,7 @@ const code = source
   .replace('/run/wp119-daily.key', daily)
   .replace('/run/wp119-workspace/', dir + '/workspace-')
   .replace('/run/wp119-review/', dir + '/review-')
-  .replace('/run/wp119-selector/', dir + '/')
+  .replaceAll('/run/wp119-selector/', dir + '/')
   .replace("from 'fs'", "from 'node:fs'")
   .replace("from 'crypto'", "from 'node:crypto'");
 const edge = (await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))).default;
@@ -364,6 +364,33 @@ try {
   check(selector, false, key, {}, { requestBuffer: Buffer.alloc(3201) });
   check(selector, true, key);
   check(selector, false, key);
+  const ask = structuredClone(selector);
+  ask.input.messages[1].content = JSON.stringify({ question: '公开文章' });
+  const answer = { ...structuredClone(workspace), profile_id: 'text.ai', storage_mode: 'result_only', retention_ttl: 86400 };
+  answer.input.operation_contract = { contract_version: 'wordpress_operation.v1', task: 'site_answer',
+    request: { prompt: '公开文章', max_tokens: 2400 } };
+  for (const [p, prefix] of [[ask, 'smart_ask_'], [answer, 'site_content_answer_']]) {
+    const id = prefix + uuid;
+    const permit = (body) => path.join(dir, 'ask-' + crypto.createHash('sha256').update(JSON.stringify(body)).digest('hex'));
+    check(p, false, id);
+    const large = structuredClone(p);
+    (p === ask ? large.input.params : large.input.operation_contract.request).max_tokens++;
+    for (const invalid of [large, { ...p, retry_max: 1 }, { ...p, profile_id: 'other' }, { ...p, retention_ttl: 1 }]) {
+      fs.writeFileSync(permit(invalid), '');
+      check(invalid, false, id);
+      fs.unlinkSync(permit(invalid));
+    }
+    fs.writeFileSync(permit(p), '');
+    fs.utimesSync(permit(p), 1, 1);
+    check(p, false, id);
+    fs.utimesSync(permit(p), new Date(), new Date());
+    check(p, false, key);
+    check(p, false, id, { 'X-Npcink-Workspace-Proof': sha });
+    check(p, false, id, { 'X-Npcink-Site-Id': 'other' });
+    check({ ...p, timeout_seconds: 10 }, false, id);
+    check(p, true, id);
+    check(p, false, id);
+  }
   const reviewKey = 'toolbox_article_review_' + uuid;
   const grant = (p) => path.join(dir, 'review-' + crypto.createHash('sha256').update(JSON.stringify(p)).digest('hex'));
   check(review, false, reviewKey);
