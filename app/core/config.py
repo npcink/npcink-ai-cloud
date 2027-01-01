@@ -83,6 +83,7 @@ class Settings(BaseSettings):
     project_name: str = Field(default="Npcink AI Cloud")
     environment: str = Field(default="production")
     managed_binding: ManagedBinding | None = None
+    managed_task_reserve_cny: float = Field(default=0.05, ge=0.01, le=1, multiple_of=0.01)
     commercial_emergency_stop: bool = Field(default=False)
     first_connection_bonus_budget: int = Field(default=0, ge=0)
     deployment_release: str = Field(default="development")

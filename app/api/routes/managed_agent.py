@@ -81,7 +81,7 @@ def _daily(request: Request, auth: RequestAuthContext, step: Step) -> dict:
             environment_id=assignment.environment_id,
             approved_task=step.task,
             account_revision=assignment.account_revision,
-            max_cny=1.0,
+            max_cny=settings.managed_task_reserve_cny,
         )
         try:
             return trusted_step(settings, adapter, auth, step, 5)
