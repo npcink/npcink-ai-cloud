@@ -702,8 +702,14 @@ def test_customer_media_lifecycle(media, deployment):
         db.commit()
     assert _media_state(client, "rotated") == current
     options["expected_credential"] = "replacement-fixture"
-    search = _execute(client, body("search"), idempotency_key="find")
+    query = body("search")
+    description = "找一张雪后松林里有小木屋的照片"
+    query["input"]["query"] = description
+    search = _execute(client, query, idempotency_key="find")
     assert search["json"]["data"]["result"]["results"] == [dict(attachment_id=7, sha256=DIGEST)]
+    replay = _execute(client, query, idempotency_key="find", nonce="replay-find")
+    assert replay["json"]["data"]["run_id"] == search["json"]["data"]["run_id"]
+    assert sent[1:] == [description]
     assert len(flat.calls) == 1
     with get_session(url) as db:
         db.get(ServiceSetting, NEW_MEDIA_POLICY).enabled = False

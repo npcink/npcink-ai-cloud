@@ -534,9 +534,11 @@ def execute_media(
         row, adapter, quote = media_route(
             session, settings, cfg, account=pin, image=sync,
         )
-        payload = (
-            {"image": "data:image/jpeg;base64," + _thumbnail(jpeg)} if sync else PREFIX + query
-        )
+        if sync:
+            payload: dict[str, str] | str = {"image": "data:image/jpeg;base64," + _thumbnail(jpeg)}
+        else:
+            # Only a calibrated mean requires the exact instruction used to build it.
+            payload = PREFIX + query if center is not None else query
         if sync:
             _claim_image(session, index, cfg, attachment_id)
             if str(attachment_id) in cfg.get("incremental_items", []):
