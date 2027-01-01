@@ -163,6 +163,22 @@ class NativeTextBudgetSettlement:
         return self.estimate
 
 
+VL_CREDENTIAL_PROBE = "admin.vl_credential_probe"
+
+
+def _vl_probe(run: RunRecord, attempt: NativeTextBudgetAttempt) -> bool:
+    return (
+        inspect(run).transient and run.account_id is None and run.subscription_id is None
+        and run.profile_id == run.ability_name == VL_CREDENTIAL_PROBE
+        and run.site_id == "admin-capability-probe" and run.execution_kind == "embedding"
+        and run.run_id.startswith("vl_probe_")
+        and (run.policy_json or {}).get("input_kind") in ("text", "image")
+        and attempt == NativeTextBudgetAttempt(
+            SITE_KNOWLEDGE_VECTOR_PROVIDER_ID, VL_MODEL, "native_media_pixels.v1", 0,
+        )
+    )
+
+
 def _admin_probe(run: RunRecord) -> bool:
     if not inspect(run).transient or run.account_id is not None or run.subscription_id is not None:
         return False
@@ -657,7 +673,10 @@ class ProviderBudgetService:
         attempt = NativeTextBudgetAttempt(provider_id, VL_MODEL, "native_media_pixels.v1", 0)
         tag = self._stable_id(json.dumps([run.site_id, digest, quote], sort_keys=True))
         key = self._native_key(run, attempt)
-        if run.ability_name != SITE_KNOWLEDGE_SYNC_ABILITY:
+        image_probe = (
+            _vl_probe(run, attempt) and (run.policy_json or {}).get("input_kind") == "image"
+        )
+        if run.ability_name != SITE_KNOWLEDGE_SYNC_ABILITY and not image_probe:
             return self._claim_input_tokens(session, run, attempt, key, tag, quote)
 
         try:
@@ -1100,7 +1119,8 @@ class ProviderBudgetService:
                              and run.profile_id == "admin.web_search_probe"
                              and run.site_id == "admin_provider_connection_test"
                              and run.execution_kind == "web_search")
-                            or (estimate.mode not in QUERY_COST_MODES and _admin_probe(run))
+                            or (estimate.mode not in QUERY_COST_MODES
+                                and (_admin_probe(run) or _vl_probe(run, attempt)))
                             or (estimate.mode not in QUERY_COST_MODES
                                 and run.account_id is None and run.subscription_id is None
                                 and run.profile_id == run.ability_name == "admin.model-test"

@@ -369,6 +369,40 @@ def _claim_image(session: Session, index: Site, cfg: dict[str, Any], aid: int) -
     grant.metadata_json = {**metadata, "image_attempts_v1": sorted(attempts | {key})}
 
 
+def media_route(
+    session: Session, settings: Settings, tariff: dict[str, Any], *, account: str, image: bool,
+) -> tuple[ProviderConnection, SiliconFlowProviderAdapter, dict[str, Any]]:
+    """Resolve the shared execution account and its fixed per-modality quote."""
+    providers = execution_connections_by_provider(
+        session.scalars(select(ProviderConnection).where(ProviderConnection.enabled.is_(True)))
+    ).get("siliconflow", [])
+    _require(len(providers) == 1)
+    row = providers[0]
+    _require(_ready_provider(row, {"account_revision": account}))
+    adapter = build_provider_adapter_from_connection(settings, row)
+    if (
+        not isinstance(adapter, SiliconFlowProviderAdapter)
+        or adapter.base_url != SITE_KNOWLEDGE_VECTOR_BASE_URL
+        or not adapter.api_key
+        or adapter.extra_headers
+    ):
+        raise ProviderExecutionError(
+            "provider.invalid_request", "Invalid media route", retryable=False
+        )
+    quote = dict(
+        model_id=VL_MODEL,
+        unit="per_million_tokens_cny",
+        source="operator_media_image" if image else "operator_media_query",
+        revision=tariff.get("revision"),
+        price_input=tariff.get("query_price"),
+        max_input_tokens=MEDIA_INPUT_CAP,
+        route=provider_connection_route(row).identity,
+    )
+    if image:
+        quote["price_visual"] = tariff.get("image_price")
+    return row, adapter, quote
+
+
 def execute_media(
     settings: Settings,
     service: RuntimeProviderExecutionService,
@@ -400,7 +434,6 @@ def execute_media(
         else (not jpeg and bool(query.strip()) and len(query) <= 500)
     )
     digest = sha256(jpeg if sync else query.encode()).hexdigest()
-    kind = "image" if sync else "query"
     with get_session(settings.database_url) as session:
         run = session.get(RunRecord, run_id, with_for_update=True)
         if not run:
@@ -480,36 +513,13 @@ def execute_media(
             ):
                 return [attachment_id]
             _capacity(repo, index, attachment_id, media_limit, settings)
-        providers = execution_connections_by_provider(
-            session.scalars(select(ProviderConnection).where(ProviderConnection.enabled.is_(True)))
-        ).get("siliconflow", [])
-        _require(len(providers) == 1)
-        row = providers[0]
-        _require(_ready_provider(row, cfg))
-        adapter = build_provider_adapter_from_connection(settings, row)
-        if (
-            not isinstance(adapter, SiliconFlowProviderAdapter)
-            or adapter.base_url != SITE_KNOWLEDGE_VECTOR_BASE_URL
-            or not adapter.api_key
-            or adapter.extra_headers
-        ):
-            raise ProviderExecutionError(
-                "provider.invalid_request", "Invalid media route", retryable=False
-            )
+        row, adapter, quote = media_route(
+            session, settings, cfg, account=cfg.get("account_revision", ""), image=sync,
+        )
         payload = (
             {"image": "data:image/jpeg;base64," + _thumbnail(jpeg)} if sync else PREFIX + query
         )
-        quote = dict(
-            model_id=VL_MODEL,
-            unit="per_million_tokens_cny",
-            source="operator_media_" + kind,
-            revision=cfg.get("revision"),
-            price_input=cfg.get("query_price"),
-            max_input_tokens=MEDIA_INPUT_CAP,
-            route=provider_connection_route(row).identity,
-        )
         if sync:
-            quote["price_visual"] = cfg.get("image_price")
             _claim_image(session, index, cfg, attachment_id)
             if str(attachment_id) in cfg.get("incremental_items", []):
                 run.policy_json = {**(run.policy_json or {}), INDEX_INTENT: "incremental"}

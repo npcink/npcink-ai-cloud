@@ -16,6 +16,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.adapters.notifications.base import PortalEmailDeliveryError
 from app.adapters.notifications.smtp import build_portal_email_sender
+from app.adapters.providers.base import ProviderExecutionError
 from app.adapters.providers.registry import (
     adapter_matches_connection,
     execution_connections_by_provider,
@@ -136,6 +137,7 @@ from app.domain.service_settings_values import (
     MAX_SITE_RELINK_COOLDOWN_DAYS,
     MIN_SITE_RELINK_COOLDOWN_DAYS,
 )
+from app.domain.site_knowledge.credential_probe import CredentialProbe, probe_credential
 from app.domain.site_knowledge.delivery_settings import (
     POLICIES as DELIVERY_POLICIES,
 )
@@ -4827,6 +4829,36 @@ async def get_admin_site_knowledge_vector_profile(request: Request) -> Any:
         message="Site Knowledge vector profile loaded",
         data=result,
         revision="m6",
+    )
+
+
+@admin_router.post("/site-knowledge-vector-profile/credential-probe")
+async def test_knowledge_credential(request: Request) -> Any:
+    auth = await authorize_internal_request(request, require_idempotency=True)
+    if auth is not None:
+        return auth
+    try:
+        probe = CredentialProbe.model_validate(await request.json())
+    except ValueError:
+        return JSONResponse(status_code=422, content=build_envelope(
+            status="error", error_code="delivery.invalid", message="Invalid probe request",
+            revision="m6",
+        ))
+    try:
+        data = await run_in_threadpool(
+            probe_credential, get_cloud_services(request).settings, probe,
+            _build_audit_context(request),
+        )
+    except (DeliveryConflict, ProviderExecutionError) as exc:
+        return JSONResponse(status_code=409, content=build_envelope(
+            status="error", message="Probe not confirmed; check audit before retrying",
+            revision="m6",
+            error_code=exc.error_code if isinstance(exc, ProviderExecutionError)
+            else "delivery.conflict",
+        ))
+    return build_envelope(
+        status="ok" if data["ok"] else "error", error_code=data["error_code"],
+        message="Probe passed" if data["ok"] else "Probe failed", data=data, revision="m6",
     )
 
 
