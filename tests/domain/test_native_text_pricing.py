@@ -323,9 +323,7 @@ def test_catalog_to_saved_text_quote_isolated_from_legacy_dispatch_and_fx(
             assert sorted(
                 (c.run_id, c.source_type, c.quantity, c.ai_credit_delta) for c in credits
             ) == sorted([
-                (queued.run_id, "runs", 1, -1),
-                (queued.run_id, "tokens_total", 1100, -2),
-                (damaged_run.run_id, "runs", 1, -1),
+                (queued.run_id, "provider_usage", 0.24, -0.24),
             ])
 
 

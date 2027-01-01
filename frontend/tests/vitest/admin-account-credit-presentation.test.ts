@@ -190,9 +190,9 @@ describe('Account credit presentation model', () => {
     }, translate)).toBe('Custom component');
   });
 
-  it('formats signed ledger deltas after the accepted integer rounding', () => {
-    expect(formatSignedCreditDelta(12.6)).toBe('+13');
-    expect(formatSignedCreditDelta(-12.6)).toBe('-13');
+  it('formats signed ledger deltas without dropping hundredths', () => {
+    expect(formatSignedCreditDelta(12.6)).toBe('+12.6');
+    expect(formatSignedCreditDelta(-0.01)).toBe('-0.01');
     expect(formatSignedCreditDelta(0)).toBe('0');
   });
 });

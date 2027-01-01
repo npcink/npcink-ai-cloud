@@ -1112,7 +1112,7 @@ function AccountDetailContent() {
     if (metric.unit === 'cny') {
       return formatAdminCurrency(metric.used);
     }
-    return formatInteger(Math.round(Number(metric.used || 0)));
+    return formatInteger(Number(metric.used || 0));
   };
   const formatQuotaMetricLimit = (metric: AccountQuotaMetric): string => {
     if (metric.limit_source === 'per_site') return t('knowledge.per_site');
@@ -1122,7 +1122,7 @@ function AccountDetailContent() {
     if (metric.unit === 'cny') {
       return formatAdminCurrency(metric.limit);
     }
-    return formatInteger(Math.round(Number(metric.limit || 0)));
+    return formatInteger(Number(metric.limit || 0));
   };
   const quotaMetricStatusLabel = (metric: AccountQuotaMetric): string => {
     const status = quotaMetricDisplayStatus(metric);
@@ -1387,11 +1387,11 @@ function AccountDetailContent() {
             <div>
               <p className="font-medium text-gray-900 dark:text-white">{creditBreakdownLabel(item, t)}</p>
               <p className="text-xs text-gray-500 dark:text-gray-400">
-                {formatInteger(Math.round(Number(item.quantity || 0)))} {item.unit}
+                {formatInteger(Number(item.quantity || 0))} {item.unit}
               </p>
             </div>
             <p className="text-right text-sm font-semibold text-gray-950 dark:text-white">
-              {formatInteger(Math.round(Number(item.ai_credits || 0)))}
+              {formatInteger(Number(item.ai_credits || 0))}
             </p>
           </div>
         ))}
@@ -2236,7 +2236,7 @@ function AccountDetailContent() {
                         </p>
                       </div>
                       <p className="text-slate-700 dark:text-slate-300">
-                        {formatInteger(Math.round(entry.quantity))} {entry.unit}
+                        {formatInteger(entry.quantity)} {entry.unit}
                       </p>
                       <p className="font-semibold text-slate-950 dark:text-white sm:text-right">
                         {formatSignedCreditDelta(entry.net_ai_credit_delta)}
@@ -2302,7 +2302,7 @@ function AccountDetailContent() {
                     {t('admin.account_detail.ai_credits_label', undefined, 'AI credits')}
                   </p>
                   <p className={cn('mt-1 text-base font-semibold text-slate-950 dark:text-white', quotaToneClass(runBudgetSummary))}>
-                    {formatInteger(Math.round(runBudgetSummary.used))} / {runBudgetSummary.unlimited ? unlimitedLabel : formatInteger(Math.round(runBudgetSummary.limit))}
+                    {formatInteger(runBudgetSummary.used)} / {runBudgetSummary.unlimited ? unlimitedLabel : formatInteger(runBudgetSummary.limit)}
                   </p>
                 </div>
                 <div className="px-4 py-3">
@@ -2310,7 +2310,7 @@ function AccountDetailContent() {
                     {t('admin.account_detail.quota_remaining_label', undefined, 'Remaining')}
                   </p>
                   <p className="mt-1 text-base font-semibold text-slate-950 dark:text-white">
-                    {runBudgetSummary.unlimited ? unlimitedLabel : formatInteger(Math.round(runBudgetSummary.remaining))}
+                    {runBudgetSummary.unlimited ? unlimitedLabel : formatInteger(runBudgetSummary.remaining)}
                   </p>
                 </div>
                 <div className="px-4 py-3">
@@ -2355,13 +2355,13 @@ function AccountDetailContent() {
               <div className="flex flex-wrap items-center gap-3 sm:justify-end">
                 <div className="text-left sm:text-right">
                 <p className="text-sm font-semibold text-gray-950 dark:text-white">
-                  {creditLedgerNetUsed === null ? t('common.unknown', {}, 'Unknown') : formatInteger(Math.round(creditLedgerNetUsed))}
+                  {creditLedgerNetUsed === null ? t('common.unknown', {}, 'Unknown') : formatInteger(creditLedgerNetUsed)}
                 </p>
                 <p className="text-xs text-gray-500 dark:text-gray-400">
                   {t(
                     'admin.account_detail.credit_ledger_net_used_label',
-                    { count: creditLedgerCountLabel, granted: creditLedgerGranted === null ? t('common.unknown', {}, 'Unknown') : formatInteger(Math.round(creditLedgerGranted)) },
-                    `Net used, ${creditLedgerCountLabel} records, ${creditLedgerGranted === null ? t('common.unknown', {}, 'Unknown') : formatInteger(Math.round(creditLedgerGranted))} granted`
+                    { count: creditLedgerCountLabel, granted: creditLedgerGranted === null ? t('common.unknown', {}, 'Unknown') : formatInteger(creditLedgerGranted) },
+                    `Net used, ${creditLedgerCountLabel} records, ${creditLedgerGranted === null ? t('common.unknown', {}, 'Unknown') : formatInteger(creditLedgerGranted)} granted`
                   )}
                 </p>
                 </div>
@@ -2512,7 +2512,7 @@ function AccountDetailContent() {
                       ? unlimitedLabel
                       : metric.unit === 'cny'
                         ? formatAdminCurrency(Math.max(0, Number(metric.limit || 0) - Number(metric.used || 0)))
-                        : formatInteger(Math.max(0, Math.round(Number(metric.limit || 0) - Number(metric.used || 0))));
+                        : formatInteger(Math.max(0, Number(metric.limit || 0) - Number(metric.used || 0)));
                     return (
                       <tr key={metric.key} data-quota-key={metric.key} data-quota-status={metricStatus} className={cn(metricStatus === 'limited' ? 'bg-rose-50/60 dark:bg-rose-950/15' : metricStatus === 'near_limit' ? 'bg-amber-50/60 dark:bg-amber-950/15' : undefined)}>
                         <td className="px-4 py-3 font-medium text-slate-950 dark:text-white">

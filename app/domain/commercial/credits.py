@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from datetime import datetime
-from math import ceil
+from decimal import ROUND_CEILING, Decimal
 from typing import Any, cast
 
 from app.domain.site_knowledge.contracts import (
@@ -14,12 +14,10 @@ from app.domain.site_knowledge.contracts import (
 
 # Bound checkout to the previous largest supported single purchase.
 MAX_CREDIT_QUANTITY = 150_000
-AI_CREDIT_RATE_VERSION = "ai-credit-ledger-v2"
+AI_CREDIT_RATE_VERSION = "ai-credit-ledger-v4"
 AI_CREDIT_CHARGE_CONTRACT_VERSION = "ai-credit-charge-contract-v1"
 SITE_KNOWLEDGE_INDEX_METERING_CLASS = "site_knowledge_index_maintenance"
-PAID_CREDIT_BALANCE_SOURCE_TYPES = frozenset(
-    {"credit_purchase", "credit_refund"}
-)
+PAID_CREDIT_BALANCE_SOURCE_TYPES = frozenset({"credit_purchase", "credit_refund"})
 # Operator top-ups raise package_limit via entitlement budgets; their ledger
 # grant rows are visibility-only and must not also move package net delta.
 FIRST_CONNECTION_BONUS = "first_connection_bonus"
@@ -83,6 +81,7 @@ def package_credit_remaining_from_net_delta(
 
 
 AI_CREDIT_BREAKDOWN_ORDER = (
+    "provider_usage",
     "runs",
     "tokens_total",
     "web_search",
@@ -100,6 +99,7 @@ AI_CREDIT_BREAKDOWN_ORDER = (
 )
 
 AI_CREDIT_COMPONENT_LABELS = {
+    "provider_usage": "Provider usage",
     "runs": "Hosted runs",
     "tokens_total": "Model tokens",
     "web_search": "Search calls",
@@ -116,112 +116,36 @@ AI_CREDIT_COMPONENT_LABELS = {
     "vector_chunks": "Vector indexed chunks",
 }
 
+# The native supplier settlement is already denominated in yuan. Never reprice tokens.
+SERVICE_MULTIPLIER = Decimal("1.30")
+CREDITS_PER_CNY = 100
+
+
+def provider_credits(amount_cny: Decimal) -> Decimal:
+    if not amount_cny.is_finite() or amount_cny < 0:
+        raise ValueError("Invalid CNY settlement")
+    return (amount_cny * SERVICE_MULTIPLIER * CREDITS_PER_CNY).quantize(
+        Decimal("0.01"),
+        rounding=ROUND_CEILING,
+    )
+
+
 AI_CREDIT_COMPONENT_POLICY_REGISTRY: dict[str, dict[str, object]] = {
+    "provider_usage": {
+        "source_type": "provider_usage",
+        "label": AI_CREDIT_COMPONENT_LABELS["provider_usage"],
+        "charge_mode": "consume",
+        "unit": "CNY",
+        "rate": float(SERVICE_MULTIPLIER * CREDITS_PER_CNY),
+        "rate_unit": "credits_per_cny",
+        "rounding": "ceil_per_run_0.01",
+    },
     "runs": {
         "source_type": "runs",
         "label": AI_CREDIT_COMPONENT_LABELS["runs"],
         "charge_mode": "consume",
         "unit": "run",
         "rate": 1.0,
-        "rate_unit": None,
-        "rounding": "none",
-    },
-    "tokens_total": {
-        "source_type": "tokens_total",
-        "label": AI_CREDIT_COMPONENT_LABELS["tokens_total"],
-        "charge_mode": "consume",
-        "unit": "token",
-        "rate": 1.0,
-        "rate_unit": "1000_tokens_rounded_up",
-        "rounding": "ceil_per_1000",
-    },
-    "web_search": {
-        "source_type": "web_search",
-        "label": AI_CREDIT_COMPONENT_LABELS["web_search"],
-        "charge_mode": "consume",
-        "unit": "call",
-        "rate": 5.0,
-        "rate_unit": None,
-        "rounding": "none",
-    },
-    "zhihu_global_search": {
-        "source_type": "zhihu_global_search",
-        "label": AI_CREDIT_COMPONENT_LABELS["zhihu_global_search"],
-        "charge_mode": "consume",
-        "unit": "call",
-        "rate": 2.0,
-        "rate_unit": None,
-        "rounding": "none",
-    },
-    "zhihu_research": {
-        "source_type": "zhihu_research",
-        "label": AI_CREDIT_COMPONENT_LABELS["zhihu_research"],
-        "charge_mode": "consume",
-        "unit": "call",
-        "rate": 2.0,
-        "rate_unit": None,
-        "rounding": "none",
-    },
-    "zhihu_hot_topics": {
-        "source_type": "zhihu_hot_topics",
-        "label": AI_CREDIT_COMPONENT_LABELS["zhihu_hot_topics"],
-        "charge_mode": "consume",
-        "unit": "call",
-        "rate": 1.0,
-        "rate_unit": None,
-        "rounding": "none",
-    },
-    "zhihu_direct_answer_simple": {
-        "source_type": "zhihu_direct_answer_simple",
-        "label": AI_CREDIT_COMPONENT_LABELS["zhihu_direct_answer_simple"],
-        "charge_mode": "consume",
-        "unit": "call",
-        "rate": 2.0,
-        "rate_unit": None,
-        "rounding": "none",
-    },
-    "zhihu_direct_answer_deep": {
-        "source_type": "zhihu_direct_answer_deep",
-        "label": AI_CREDIT_COMPONENT_LABELS["zhihu_direct_answer_deep"],
-        "charge_mode": "consume",
-        "unit": "call",
-        "rate": 5.0,
-        "rate_unit": None,
-        "rounding": "none",
-    },
-    "zhihu_direct_answer_deepsearch": {
-        "source_type": "zhihu_direct_answer_deepsearch",
-        "label": AI_CREDIT_COMPONENT_LABELS["zhihu_direct_answer_deepsearch"],
-        "charge_mode": "consume",
-        "unit": "call",
-        "rate": 10.0,
-        "rate_unit": None,
-        "rounding": "none",
-    },
-    "image_recommendation": {
-        "source_type": "image_recommendation",
-        "label": AI_CREDIT_COMPONENT_LABELS["image_recommendation"],
-        "charge_mode": "consume",
-        "unit": "call",
-        "rate": 3.0,
-        "rate_unit": None,
-        "rounding": "none",
-    },
-    "audio_generation": {
-        "source_type": "audio_generation",
-        "label": AI_CREDIT_COMPONENT_LABELS["audio_generation"],
-        "charge_mode": "consume",
-        "unit": "call",
-        "rate": 5.0,
-        "rate_unit": None,
-        "rounding": "none",
-    },
-    "provider_calls_other": {
-        "source_type": "provider_calls_other",
-        "label": AI_CREDIT_COMPONENT_LABELS["provider_calls_other"],
-        "charge_mode": "meter_only",
-        "unit": "call",
-        "rate": 0.0,
         "rate_unit": None,
         "rounding": "none",
     },
@@ -250,26 +174,25 @@ AI_CREDIT_CAPABILITY_POLICY_REGISTRY: dict[str, dict[str, object]] = {
         "capability_key": "runtime:text",
         "ability_families": ["text", "workflow", "automation", "openclaw"],
         "execution_kinds": ["text"],
-        "charge_mode": "run_and_provider_usage",
+        "charge_mode": "provider_usage",
         "request_base_credits": 1.0,
-        "ledger_components": ["runs", "tokens_total", "provider_calls_other"],
+        "ledger_components": ["provider_usage"],
     },
     "runtime:web_search": {
         "capability_key": "runtime:web_search",
         "ability_families": ["tool", "knowledge", "workflow"],
         "execution_kinds": ["web_search", "search"],
-        "charge_mode": "run_and_provider_usage",
+        "charge_mode": "provider_usage",
         "request_base_credits": 1.0,
-        "ledger_components": [
-            "runs",
-            "web_search",
-            "zhihu_global_search",
-            "zhihu_research",
-            "zhihu_hot_topics",
-            "zhihu_direct_answer_simple",
-            "zhihu_direct_answer_deep",
-            "zhihu_direct_answer_deepsearch",
-        ],
+        "ledger_components": ["provider_usage"],
+    },
+    "runtime:media_derivative": {
+        "capability_key": "runtime:media_derivative",
+        "ability_families": ["vision"],
+        "execution_kinds": ["media_derivative", "media_preview_batch"],
+        "charge_mode": "runs",
+        "request_base_credits": 1.0,
+        "ledger_components": ["runs"],
     },
     "runtime:image": {
         "capability_key": "runtime:image",
@@ -278,45 +201,53 @@ AI_CREDIT_CAPABILITY_POLICY_REGISTRY: dict[str, dict[str, object]] = {
             "image_source",
             "image_generation",
             "vision",
-            "media_derivative",
         ],
-        "charge_mode": "run_and_provider_usage",
+        "charge_mode": "provider_usage",
         "request_base_credits": 1.0,
-        "ledger_components": ["runs", "tokens_total", "image_recommendation"],
+        "ledger_components": ["provider_usage"],
     },
     "runtime:audio": {
         "capability_key": "runtime:audio",
         "ability_families": ["audio"],
         "execution_kinds": ["audio_generation"],
-        "charge_mode": "run_and_provider_usage",
+        "charge_mode": "provider_usage",
         "request_base_credits": 1.0,
-        "ledger_components": ["runs", "tokens_total", "audio_generation"],
+        "ledger_components": ["provider_usage"],
     },
     "runtime:site_knowledge": {
         "capability_key": "runtime:site_knowledge",
         "ability_families": ["knowledge"],
         "execution_kinds": ["embedding", "site_knowledge"],
-        "charge_mode": "run_and_query_embedding_usage",
+        "charge_mode": "provider_usage",
         "request_base_credits": 1.0,
-        "ledger_components": ["runs", "tokens_total"],
+        "ledger_components": ["provider_usage"],
     },
     "runtime:batch": {
         "capability_key": "runtime:batch",
         "ability_families": ["automation", "workflow"],
         "execution_kinds": ["nightly_site_inspection", "cloud_batch_runtime"],
-        "charge_mode": "run_and_provider_usage",
+        "charge_mode": "provider_usage",
         "request_base_credits": 1.0,
-        "ledger_components": ["runs", "tokens_total", "provider_calls_other"],
+        "ledger_components": ["provider_usage"],
     },
 }
 
 AI_CREDIT_FEATURE_CHARGE_RULES_VERSION = "ai-credit-feature-charge-rules-v1"
 AI_CREDIT_FEATURE_CHARGE_RULES: dict[str, dict[str, object]] = {
+    "media_derivative": {
+        "feature_key": "media_derivative",
+        "capability_key": "runtime:media_derivative",
+        "charge_policy": "runs",
+        "ledger_components": ["runs"],
+        "limit_policy": "ai_credits_required_before_execute",
+        "budget_key": "ai_credits",
+        "contract_version": AI_CREDIT_FEATURE_CHARGE_RULES_VERSION,
+    },
     "hosted_text_runtime": {
         "feature_key": "hosted_text_runtime",
         "capability_key": "runtime:text",
-        "charge_policy": "charge_base_run_and_provider_usage",
-        "ledger_components": ["runs", "tokens_total", "provider_calls_other"],
+        "charge_policy": "provider_usage",
+        "ledger_components": ["provider_usage"],
         "limit_policy": "ai_credits_required_before_execute",
         "budget_key": "ai_credits",
         "contract_version": AI_CREDIT_FEATURE_CHARGE_RULES_VERSION,
@@ -324,17 +255,8 @@ AI_CREDIT_FEATURE_CHARGE_RULES: dict[str, dict[str, object]] = {
     "ai_search": {
         "feature_key": "ai_search",
         "capability_key": "runtime:web_search",
-        "charge_policy": "charge_base_run_and_search_provider_usage",
-        "ledger_components": [
-            "runs",
-            "web_search",
-            "zhihu_global_search",
-            "zhihu_research",
-            "zhihu_hot_topics",
-            "zhihu_direct_answer_simple",
-            "zhihu_direct_answer_deep",
-            "zhihu_direct_answer_deepsearch",
-        ],
+        "charge_policy": "provider_usage",
+        "ledger_components": ["provider_usage"],
         "limit_policy": "ai_credits_required_before_execute",
         "budget_key": "ai_credits",
         "contract_version": AI_CREDIT_FEATURE_CHARGE_RULES_VERSION,
@@ -342,8 +264,8 @@ AI_CREDIT_FEATURE_CHARGE_RULES: dict[str, dict[str, object]] = {
     "image_recommendation_generation": {
         "feature_key": "image_recommendation_generation",
         "capability_key": "runtime:image",
-        "charge_policy": "charge_base_run_tokens_and_image_provider_usage",
-        "ledger_components": ["runs", "tokens_total", "image_recommendation"],
+        "charge_policy": "provider_usage",
+        "ledger_components": ["provider_usage"],
         "limit_policy": "ai_credits_required_before_execute",
         "budget_key": "ai_credits",
         "contract_version": AI_CREDIT_FEATURE_CHARGE_RULES_VERSION,
@@ -351,8 +273,8 @@ AI_CREDIT_FEATURE_CHARGE_RULES: dict[str, dict[str, object]] = {
     "audio_generation": {
         "feature_key": "audio_generation",
         "capability_key": "runtime:audio",
-        "charge_policy": "charge_base_run_tokens_and_audio_provider_usage",
-        "ledger_components": ["runs", "tokens_total", "audio_generation"],
+        "charge_policy": "provider_usage",
+        "ledger_components": ["provider_usage"],
         "limit_policy": "ai_credits_required_before_execute",
         "budget_key": "ai_credits",
         "contract_version": AI_CREDIT_FEATURE_CHARGE_RULES_VERSION,
@@ -360,8 +282,8 @@ AI_CREDIT_FEATURE_CHARGE_RULES: dict[str, dict[str, object]] = {
     "batch_cloud_runtime": {
         "feature_key": "batch_cloud_runtime",
         "capability_key": "runtime:batch",
-        "charge_policy": "charge_base_run_and_provider_usage",
-        "ledger_components": ["runs", "tokens_total", "provider_calls_other"],
+        "charge_policy": "provider_usage",
+        "ledger_components": ["provider_usage"],
         "limit_policy": "ai_credits_required_before_execute",
         "budget_key": "ai_credits",
         "contract_version": AI_CREDIT_FEATURE_CHARGE_RULES_VERSION,
@@ -377,81 +299,24 @@ for capability_policy in AI_CREDIT_CAPABILITY_POLICY_REGISTRY.values():
     capability_policy.setdefault("idempotency_scope", "runtime_request")
     capability_policy.setdefault("budget_key", "ai_credits")
 
-ZHIHU_PROVIDER_CREDIT_COMPONENTS: dict[str, dict[str, object]] = {
-    "zhihu_global_search": {
-        "source_type": "zhihu_global_search",
-        **AI_CREDIT_COMPONENT_POLICY_REGISTRY["zhihu_global_search"],
-    },
-    "zhihu_research": {
-        "source_type": "zhihu_research",
-        **AI_CREDIT_COMPONENT_POLICY_REGISTRY["zhihu_research"],
-    },
-    "zhihu_hot_topics": {
-        "source_type": "zhihu_hot_topics",
-        **AI_CREDIT_COMPONENT_POLICY_REGISTRY["zhihu_hot_topics"],
-    },
-    "zhida_simple": {
-        "source_type": "zhihu_direct_answer_simple",
-        **AI_CREDIT_COMPONENT_POLICY_REGISTRY["zhihu_direct_answer_simple"],
-    },
-    "zhida_deep": {
-        "source_type": "zhihu_direct_answer_deep",
-        **AI_CREDIT_COMPONENT_POLICY_REGISTRY["zhihu_direct_answer_deep"],
-    },
-    "zhida_deepsearch": {
-        "source_type": "zhihu_direct_answer_deepsearch",
-        **AI_CREDIT_COMPONENT_POLICY_REGISTRY["zhihu_direct_answer_deepsearch"],
-    },
-}
 
-
-def classify_provider_credit_component(
-    *,
-    execution_kind: str | None,
-    ability_family: str | None,
-    payload_json: dict[str, object] | None = None,
-) -> dict[str, object]:
-    normalized_execution_kind = str(execution_kind or "").strip().lower()
-    normalized_ability_family = str(ability_family or "").strip().lower()
-    zhihu_component = classify_zhihu_provider_credit_component(payload_json)
-    if zhihu_component is not None:
-        return zhihu_component
-    payload = payload_json if isinstance(payload_json, dict) else {}
-    managed_source = str(payload.get("managed_source") or "").strip().lower()
-    source_type = str(payload.get("source_type") or "").strip().lower()
-    if source_type in {"image_prompt_translation", "image_prompt_planner"}:
-        return dict(AI_CREDIT_COMPONENT_POLICY_REGISTRY["provider_calls_other"])
-    if managed_source == "web_search" or source_type == "web_search":
-        return dict(AI_CREDIT_COMPONENT_POLICY_REGISTRY["web_search"])
-    if "search" in normalized_execution_kind:
-        return dict(AI_CREDIT_COMPONENT_POLICY_REGISTRY["web_search"])
-    if "audio" in normalized_execution_kind or normalized_ability_family == "audio":
-        return dict(AI_CREDIT_COMPONENT_POLICY_REGISTRY["audio_generation"])
-    if "image" in normalized_execution_kind or normalized_ability_family == "vision":
-        return dict(AI_CREDIT_COMPONENT_POLICY_REGISTRY["image_recommendation"])
-    return dict(AI_CREDIT_COMPONENT_POLICY_REGISTRY["provider_calls_other"])
-
-
-def classify_zhihu_provider_credit_component(
-    payload_json: dict[str, object] | None,
-) -> dict[str, object] | None:
-    payload = payload_json if isinstance(payload_json, dict) else {}
-    provider = _payload_token(payload, "provider", "provider_id")
-    source_type = _payload_token(payload, "source_type", "managed_source")
-    intent = _payload_token(payload, "intent")
-    if provider and provider != "zhihu" and not source_type.startswith("zhihu"):
-        return None
-
-    lane = source_type or intent
-    if lane == "zhihu_hot_list":
-        lane = "zhihu_hot_topics"
-    if lane == "zhihu_search":
-        lane = "zhihu_research"
-    if lane in ZHIHU_PROVIDER_CREDIT_COMPONENTS:
-        return dict(ZHIHU_PROVIDER_CREDIT_COMPONENTS[lane])
-    if provider == "zhihu":
-        return dict(ZHIHU_PROVIDER_CREDIT_COMPONENTS["zhihu_research"])
-    return None
+# Conservative admission thresholds, not settlement rates. Keep existing safety gates.
+def search_admission_credits(payload: dict[str, object] | None) -> float:
+    data = payload or {}
+    lane = _payload_token(data, "source_type", "managed_source", "intent")
+    provider = _payload_token(data, "provider", "provider_id")
+    if (
+        provider == "zhihu"
+        or lane.startswith("zhihu")
+        or (not provider and lane.startswith("zhida_"))
+    ):
+        return {
+            "zhihu_hot_list": 1.0,
+            "zhihu_hot_topics": 1.0,
+            "zhida_deep": 5.0,
+            "zhida_deepsearch": 10.0,
+        }.get(lane, 2.0)
+    return 5.0
 
 
 def is_site_knowledge_index_meter_event(event: object) -> bool:
@@ -463,10 +328,15 @@ def is_site_knowledge_status_meter_event(event: object) -> bool:
 
 
 # Only transport / supplier availability faults, never user input or output validation.
-TEXT_PROVIDER_FAULTS = frozenset({
-    "provider.timeout", "provider.network_error", "provider.upstream_unavailable",
-    "provider.rate_limited", "provider.upstream_error",
-})
+TEXT_PROVIDER_FAULTS = frozenset(
+    {
+        "provider.timeout",
+        "provider.network_error",
+        "provider.upstream_unavailable",
+        "provider.rate_limited",
+        "provider.upstream_error",
+    }
+)
 
 
 def run_meter_ai_credits(quantity: float) -> float:
@@ -474,42 +344,42 @@ def run_meter_ai_credits(quantity: float) -> float:
     return quantity
 
 
-def usage_meter_credit_component(event: object) -> dict[str, object] | None:
-    if is_site_knowledge_index_meter_event(event) or is_site_knowledge_status_meter_event(
-        event
-    ):
+def usage_meter_credit_component(
+    event: object,
+    *,
+    prior_cny: Decimal = Decimal(0),
+) -> dict[str, object] | None:
+    if is_site_knowledge_index_meter_event(event) or is_site_knowledge_status_meter_event(event):
         return None
-    meter_key = str(getattr(event, "meter_key", "") or "").strip()
-    quantity = _coerce_float(getattr(event, "quantity", 0.0))
-    if meter_key == "runs":
+    kind = getattr(event, "execution_kind", None)
+    meter = getattr(event, "meter_key", None)
+    quantity = _coerce_float(getattr(event, "quantity", 0))
+    if meter == "runs" and kind in ("media_derivative", "media_preview_batch"):
         return {
             **AI_CREDIT_COMPONENT_POLICY_REGISTRY["runs"],
             "quantity": quantity,
             "ai_credits": run_meter_ai_credits(quantity),
         }
-    if meter_key == "tokens_total":
-        if (
-            getattr(event, "execution_kind", None) == "text"
-            and _event_payload(event).get("platform_absorbed_text_fault") is True
-        ):
-            return None
-        return {
-            **AI_CREDIT_COMPONENT_POLICY_REGISTRY["tokens_total"],
-            "quantity": quantity,
-            "ai_credits": rounded_token_credits(quantity),
-        }
-    if meter_key == "provider_calls":
-        component = classify_provider_credit_component(
-            execution_kind=str(getattr(event, "execution_kind", "") or ""),
-            ability_family=str(getattr(event, "ability_family", "") or ""),
-            payload_json=_event_payload(event),
-        )
-        return {
-            **component,
-            "quantity": quantity,
-            "ai_credits": quantity * _coerce_float(component.get("rate")),
-        }
-    return None
+    if (
+        meter != "cost_cny"
+        or getattr(event, "currency", None) != "CNY"
+        or kind == "managed_agent"
+        or _event_payload(event).get("platform_absorbed_text_fault")
+        or quantity == 0
+    ):
+        return None
+    amount = Decimal(str(quantity))
+    # Only debit the increase in the rounded run total, including tiny earlier receipts.
+    delta = provider_credits(prior_cny + amount) - provider_credits(prior_cny)
+    # Public ledger records settled credits. The supplier basis stays on the private meter.
+    return {
+        **AI_CREDIT_COMPONENT_POLICY_REGISTRY["provider_usage"],
+        "quantity": float(delta),
+        "unit": "ai_credits",
+        "rate": 1.0,
+        "rate_unit": None,
+        "ai_credits": float(delta),
+    }
 
 
 def resolve_ai_credit_capability_policy(
@@ -519,6 +389,8 @@ def resolve_ai_credit_capability_policy(
 ) -> dict[str, object]:
     normalized_family = str(ability_family or "").strip().lower()
     normalized_kind = str(execution_kind or "").strip().lower()
+    if normalized_kind in {"media_derivative", "media_preview_batch"}:
+        return dict(AI_CREDIT_CAPABILITY_POLICY_REGISTRY["runtime:media_derivative"])
     if normalized_kind in {"web_search", "search"} or "search" in normalized_kind:
         return dict(AI_CREDIT_CAPABILITY_POLICY_REGISTRY["runtime:web_search"])
     if normalized_family == "audio" or "audio" in normalized_kind:
@@ -561,24 +433,15 @@ def estimate_runtime_request_ai_credits(
         ability_name == SITE_KNOWLEDGE_SEARCH_ABILITY
         and (payload_json or {}).get("search_surface") == NATIVE_ARTICLES_SURFACE
     ):
-        # A successful native query embeds text. Include the first token unit at
-        # admission, not a flat surcharge: settlement still uses metered tokens.
-        return round(estimate + rounded_token_credits(1), 6)
-    if normalized_kind in {"web_search", "search"} or "search" in normalized_kind:
-        provider_component = classify_provider_credit_component(
-            execution_kind=execution_kind,
-            ability_family=ability_family,
-            payload_json=payload_json,
-        )
-        estimate += max(0.0, _coerce_float(provider_component.get("rate")))
-    elif str(ability_family or "").strip().lower() == "vision" or "image" in normalized_kind:
-        estimate += _coerce_float(
-            AI_CREDIT_COMPONENT_POLICY_REGISTRY["image_recommendation"].get("rate")
-        )
-    elif str(ability_family or "").strip().lower() == "audio" or "audio" in normalized_kind:
-        estimate += _coerce_float(
-            AI_CREDIT_COMPONENT_POLICY_REGISTRY["audio_generation"].get("rate")
-        )
+        return round(estimate + 0.01, 6)
+    if capability["charge_mode"] == "runs":
+        return estimate
+    if "search" in normalized_kind:
+        estimate += search_admission_credits(payload_json)
+    elif str(ability_family or "").lower() == "vision" or "image" in normalized_kind:
+        estimate += 3.0
+    elif str(ability_family or "").lower() == "audio" or "audio" in normalized_kind:
+        estimate += 5.0
     return round(max(0.0, estimate), 6)
 
 
@@ -617,9 +480,7 @@ def record_credit_ledger_component(
         unit=str(component.get("unit") or "ai_credits"),
         rate=_coerce_float(component.get("rate")),
         rate_unit=(
-            str(component.get("rate_unit"))
-            if component.get("rate_unit") is not None
-            else None
+            str(component.get("rate_unit")) if component.get("rate_unit") is not None else None
         ),
         rate_version=AI_CREDIT_RATE_VERSION,
         idempotency_key=idempotency_key,
@@ -628,14 +489,22 @@ def record_credit_ledger_component(
     )
 
 
-def rounded_token_credits(quantity: int | float) -> int:
-    return _ceil_positive(_coerce_float(quantity) / 1000.0)
+def ledger_rate_version(entries: Iterable[object]) -> str:
+    """Report actual consumption versions, not today's policy on historical statements."""
+    versions = {
+        str(version)
+        for entry in entries
+        if getattr(entry, "event_type", None) == "consume"
+        and (version := getattr(entry, "rate_version", None))
+    }
+    return "mixed" if len(versions) > 1 else next(iter(versions), AI_CREDIT_RATE_VERSION)
 
 
 def build_credit_breakdown_from_ledger(entries: Iterable[object]) -> list[dict[str, object]]:
     rows = list(entries)
     reversed_runs = {
-        getattr(entry, "source_id", None) for entry in rows
+        getattr(entry, "source_id", None)
+        for entry in rows
         if getattr(entry, "event_type", None) == "refund"
         and getattr(entry, "source_type", None) == "runs"
         and getattr(entry, "source_id", None)
@@ -661,6 +530,9 @@ def build_credit_breakdown_from_ledger(entries: Iterable[object]) -> list[dict[s
                 "ai_credits": 0.0,
             },
         )
+        if source_type == "tokens_total" and item["rate_unit"] != getattr(entry, "rate_unit", None):
+            # Both versions price 1 credit/1k; individual receipts retain their rounding.
+            item.update(rate=1.0, rate_unit="1000_tokens_mixed_rounding")
         item["quantity"] = _coerce_float(item.get("quantity")) + _coerce_float(
             getattr(entry, "quantity", 0.0)
         )
@@ -706,9 +578,3 @@ def _payload_token(payload: dict[str, object], *keys: str) -> str:
         if value:
             return value
     return ""
-
-
-def _ceil_positive(value: float) -> int:
-    if value <= 0:
-        return 0
-    return int(ceil(value))

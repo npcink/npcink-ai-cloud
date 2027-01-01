@@ -440,6 +440,9 @@ def advance(
             )
             if state.get("owner") != owner or run.cancel_requested_at or run.canceled_at:
                 raise _reject(404)
+            resume = getattr(client, "resume", None)
+            if formal and callable(resume):
+                resume(run, state)
             if step.action == "delivered":
                 if state.get("delivered") and state["delivered"] == step.answer_sha256:
                     return {"task_id": step.task_id, "status": "succeeded"}
@@ -591,6 +594,9 @@ def advance(
                 raise _reject()
             run = locked
             state.pop("sending")
+        checkpoint = getattr(client, "checkpoint", None)
+        if formal and callable(checkpoint) and state["status"] in {"running", "waiting"}:
+            checkpoint(state)
         if state["status"] == "failed":
             repo.mark_run_failed(run, error_code=state["code"], error_message="Agent unavailable")
         elif state["status"] == "succeeded":

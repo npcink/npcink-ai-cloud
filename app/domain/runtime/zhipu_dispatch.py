@@ -1,4 +1,4 @@
-"""One pre-approved development task. Not a route, replay switch or source of spending authority."""
+"""Fixed-origin transport for one signed Smart Ask task."""
 
 from datetime import UTC, datetime
 from math import isfinite
@@ -6,17 +6,16 @@ from math import isfinite
 import httpx
 from sqlalchemy.orm import Session
 
-from app.adapters.providers.zhipu_managed import _require, _ZhipuSession
-from app.adapters.repositories.runtime_repository import RuntimeRepository
+from app.adapters.providers.zhipu_managed import _id, _require, _ZhipuSession
 from app.core.config import Settings
-from app.core.db import begin_sqlite_write, get_session
+from app.core.db import get_session
 from app.core.models import ProviderConnection, RunRecord, Site
 from app.core.runtime_config import production_runtime_enabled
-from app.core.secrets import decrypt_provider_connection_secret, decrypt_runtime_execution_input
+from app.core.secrets import decrypt_provider_connection_secret
 from app.core.security import RequestAuthContext
 from app.domain.commercial.currency import cny_amount
 from app.domain.provider_connections.zhipu_account import ACCOUNT, ORIGIN, revision, stored_account
-from app.domain.runtime.managed_agent import ABILITY, Step, _digest, _save, advance
+from app.domain.runtime.managed_agent import ABILITY, Step, _digest, advance
 from app.domain.runtime.provider_budget import NativeTextBudgetAttempt, ProviderBudgetService
 
 
@@ -33,12 +32,19 @@ class ZhipuManaged(_ZhipuSession):
         site_id: str,
         agent_id: str,
         environment_id: str,
-        approved_task: str,
+        approved_task: str | None,
         account_revision: str,
         max_cny: float,
     ) -> None:
         _require(type(max_cny) in (float, int) and isfinite(max_cny) and max_cny > 0)
-        _require(bool(approved_task.strip()) and len(approved_task) <= 1000)
+        _require(
+            (approved_task is None and settings.managed_binding is not None)
+            or (
+                isinstance(approved_task, str)
+                and bool(approved_task.strip())
+                and len(approved_task) <= 1000
+            )
+        )
         self._settings = settings
         self._run_id = run_id
         self._site = site_id
@@ -46,9 +52,32 @@ class ZhipuManaged(_ZhipuSession):
         self._limit = max_cny
         self._task_hash = _digest(approved_task)
         self._init_session(
-            agent_id, environment_id, approved_task, httpx.HTTPTransport(retries=0, trust_env=False)
+            agent_id,
+            environment_id,
+            approved_task or "",
+            httpx.HTTPTransport(retries=0, trust_env=False),
         )
         self._http.event_hooks["request"].append(self._authorize)
+
+        if settings.managed_binding is not None:
+            self._trial_id = _digest(["daily.v1", run_id, settings.managed_binding.model_dump()])
+
+    def resume(self, run: RunRecord, state: dict) -> None:
+        if self._settings.managed_binding is None:
+            return
+        if not run.request_fingerprint:
+            raise ValueError("Missing task fingerprint")
+        self._task_hash = run.request_fingerprint
+        _require((run.policy_json or {}).get("zhipu_dispatch") == self.dispatch_tag)
+        if run.status == "running" and state.get("session"):
+            self._sid = _id(state["session"], self.session_prefix)
+            self._sent = set(state["seen"])
+            if state.get("event_anchor"):
+                self._anchors[self._sid] = _id(state["event_anchor"])
+
+    def checkpoint(self, state: dict) -> None:
+        if self._settings.managed_binding is not None:
+            state["event_anchor"] = self._anchors.get(self._sid)
 
     @property
     def dispatch_tag(self) -> str:
@@ -85,43 +114,6 @@ class ZhipuManaged(_ZhipuSession):
         )
         _require(not receipt.replayed and len(receipt.claim_ids) == 2)
         run.policy_json = {**(run.policy_json or {}), "zhipu_dispatch": self.dispatch_tag}
-
-    def finish_waiting(self) -> None:
-        """The grant is gone. Fail only its local tool wait, never infer provider settlement."""
-        cfg = self._settings
-        with get_session(cfg.database_url) as db:
-            begin_sqlite_write(db)
-            repo = RuntimeRepository(db)
-            run = repo.get_run_for_update(self._run_id)
-            if (
-                not run
-                or run.status != "running"
-                or run.site_id != self._site
-                or run.ability_name != ABILITY
-                or run.execution_kind != "managed_agent"
-                or (run.policy_json or {}).get("zhipu_dispatch") != self.dispatch_tag
-                or run.cancel_requested_at
-                or run.canceled_at
-                or run.result_purged_at
-                or not run.retention_expires_at
-                or run.retention_expires_at.replace(tzinfo=UTC) <= datetime.now(UTC)
-            ):
-                return
-            state = decrypt_runtime_execution_input(run.execution_input_ciphertext, settings=cfg)
-            if (
-                state.get("binding") != _digest(self.session_scope)
-                or state.get("status") != "waiting"
-                or not state.get("calls")
-                or "sending" in state
-                or state.get("receipt_required")
-            ):
-                return
-            code = "managed_tool_window_closed"
-            repo.mark_run_failed(
-                run, error_code=code, error_message="Approval closed awaiting tool result"
-            )
-            _save(run, cfg, dict(owner=state["owner"], status="failed", code=code))
-            db.commit()
 
     def _eligible(
         self, db: Session, run: RunRecord, *, delivery: bool = False
@@ -230,9 +222,5 @@ def trusted_step(
     step: Step,
     delivery_credits: int,
 ) -> dict:
-    """Execute one step from a trusted Cloud host; never mount on the public router.
-
-    The adapter instance is constructed for one run with its account revision and
-    CNY cap. ``advance`` calls ``reserve`` before the first provider POST.
-    """
+    """Reserve inside the start transaction, before the first provider POST."""
     return advance(settings, adapter, auth, step, None, delivery_credits=delivery_credits)

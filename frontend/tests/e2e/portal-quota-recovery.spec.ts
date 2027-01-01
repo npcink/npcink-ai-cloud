@@ -36,7 +36,7 @@ function subscription(model: Model) {
 
 function entitlements(model: Model) {
   const remaining = model.credits === 'limited' || model.credits === 'unlimited'
-    ? 0 : model.credits === 'near_limit' ? 7 : model.free ? 279 : 2400;
+    ? 0 : model.credits === 'near_limit' ? 7.01 : model.free ? 279 : 2400;
   const limit = model.free ? 300 : 3000;
   return {
     current_subscription: subscription(model),
@@ -213,8 +213,8 @@ for (const free of [true, false]) {
     await expect(action).toHaveAttribute('href', '/portal/billing?action=credits');
     await action.click();
     const dialog = page.getByRole('dialog', { name: '购买 AI 积分', exact: true });
-    await expect(dialog).toContainText('900 Token');
-    await expect(dialog).toContainText('扣 2 分');
+    await expect(dialog).toContainText('¥0.0024');
+    await expect(dialog).toContainText('加收 30% 后扣 0.32 分');
     await dialog.getByRole('textbox').fill('137');
     await expect(dialog.getByText('¥1.37')).toBeVisible();
     await capture(page, info, 'quantity-preview');
@@ -231,6 +231,7 @@ for (const credits of ['near_limit', 'unlimited'] as const) {
       { key: 'media_images', used: 150, limit: 0, status: 'ok', unlimited: true },
     ];
     await home(page);
+    if (credits === 'near_limit') await expect(page.getByText('7.01', { exact: true })).toBeVisible();
     await expect.poll(() => model.quotaReads).toBe(1);
     await page.waitForLoadState('networkidle');
     await expect(page.locator('[data-portal-home="attention-focus"]')).toHaveCount(0);
