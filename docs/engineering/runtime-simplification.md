@@ -1,5 +1,11 @@
 # Runtime 简化决策与维护入口
 
+### 2027-01-01：媒体向量请求失败分类（改动前）
+
+基线 `e5a48b8a`：`SiliconFlowProviderAdapter.embed_media` 将 HTTP 失败、超时、网络异常与非法响应统一报为 `provider.output_contract_invalid`。119 一次查询缺失可信用量，无法反推具体原因；离线 401、429、503、超时和非法 JSON 均复现混淆。计划仅将传输失败交回已有供应商错误分类，HTTP 状态复用 `_map_http_status_error`，不读取上游错误正文。文章向量已有映射，Rerank 保留独立失败与降级语义。
+
+保留 `execute_media` 单次派发、权限、计量和未知费用预占。用签名请求、原键回放、非法响应和有效用量验证；若改变重试、泄露响应或破坏计量则回退本改动。仅在新的失败证据下扩展分类，不回填旧记录。
+
 ### 生产原生向量装配（开发候选）
 
 基线 `53f084d5` 已含 #1676，但生产 Compose 仍默认 `postgres_json`。本候选统一三个服务的代码默认值为 `zilliz_cloud`。开发用 Docker Milvus 的独立挂载和 FLAT；生产只读已激活的加密绑定，使用预建 Zilliz 集合。只共享检索、更新、撤回与修复逻辑，不共享凭据、集合、授权或业务数据。通用 SQL 语义评分已移除；旧配置和历史回执不再提供 SQL 检索。详见[归档与切换条件](native-media-milvus.md)。
