@@ -159,6 +159,27 @@ def test_ai_credit_estimates_match_declared_provider_components() -> None:
     ) == 0.0
 
 
+def test_native_article_estimate_matches_short_metered_search(tmp_path: Path) -> None:
+    service = RuntimeService(_sqlite_url(tmp_path))
+    request = RuntimeRequest(
+        site_id="site_alpha",
+        ability_name="npcink-cloud/site-knowledge-search",
+        ability_family="knowledge",
+        channel="wordpress",
+        execution_kind="knowledge",
+        profile_id="knowledge.default",
+        input_payload={"query": "图片优化", "intent": "site_search"},
+    )
+    assert service._estimate_runtime_request_ai_credits(request) == 1
+    request.input_payload["search_surface"] = "wordpress_native_articles_v1"
+    assert service._estimate_runtime_request_ai_credits(request) == 2
+    for quantity, expected in [(0, 0), (20, 1), (1000, 1), (1001, 2)]:
+        event = SimpleNamespace(meter_key="tokens_total", quantity=quantity,
+                                execution_kind="knowledge", payload_json={})
+        component = usage_meter_credit_component(event)
+        assert (component["ai_credits"] if component else 0) == expected
+
+
 def test_specialized_runtime_does_not_preflight_automatic_search_it_cannot_run(
     tmp_path: Path,
 ) -> None:

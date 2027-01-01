@@ -6,6 +6,8 @@ from math import ceil
 from typing import Any, cast
 
 from app.domain.site_knowledge.contracts import (
+    NATIVE_ARTICLES_SURFACE,
+    SITE_KNOWLEDGE_SEARCH_ABILITY,
     SITE_KNOWLEDGE_STATUS_ABILITY,
     SITE_KNOWLEDGE_SYNC_ABILITY,
 )
@@ -555,6 +557,13 @@ def estimate_runtime_request_ai_credits(
     )
     estimate = _coerce_float(capability.get("request_base_credits"))
     normalized_kind = str(execution_kind or "").strip().lower()
+    if (
+        ability_name == SITE_KNOWLEDGE_SEARCH_ABILITY
+        and (payload_json or {}).get("search_surface") == NATIVE_ARTICLES_SURFACE
+    ):
+        # A successful native query embeds text. Include the first token unit at
+        # admission, not a flat surcharge: settlement still uses metered tokens.
+        return round(estimate + rounded_token_credits(1), 6)
     if normalized_kind in {"web_search", "search"} or "search" in normalized_kind:
         provider_component = classify_provider_credit_component(
             execution_kind=execution_kind,
