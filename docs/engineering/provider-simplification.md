@@ -4,6 +4,12 @@ Status: current
 Owner: Cloud provider configuration
 Authority: self; referenced by `AGENTS.md`.
 
+### 2027-01-01｜知识库授权与换钥（改动前归档）
+
+基线 `94e5bb32`：119 同一硅基流动账户换钥后，文章和媒体均报 `account_changed`。两次 #1703 探测均返回 4096 维且日月核销，并不证明旧数据归属或检索质量。`article_embedding.account_revision` 包含密文，`delivery_settings` 将它同时用于授权与派发，导致重新加密也可能暂停。替代下方要求每次换钥续签的决策：新受管授权绑定现有 Cloud 执行连接实例及请求路由。保存凭据不自动探测、重建、恢复撤权或重置预算。同一连接下无法凭 Key 识别外部账户，改变费用归属或数据处理方不是普通轮换。普通文本、联网搜索与独立生图不消费这组策略；保留各自验证与回放保护。
+
+旧摘要保持精确校验，不能推断当前来源。仅在另行核准、核实站点、来源、在途、撤回和备份后转换存量。无旧消费者后再退出旧摘要和评估专用探测入口。回退先停新授权并核对变更过的绑定，旧代码遇到新标识应拒绝。执行源边界变化或出现误授权证据时重开。
+
 ### 2027-01-01｜换钥后单次 VL 核验（本地候选）
 
 基线 `f3fffb00`：目录可读不等于 VL 能力可用；通用 `embedding.probe` 未接入对应计量，暂停的旧站不应成为测试调用方。仅内部管理员可用 `POST /internal/admin/v1/site-knowledge-vector-profile/credential-probe`，无浏览器代理、CLI 写权限或自动触发。要求有效的已启用媒体策略因 `account_changed` 阻断，使用该策略已保存的文本和视觉单价。操作人先独立核实同一账户及报价，再提交当前媒体 `revision`、`kind`（`text` 或 `image`）、`confirmed: true`、本次 `max_cost_cny` 和独立幂等键。一次一类，仅固定蓝色方块描述或合成 JPEG；不可指定目标、模型、业务数据、密钥或报价。
