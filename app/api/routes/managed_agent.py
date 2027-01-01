@@ -69,8 +69,7 @@ def _daily(request: Request, auth: RequestAuthContext, step: Step) -> dict:
         not assignment
         or settings.environment != "development"
         or production_runtime_enabled()
-        or (auth.site_id, auth.key_id, step.actor)
-        != (assignment.site_id, assignment.key_id, assignment.actor)
+        or (auth.site_id, auth.key_id) != (assignment.site_id, assignment.key_id)
     ):
         raise _disabled()
     try:
