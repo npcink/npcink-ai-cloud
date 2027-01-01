@@ -281,6 +281,8 @@ def seed_media(url, settings, monkeypatch):
         data = json.loads(request.content)
         assert set(data) == {"model", "input"} and data["model"] == VL_MODEL
         sent.append(data["input"])
+        if "response" in options:
+            return options["response"]()
         if "barrier" in options:
             entered, release = options["barrier"]
             entered.set()

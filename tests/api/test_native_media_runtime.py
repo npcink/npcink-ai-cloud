@@ -1,12 +1,14 @@
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 
+import httpx
 import pytest
 
 from app.core.db import get_session
 from app.core.models import (
     MediaArtifact,
     ProviderBudgetClaim,
+    ProviderCallRecord,
     RunRecord,
     ServiceSetting,
     SiteKnowledgeChunk,
@@ -79,6 +81,45 @@ def body(action):
         policy={"allow_fallback": False},
     )
     return b
+
+
+@pytest.mark.parametrize(
+    "fault, expected",
+    [
+        (401, "provider.auth_invalid"),
+        (429, "provider.rate_limited"),
+        (503, "provider.upstream_unavailable"),
+        (httpx.ReadTimeout, "provider.timeout"),
+        (httpx.ConnectError, "provider.network_error"),
+        (httpx.DecodingError, "provider.output_contract_invalid"),
+        (200, "provider.output_contract_invalid"),  # Invalid JSON, not a transport failure.
+    ],
+)
+def test_signed_media_failure_is_redacted_and_not_replayed(media, fault, expected):
+    client, url, sent, options = media
+    assert _execute(client, body("index"), idempotency_key="index")["json"]["status"] == "ok"
+
+    def fail():
+        if isinstance(fault, int):
+            return httpx.Response(fault, text="upstream-private-detail")
+        raise fault("upstream-private-detail")
+
+    options["response"] = fail
+    first = _execute(client, body("search"), idempotency_key="search")["json"]
+    assert first["error_code"] == expected
+    rid = first["data"]["run_id"]
+    replay = _execute(client, body("search"), idempotency_key="search", nonce="again")["json"]
+    assert replay["data"]["run_id"] == rid and replay["error_code"] == expected
+    assert len(sent) == 2  # One image and one query.
+    with get_session(url) as db:
+        run = db.get(RunRecord, rid)
+        call = db.query(ProviderCallRecord).filter_by(run_id=rid).one()
+        assert run.status == "failed" and run.error_code == call.error_code == expected
+        assert "upstream-private-detail" not in str((first, replay, run.error_message))
+        assert not call.retry_count and not call.fallback_used and not call.tokens_in
+        claims = db.query(ProviderBudgetClaim).filter_by(run_id=rid).all()
+        assert len(claims) == 2
+        assert all(c.status == "reconciled" and c.actual_cost is None for c in claims)
 
 
 def test_signed_search(media):
