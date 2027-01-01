@@ -19,6 +19,33 @@ class CommercialRuntimeKnowledgeQueries:
     def __init__(self, session: Session) -> None:
         self.session = session
 
+    def count_pending_credit_runs(
+        self,
+        subscription_id: str,
+        cutoff: datetime,
+        exempt_abilities: tuple[str, ...],
+    ) -> int:
+        # Admission only. No ledger debit or release transaction for pending work.
+        statement = (
+            select(func.count())
+            .select_from(RunRecord)
+            .where(
+                RunRecord.subscription_id == subscription_id,
+                RunRecord.status.in_(("queued", "running")),
+                RunRecord.ability_name.not_in(exempt_abilities),
+                RunRecord.execution_kind.not_in(
+                    ("managed_agent", "media_derivative", "media_preview_batch")
+                ),
+                or_(
+                    RunRecord.execution_pattern != "inline",
+                    RunRecord.status != "running",
+                    RunRecord.processing_started_at.is_(None),
+                    RunRecord.processing_started_at >= cutoff,
+                ),
+            )
+        )
+        return int(self.session.scalar(statement) or 0)
+
     def count_active_runs(
         self,
         site_id: str,

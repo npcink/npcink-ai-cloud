@@ -29,6 +29,7 @@ from app.core.models import (
     AccountSubscription,
     ProviderCallRecord,
     RunRecord,
+    UsageMeterEvent,
 )
 from app.core.secrets import encrypt_site_api_signing_secret
 from app.core.security import build_secret_hash
@@ -38,6 +39,7 @@ from app.domain.catalog.pricing import (
 )
 from app.domain.commercial.credits import (
     AI_CREDIT_RATE_VERSION,
+    SERVICE_MULTIPLIER,
     SITE_KNOWLEDGE_INDEX_METERING_CLASS,
     TEXT_PROVIDER_FAULTS,
     package_credit_net_delta,
@@ -48,7 +50,6 @@ from app.domain.commercial.credits import (
 )
 from app.domain.commercial.currency import (
     ACCOUNTING_CURRENCY,
-    QUERY_COST_MODES,
     cny_amount,
 )
 from app.domain.commercial.mixins._audit_mixin import CommercialServiceAuditMixin
@@ -76,7 +77,10 @@ from app.domain.runtime.errors import (
     RuntimeSubscriptionInactiveError,
 )
 from app.domain.runtime.models import RUNTIME_INLINE_RUN_LEASE_SECONDS
-from app.domain.site_knowledge.contracts import SITE_KNOWLEDGE_SYNC_ABILITY
+from app.domain.site_knowledge.contracts import (
+    SITE_KNOWLEDGE_STATUS_ABILITY,
+    SITE_KNOWLEDGE_SYNC_ABILITY,
+)
 
 if TYPE_CHECKING:
     from app.domain.runtime.provider_budget import NativeTextBudgetSettlement
@@ -562,6 +566,11 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
             if request_kind == "execute"
             else 0.0
         )
+        if projected_ai_credits > 0 and package_credit_limit > 0:
+            projected_ai_credits += repository.count_pending_credit_runs(
+                subscription.subscription_id, self._inline_active_run_lease_cutoff(now),
+                (SITE_KNOWLEDGE_STATUS_ABILITY, SITE_KNOWLEDGE_SYNC_ABILITY),
+            )
         budget_checks = (
             (
                 "ai_credits",
@@ -799,7 +808,7 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
         # Only a consumed settlement can supply monetary evidence.
         reserved_fields = {
             "ability_name", "metering_class", NATIVE_TEXT_COST,
-            "error_code", "platform_absorbed_text_fault",
+            "error_code", "platform_absorbed_text_fault", "billable_rate_version",
             "cost", "cost_usd", "cost_cny", "accounting_fx",
         }
         if native_estimate is not None:
@@ -836,15 +845,7 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
                 dedupe_key=f"provider_call:{provider_call.id}:{meter_key}",
                 payload_json=payload,
             )
-            # Source search is charged once per sent query, independent of upstream cost evidence.
-            unknown_native_call = (
-                meter_key == "provider_calls" and native_settlement is not None
-                and native_estimate is not None
-                and native_estimate.mode not in QUERY_COST_MODES
-                and (native_amount is None if run.execution_kind == "image_generation"
-                     else provider_call.tokens_in == provider_call.tokens_out == 0)
-            )
-            if inserted and not unknown_native_call:
+            if inserted and meter_key == "cost_cny":
                 self._record_credit_for_usage_meter_event(repository=repository, event=event)
             return inserted
 
@@ -869,7 +870,16 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
 
         if native_amount is not None:
             # Zero is a known amount; unknown costs have no monetary event.
-            record_metric("cost_cny", native_amount, ACCOUNTING_CURRENCY, base_payload)
+            cost_payload = dict(base_payload)
+            if (
+                native_amount > 0 and run.execution_kind != "managed_agent"
+                and run.ability_name not in (
+                    SITE_KNOWLEDGE_SYNC_ABILITY, SITE_KNOWLEDGE_STATUS_ABILITY,
+                )
+                and not base_payload.get("platform_absorbed_text_fault")
+            ):
+                cost_payload["billable_rate_version"] = AI_CREDIT_RATE_VERSION
+            record_metric("cost_cny", native_amount, ACCOUNTING_CURRENCY, cost_payload)
 
         for meter_key in ("input_tokens_uncached", "cache_read_tokens", "cache_write_tokens"):
             token_quantity = self._coerce_float(normalized_usage_context.get(meter_key))
@@ -890,25 +900,33 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
         self,
         *,
         repository: CommercialRepository,
-        event: object,
+        event: UsageMeterEvent,
     ) -> None:
-        component = usage_meter_credit_component(event)
+        payload_json = event.payload_json or {}
+        if event.meter_key == "cost_cny":
+            if payload_json.get("billable_rate_version") != AI_CREDIT_RATE_VERSION:
+                return
+            prior = repository.prior_billable_cny(event, AI_CREDIT_RATE_VERSION)
+            component = usage_meter_credit_component(event, prior_cny=prior)
+        else:
+            component = usage_meter_credit_component(event)
         if component is None:
             return
-        event_id = getattr(event, "id", None)
+        event_id = event.id
         if event_id is None:
             return
         source_type = str(component.get("source_type") or "")
-        payload_json = getattr(event, "payload_json", None)
-        payload_json = payload_json if isinstance(payload_json, dict) else {}
         metadata_json: dict[str, object] = {
             "usage_meter_event_id": event_id,
-            "meter_key": str(getattr(event, "meter_key", "") or ""),
-            "event_kind": str(getattr(event, "event_kind", "") or ""),
-            "ability_family": str(getattr(event, "ability_family", "") or ""),
-            "execution_kind": str(getattr(event, "execution_kind", "") or ""),
+            "meter_key": event.meter_key or "",
+            "event_kind": event.event_kind or "",
+            "ability_family": event.ability_family or "",
+            "execution_kind": event.execution_kind or "",
             "credit_component": source_type,
         }
+        if source_type == "provider_usage":
+            metadata_json["service_multiplier"] = str(SERVICE_MULTIPLIER)
+            metadata_json["run_basis_cny"] = str(prior + cny_amount(event.quantity))
         for key in (
             "provider",
             "provider_id",
@@ -927,17 +945,17 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
                 metadata_json[key] = value
         ledger_entry = record_credit_ledger_component(
             repository=repository,
-            account_id=getattr(event, "account_id", None),
-            site_id=getattr(event, "site_id", None),
-            subscription_id=getattr(event, "subscription_id", None),
-            plan_version_id=getattr(event, "plan_version_id", None),
-            run_id=getattr(event, "run_id", None),
-            provider_call_id=getattr(event, "provider_call_id", None),
+            account_id=event.account_id,
+            site_id=event.site_id,
+            subscription_id=event.subscription_id,
+            plan_version_id=event.plan_version_id,
+            run_id=event.run_id,
+            provider_call_id=event.provider_call_id,
             component=component,
             source_id=str(event_id),
             idempotency_key=f"usage_meter_event:{event_id}",
             metadata_json=metadata_json,
-            created_at=getattr(event, "created_at", None),
+            created_at=event.created_at,
         )
         # A pre-cutover idempotency hit can lack package allocation metadata.
         if getattr(ledger_entry, "rate_version", None) == AI_CREDIT_RATE_VERSION:

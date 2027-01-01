@@ -406,11 +406,12 @@ def test_runtime_auto_web_search_enriches_provider_input(
         search_credits = session.execute(
             select(CreditLedgerEntry).where(
                 CreditLedgerEntry.run_id == response.run_id,
-                CreditLedgerEntry.source_type == "web_search",
+                CreditLedgerEntry.provider_call_id == search_events[0].provider_call_id,
             )
         ).scalars().all()
-    assert len(search_credits) == 1
-    assert search_credits[0].ai_credit_delta == -5.0
+    assert [(e.source_type, e.ai_credit_delta) for e in search_credits] == [
+        ("provider_usage", -0.39)
+    ]
 
 
 @pytest.mark.parametrize(
@@ -578,16 +579,19 @@ def test_runtime_auto_web_search_provider_failure_is_metered_explicitly(
         search_credit = session.execute(
             select(CreditLedgerEntry).where(
                 CreditLedgerEntry.run_id == response.run_id,
-                CreditLedgerEntry.source_type == "web_search",
+                CreditLedgerEntry.provider_call_id.in_(
+                    [e.provider_call_id for e in usage_events
+                     if e.payload_json.get("managed_source") == "web_search"]
+                ),
             )
-        ).scalar_one()
+        ).scalar_one_or_none()
     search_event = next(
         event
         for event in usage_events
         if event.payload_json.get("managed_source") == "web_search"
     )
     assert search_event.payload_json["error_code"] == "provider.unavailable"
-    assert search_credit.ai_credit_delta == -5.0
+    assert search_credit is None
 
 
 def test_runtime_auto_web_search_dry_run_does_not_call_search(
@@ -721,10 +725,13 @@ def test_runtime_auto_web_search_requires_openclaw_declaration(
     with get_session(database_url) as session:
         search_credits = list(session.scalars(select(CreditLedgerEntry).where(
             CreditLedgerEntry.run_id == response.run_id,
-            CreditLedgerEntry.source_type == "web_search",
+            CreditLedgerEntry.provider_call_id.in_(select(UsageMeterEvent.provider_call_id).where(
+                UsageMeterEvent.run_id == response.run_id,
+                UsageMeterEvent.payload_json["managed_source"].as_string() == "web_search",
+            )),
         )))
-    assert [entry.ai_credit_delta for entry in search_credits] == (
-        [-5.0] if expected_search else []
+    assert [(e.source_type, e.ai_credit_delta) for e in search_credits] == (
+        [("provider_usage", -0.39)] if expected_search else []
     )
     raw_result = response.result["_cloud_raw_result"]
     if not expected_search:
@@ -4678,10 +4685,7 @@ def test_execute_route_marks_retry_exhausted_after_last_retry(tmp_path: Path) ->
 
     with get_session(database_url) as session:
         rows = list(session.scalars(select(CreditLedgerEntry)))
-        assert sorted((r.event_type, r.ai_credit_delta) for r in rows) == [
-            ("consume", -1), ("refund", 1),
-        ]
-        assert rows[0].run_id and rows[0].run_id == rows[1].run_id
+        assert not rows
 
     dispose_engine(database_url)
 

@@ -165,6 +165,7 @@ export function creditBreakdownLabel(
 ): string {
   const labels: Record<string, string> = {
     runs: t('admin.account_detail.breakdown_runs_label', undefined, 'Hosted runs'),
+    provider_usage: t('admin.account_detail.breakdown_usage_label', undefined, 'Model usage'),
     tokens_total: t('admin.account_detail.breakdown_tokens_label', undefined, 'Model tokens'),
     web_search: t('admin.account_detail.breakdown_search_label', undefined, 'Search'),
     image_recommendation: t('admin.account_detail.breakdown_image_label', undefined, 'Image recommendation'),

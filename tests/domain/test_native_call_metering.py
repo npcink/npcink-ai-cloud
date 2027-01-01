@@ -217,9 +217,9 @@ def test_native_and_legacy_costs_stay_separate_on_replay_and_readback(
         credits = list(session.scalars(select(CreditLedgerEntry).where(
             CreditLedgerEntry.provider_call_id.in_([new_id, old_id]),
         ).order_by(CreditLedgerEntry.provider_call_id)))
-        assert [credit.provider_call_id for credit in credits] == [old_id, new_id]
-        assert credits[0].source_type == credits[1].source_type == "tokens_total"
-        assert credits[0].ai_credit_delta == credits[1].ai_credit_delta < 0
+        assert [credit.provider_call_id for credit in credits] == [new_id]
+        assert credits[0].source_type == "provider_usage"
+        assert credits[0].ai_credit_delta == -0.24
         assert _entitlements(session) == entitlements_before
         claims = session.scalars(select(ProviderBudgetClaim))
         assert {claim.status for claim in claims} == {"reconciled"}
@@ -260,8 +260,7 @@ def test_unsettled_call_keeps_usage_without_reading_fx(
         credits = session.scalars(select(CreditLedgerEntry).where(
             CreditLedgerEntry.provider_call_id == call_id,
         ))
-        credit, = credits
-        assert credit.source_type == "tokens_total" and credit.ai_credit_delta < 0
+        assert not list(credits)
 
 
 def test_legacy_replay_does_not_backfill_absent_cny_snapshot(
@@ -496,7 +495,7 @@ def finish_bound(
     candidate = RoutingCandidate(command.provider_id, command.model_id, command.instance_id,
                                  "responses", command.region, 100, "healthy")
     bogus = {"provider_id": "spoofed", "reasoning_tokens": 999, "cache_read_tokens": 99,
-             "cost": 99, "raw": "spoofed"}
+             "cost": 99, "raw": "spoofed", "platform_absorbed_text_fault": True}
     outcome: ProviderExecutionResult | ProviderExecutionError
     if command.error_code:
         outcome = ProviderExecutionError(
@@ -533,8 +532,8 @@ def assert_single_native_write(session: Session, call: ProviderCallRecord) -> No
     if call.error_code == "provider.timeout":
         assert not credits
         return
-    assert len(credits) == 1 and credits[0].source_type == "tokens_total"
-    assert credits[0].ai_credit_delta < 0
+    assert len(credits) == 1 and credits[0].source_type == "provider_usage"
+    assert credits[0].ai_credit_delta == -0.24
 
 
 @pytest.mark.parametrize("error", [None, "provider.timeout"])
@@ -701,14 +700,11 @@ def test_native_distinct_retry_settles_each_attempt_once(
             select(UsageMeterEvent).where(UsageMeterEvent.meter_key == "cost_cny"),
         ))
         assert [r.quantity for r in costs] == [0.00182, 0.00182]
-        # Both supplier costs survive; only the successful attempt debits tokens.
+        # Both supplier costs survive; only the successful attempt debits credits.
         rows = list(session.scalars(select(CreditLedgerEntry).where(
             CreditLedgerEntry.run_id == RUN_ID,
         )))
-        assert len(rows) == 2
-        assert {(r.provider_call_id, r.ai_credit_delta) for r in rows} == {
-            (None, -1), (later.id, -1.1),
-        }
+        assert [(r.provider_call_id, r.ai_credit_delta) for r in rows] == [(later.id, -0.24)]
 
 
 def _budget_evidence(session: Session) -> tuple[list[object], list[object]]:
@@ -975,6 +971,33 @@ def test_first_native_result_requires_matching_fresh_dispatch_receipt(
         assert_single_native_write(session, call)
 
 
+def seed_old_acceptance(session: Session, commercial: CommercialService, run: RunRecord) -> None:
+    commercial.record_run_acceptance(session=session, run=run)
+    repo = CommercialRepository(session)
+    meter = session.scalars(
+        select(UsageMeterEvent).filter_by(run_id=RUN_ID, meter_key="runs")
+    ).one()
+    entry = repo.record_credit_ledger_entry(
+        account_id=run.account_id,
+        site_id=run.site_id,
+        subscription_id=run.subscription_id,
+        plan_version_id=run.plan_version_id,
+        run_id=run.run_id,
+        provider_call_id=None,
+        source_type="runs",
+        source_id=str(meter.id),
+        ai_credit_delta=-1,
+        quantity=1,
+        unit="run",
+        rate=1,
+        rate_unit=None,
+        rate_version="ai-credit-ledger-v3",
+        idempotency_key=f"usage_meter_event:{meter.id}",
+        metadata_json={"execution_kind": "text"},
+    )
+    commercial.allocate_runtime_credit(repo, entry)
+
+
 @pytest.mark.parametrize("source", ["package", "paid", "bonus"])
 def test_text_supplier_failure_returns_acceptance_once(
     database_url: str, monkeypatch: pytest.MonkeyPatch, source: str,
@@ -1006,7 +1029,7 @@ def test_text_supplier_failure_returns_acceptance_once(
                 )
                 session.add(bonus)
                 session.flush()
-        commercial.record_run_acceptance(session=session, run=run)
+        seed_old_acceptance(session, commercial, run)
         if source == "bonus":
             assert bonus.remaining == 0 and grant.remaining_ai_credits == 1
         elif source == "paid":
@@ -1067,14 +1090,17 @@ def test_context_cannot_waive_text_credit(database_url: str, error: str | None) 
         runtime = RuntimeService(database_url, providers={})
         run = session.get_one(RunRecord, RUN_ID)
         runtime.commercial_service.record_run_acceptance(session=session, run=run)
-        _record(session, runtime.commercial_service, replace(COMMAND, error_code=error), {
-            "platform_absorbed_text_fault": True, "error_code": "provider.timeout",
-        })
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        budget = ProviderBudgetService()
+        command, receipt = reserve_bound(session, budget)
+        finish_bound(
+            session, runtime.commercial_service, budget, replace(command, error_code=error), receipt
+        )
         if error:
             runtime.run_lifecycle_service.fail_run(
                 RuntimeRepository(session), run, error_code=error, error_message="rejected",
             )
-        assert sorted(session.scalars(select(CreditLedgerEntry.ai_credit_delta))) == [-1.1, -1]
+        assert sorted(session.scalars(select(CreditLedgerEntry.ai_credit_delta))) == [-0.24]
 
 
 def test_legacy_unpriced_flash_stays_unknown_on_replay(database_url: str) -> None:
@@ -1133,7 +1159,7 @@ def test_text_charge_splits_bonus_before_purchase(
         repo = CommercialRepository(session)
         expiry = datetime.now(UTC) + timedelta(days=30)
         bonus = FirstConnectionBonus(
-            account_id=run.account_id, site_id=run.site_id, remaining=1, expires_at=expiry,
+            account_id=run.account_id, site_id=run.site_id, remaining=0.14, expires_at=expiry,
         )
         session.add(bonus)
         _create_payment_order(repo, order_id="purchase", account_id=run.account_id)
@@ -1141,15 +1167,18 @@ def test_text_charge_splits_bonus_before_purchase(
             account_id=run.account_id, payment_order_id="purchase", original_ai_credits=3,
             expires_at=expiry,
         )
-        commercial.record_run_acceptance(session=session, run=run)
-        assert bonus.remaining == 1 and grant.remaining_ai_credits == 3
-        call = _record(session, commercial, COMMAND, USAGE_CONTEXT)
+        seed_old_acceptance(session, commercial, run)
+        assert bonus.remaining == 0.14 and grant.remaining_ai_credits == 3
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        budget = ProviderBudgetService()
+        command, receipt = reserve_bound(session, budget)
+        call = finish_bound(session, commercial, budget, command, receipt)
         session.flush()
         entry = session.scalars(select(CreditLedgerEntry).where(
             CreditLedgerEntry.provider_call_id == call.id,
-            CreditLedgerEntry.ai_credit_delta == -1.1,
+            CreditLedgerEntry.ai_credit_delta == -0.24,
         )).one()
-        assert entry.metadata_json["connection_bonus_consumed"] == 1
+        assert entry.metadata_json["connection_bonus_consumed"] == 0.14
         assert entry.metadata_json["paid_credit_consumed"] == 0.1
         assert bonus.remaining == 0 and grant.remaining_ai_credits == 2.9
         # Replay both package-only and split allocations after the bonus is exhausted.
@@ -1169,3 +1198,28 @@ def test_text_charge_splits_bonus_before_purchase(
             repository=repo, event=session.get_one(UsageMeterEvent, int(accepted.source_id)),
         )
         assert accepted.metadata_json == {} and grant.remaining_ai_credits == 2.9
+
+
+def test_three_receipts_round_once_per_run(database_url: str) -> None:
+    with get_session(database_url) as session:
+        commercial = CommercialService(database_url)
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        budget = ProviderBudgetService()
+        for retry in range(3):
+            command, receipt = reserve_bound(session, budget, retry=retry)
+            finish_bound(session, commercial, budget, command, receipt)
+        assert sorted(session.scalars(select(CreditLedgerEntry.ai_credit_delta))) == [
+            -0.24, -0.24, -0.23,
+        ]
+
+def test_receipt_without_debit_still_counts_towards_next_cent(database_url: str) -> None:
+    # ¥0.00003 each: .0039, .0078, .0117 cumulative credits.
+    quote = {**QUOTE, "price_input": 0.06, "price_cache_read": 0, "price_output": 0}
+    with get_session(database_url) as session:
+        commercial = CommercialService(database_url)
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        budget = ProviderBudgetService()
+        for retry, expected in enumerate(([-0.01], [-0.01], [-0.01, -0.01])):
+            command, receipt = reserve_bound(session, budget, quote=quote, retry=retry)
+            finish_bound(session, commercial, budget, command, receipt)
+            assert list(session.scalars(select(CreditLedgerEntry.ai_credit_delta))) == expected

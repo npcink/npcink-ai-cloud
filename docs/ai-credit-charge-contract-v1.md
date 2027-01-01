@@ -10,7 +10,7 @@ Cloud remains the billing and runtime detail owner. This contract does not move 
 
 The code truth is `app/domain/commercial/credits.py`.
 
-The [v3 rate decision](engineering/credit-cost.md) applies to new consumption only. A positive token receipt costs 0.01 credits per started ten tokens, independently of the unchanged run fee. Purchases remain whole credits. Preserve the original delta and rate on replay. Statement versions describe consumption rows (`mixed` across versions); the policy version describes new debits.
+The [v4 rate decision](engineering/credit-cost.md) applies to new consumption only. For ordinary hosted calls, multiply verified billable CNY by 1.30 and 100 credits per yuan. Round the cumulative run total up to 0.01 credits and debit only the increase. Never add a run, token or tool fee. Missing evidence is not a zero quote. Admission estimates are not debits. Local media processing and separately accepted managed delivery retain their own rules. Purchases remain whole credits. Preserve the original delta and rate on replay. Statement versions describe consumption rows (`mixed` across versions); the policy version describes new debits.
 
 Every billable AI capability must be represented by:
 

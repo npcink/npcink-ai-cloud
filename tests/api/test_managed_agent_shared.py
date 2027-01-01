@@ -356,9 +356,7 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
                 failed = db.scalars(select(RunRecord).filter_by(execution_kind="knowledge")).one()
                 assert failed.error_code == "site_knowledge.index_not_ready"
                 entries = db.scalars(select(CreditLedgerEntry)).all()
-                assert all(e.run_id == failed.run_id for e in entries)
-                # The attempted tool is billed separately.
-                assert [e.ai_credit_delta for e in entries] == [-1]
+                assert not entries  # No priced provider call.
             php.stdin.close()
             assert php.wait(timeout=5) == 0
             return
@@ -490,21 +488,19 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
         assert runs["knowledge"].status == "succeeded"
         charges = db.scalars(select(CreditLedgerEntry)).all()
         if signed or dispatch:
-            assert len(charges) == 2
+            assert len(charges) == 1
             (fee,) = [e for e in charges if e.run_id == managed_id]
             assert fee.source_type == "managed_agent_delivery" and fee.ai_credit_delta == -5
             assert paths == [PATH, PATH, "/v1/runtime/execute"] + [PATH] * (
                 5 if dispatch and not lost_ack else 6
             )
         else:
-            assert len(charges) == 1
-        (charge,) = [e for e in charges if e.run_id == runs["knowledge"].run_id]
-        assert charge.run_id == runs["knowledge"].run_id and charge.ai_credit_delta == -1
-        assert db.scalars(select(UsageMeterEvent)).one().run_id == charge.run_id
+            assert not charges
+        assert db.scalars(select(UsageMeterEvent)).one().run_id == runs["knowledge"].run_id
 
     if case in ("lost", "revoke"):
         # Advance the local record, not the remote session. The generic repair
-        # must not replay tools or reverse a completed knowledge charge.
+        # must not replay tools or invent a knowledge charge.
         service = RuntimeService(url, settings=settings, providers={}, runtime_queue=queue)
         with get_session(url) as db:
             run = db.scalars(select(RunRecord).filter_by(execution_kind="managed_agent")).one()
@@ -521,7 +517,7 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
             run = db.scalars(select(RunRecord).filter_by(execution_kind="managed_agent")).one()
             assert run.status == "failed" and run.error_code == "runtime.stale_running_auto_failed"
             assert run.execution_input_ciphertext is None
-            assert db.scalars(select(CreditLedgerEntry)).one().ai_credit_delta == -1
+            assert not db.scalars(select(CreditLedgerEntry)).all()
             assert db.scalars(select(UsageMeterEvent)).one().run_id != run.run_id
         assert len(offline.events) == 3
 
@@ -542,7 +538,7 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
             entries = db.scalars(select(CreditLedgerEntry)).all()
             price = 5 if signed else 20
             assert sorted(entry.ai_credit_delta for entry in entries) == (
-                [-price, -1] if accepted else [-1]
+                [-price] if accepted else []
             )
             assert all(
                 (entry.run_id == managed_id) == (entry.ai_credit_delta == -price)

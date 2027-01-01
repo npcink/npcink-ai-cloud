@@ -362,10 +362,7 @@ def test_signed_search_single_dispatch(
         assert money == ([] if expected is None else [("cost_cny", expected, "CNY")])
         assert sorted(
             row.ai_credit_delta for row in session.scalars(select(CreditLedgerEntry))
-        ) == [
-            (-1 if hot else -2) if zhihu else -5,
-            -1,
-        ]
+        ) == ([-round(expected * 130, 2)] if expected else [])
 
 
 @pytest.mark.parametrize("mode", ["missing", "off", "usd", "day", "month", "disabled", "unpriced"])
@@ -501,7 +498,9 @@ def test_signed_explicit_fetch_only(
             == (c.reserved_cost if amount is None else amount)
             for c in claims
         )
-        assert len(list(session.scalars(select(CreditLedgerEntry)))) == 2
+        assert list(session.scalars(select(CreditLedgerEntry.ai_credit_delta))) == (
+            [-round(amount * 130, 2)] if amount else []
+        )
         (call,) = session.scalars(select(ProviderCallRecord))
         assert call.model_id == "deepseek_fetch" and call.provider_id == "deepseek_search"
         assert [

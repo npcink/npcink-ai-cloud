@@ -240,7 +240,7 @@ def test_provider_call_usage_records_cache_token_breakdown(tmp_path: Path) -> No
         "cost_cny_known_count": 0,
         "cost_cny_unknown_count": 1,
     }
-    assert credit_source_types == {"tokens_total"}
+    assert not credit_source_types
     dispose_engine(database_url)
 
 
@@ -403,6 +403,7 @@ def test_authorize_runtime_request_adds_active_paid_grants_to_package_headroom(
             execution_input_ciphertext=None,
             policy_json={},
         )
+        run.execution_kind = "media_derivative"
         service.record_run_acceptance(session=session, run=run)
         grant = session.scalar(select(PaidCreditGrant))
         paid_consume = session.scalar(
@@ -607,6 +608,7 @@ def test_zero_credit_limit_does_not_consume_paid_grants_after_acceptance(
             policy_json={},
         )
         service = CommercialService(database_url, now_factory=lambda: now)
+        run.execution_kind = "media_derivative"
         service.record_run_acceptance(session=session, run=run)
         grant = session.scalar(select(PaidCreditGrant))
         consume = session.scalar(

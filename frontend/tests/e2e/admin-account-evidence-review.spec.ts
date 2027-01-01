@@ -367,6 +367,7 @@ for (const defect of ['null-item', 'wrong-row-account', 'missing-summary', 'miss
 
 test('account summary preserves hundredths without writes', async ({ page }, info) => {
   const quota = quotaFixture(id);
+  Object.assign(quota, { breakdown: [{ key: 'provider_usage', label: 'Provider usage', quantity: 1.99, unit: 'ai_credits', rate: 1, ai_credits: 1.99 }] });
   Object.assign(quota.ai_credits, { used: 1.99, remaining: 98.01, usage_ratio: 0.0199 });
   const ledger = ledgerFixture(id);
   Object.assign(ledger.summary, { net_used_ai_credits: 1.99, consumed_ai_credits: 1.99,

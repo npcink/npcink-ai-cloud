@@ -1387,7 +1387,7 @@ function AccountDetailContent() {
             <div>
               <p className="font-medium text-gray-900 dark:text-white">{creditBreakdownLabel(item, t)}</p>
               <p className="text-xs text-gray-500 dark:text-gray-400">
-                {formatInteger(Math.round(Number(item.quantity || 0)))} {item.unit}
+                {formatInteger(Number(item.quantity || 0))} {item.unit}
               </p>
             </div>
             <p className="text-right text-sm font-semibold text-gray-950 dark:text-white">
@@ -2236,7 +2236,7 @@ function AccountDetailContent() {
                         </p>
                       </div>
                       <p className="text-slate-700 dark:text-slate-300">
-                        {formatInteger(Math.round(entry.quantity))} {entry.unit}
+                        {formatInteger(entry.quantity)} {entry.unit}
                       </p>
                       <p className="font-semibold text-slate-950 dark:text-white sm:text-right">
                         {formatSignedCreditDelta(entry.net_ai_credit_delta)}

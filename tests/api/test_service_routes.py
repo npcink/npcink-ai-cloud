@@ -1982,19 +1982,15 @@ def test_admin_account_quota_summary_reports_ai_credits_and_resource_limits(
     data = response.json()["data"]
     assert data["account_id"] == "acct_site_quota"
     assert data["ai_credits"]["key"] == "ai_credits"
-    assert data["ai_credits"]["used"] == 8.5
+    assert data["ai_credits"]["used"] == 0
     assert data["ai_credits"]["limit"] == 20.0
-    assert data["ai_credits"]["remaining"] == 11.5
+    assert data["ai_credits"]["remaining"] == 20.0
     assert data["ai_credits"]["status"] == "ok"
-    assert data["ai_credits"]["estimated"] is True
-    assert data["ai_credits"]["rate_version"] == "ai-credit-estimate-v3"
-    assert data["ai_credit_policy"]["rate_version"] == "ai-credit-ledger-v3"
+    assert data["ai_credits"]["estimated"] is False
+    assert data["ai_credits"]["rate_version"] == "ai-credit-ledger-v4"
+    assert data["ai_credit_policy"]["rate_version"] == "ai-credit-ledger-v4"
     assert data["ai_credit_policy"]["renewal_policy"] == "monthly_plan_grant_resets_each_period"
-    assert {item["key"]: item["ai_credits"] for item in data["breakdown"]} == {
-        "runs": 2.0,
-        "tokens_total": 1.5,
-        "web_search": 5.0,
-    }
+    assert data["breakdown"] == []
     resource_limits = {item["key"]: item for item in data["resource_limits"]}
     assert resource_limits["bound_sites"]["used"] == 1.0
     assert resource_limits["bound_sites"]["limit"] == 3.0

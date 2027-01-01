@@ -170,7 +170,7 @@ def test_dispatch_returns_connection_with_durable_admission_and_spend_claims(
                 "cost_cny": 1, "input_tokens_uncached": 1,
             }
             assert sorted(session.scalars(select(CreditLedgerEntry.ai_credit_delta))) == [
-                -1, -0.15,
+                -0.08,
             ]
             assert all(
                 c.status == "reconciled" for c in session.scalars(select(ProviderBudgetClaim))
@@ -204,7 +204,7 @@ def test_inflight_replay_reuses_durable_run_without_another_provider_call(tmp_pa
                 "cost_cny": 1, "input_tokens_uncached": 1,
             }
             assert sorted(session.scalars(select(CreditLedgerEntry.ai_credit_delta))) == [
-                -1, -0.15,
+                -0.08,
             ]
 
 
@@ -360,7 +360,7 @@ def test_idempotency_replays_before_resolving_current_routes(tmp_path: Path, mon
         assert len(adapter.attempts) == 1
         with get_session(harness.database_url) as session:
             assert sorted(session.scalars(select(CreditLedgerEntry.ai_credit_delta))) == [
-                -1, -0.15,
+                -0.08,
             ]
 
 

@@ -1,7 +1,6 @@
 """Portal registration through refund, without contacting providers or gateways."""
 
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 from pathlib import Path
 from threading import Barrier
 from urllib.parse import parse_qs, urlsplit
@@ -14,10 +13,10 @@ from app.adapters.repositories.commercial_repository import CommercialRepository
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.db import get_session
 from app.core.models import AccountSubscription, CreditLedgerEntry, FirstConnectionBonus
+from app.domain.commercial.credits import AI_CREDIT_RATE_VERSION
 from app.domain.commercial.errors import CommercialConflictError, CommercialPermissionError
 from app.domain.commercial.service import CommercialService
 from app.domain.runtime.errors import RuntimeQuotaExceededError
-from app.domain.runtime.provider_execution import RuntimeProviderExecutionService
 from tests.api import test_portal_routes as portal
 from tests.domain.test_native_call_metering import COMMAND
 from tests.domain.test_payment_service import _audit
@@ -58,7 +57,7 @@ def test_registered_free_account_credit_lifecycle(
         assert credits["package_remaining"] == package
         assert credits["bonus_remaining"] == bonus
         assert credits["paid_remaining"] == paid
-        assert credits["total_remaining"] == package + bonus + paid
+        assert credits["total_remaining"] == round(package + bonus + paid, 6)
 
     check(300, 0, 0)
     _, connection = portal._connect_wordpress_addon(
@@ -72,7 +71,7 @@ def test_registered_free_account_credit_lifecycle(
     assert connection["activation_state"] == "active"
     check(300, 500, 0)
 
-    def meter_text(run_id: str, tokens_in: int) -> None:
+    def meter_text(run_id: str, amount: float) -> None:
         with get_session(db) as session:
             sub = session.scalars(
                 select(AccountSubscription).where(
@@ -84,11 +83,19 @@ def test_registered_free_account_credit_lifecycle(
             run.account_id, run.subscription_id = account, sub.subscription_id
             run.plan_version_id = sub.plan_version_id
             service.record_run_acceptance(session=session, run=run)
-            RuntimeProviderExecutionService(usage_recorder=service).record_provider_call(
-                repository=repo,
-                run=run,
-                command=replace(COMMAND, tokens_in=tokens_in, tokens_out=100),
+            # Synthetic verified cost at the meter boundary; no external dispatch.
+            ledger = CommercialRepository(session)
+            event, inserted = ledger.record_usage_meter_event(
+                account_id=account, site_id=run.site_id, subscription_id=sub.subscription_id,
+                plan_version_id=run.plan_version_id, run_id=run_id, provider_call_id=None,
+                event_kind="provider_call", meter_key="cost_cny", quantity=amount,
+                ability_family=run.ability_family, channel=run.channel, execution_kind="text",
+                execution_tier=run.execution_tier, data_classification=run.data_classification,
+                currency="CNY", dedupe_key=f"fixture:{run_id}",
+                payload_json={"billable_rate_version": AI_CREDIT_RATE_VERSION},
             )
+            assert inserted
+            service._record_credit_for_usage_meter_event(repository=ledger, event=event)
             repo.mark_run_succeeded(
                 run,
                 result_json={},
@@ -100,10 +107,10 @@ def test_registered_free_account_credit_lifecycle(
             session.commit()
 
     # Match the purchase dialog example, then cross the package/bonus boundary.
-    meter_text("title-example", 800)
-    check(298.1, 500, 0)
-    meter_text("credit-lifecycle", 297900)
-    check(0, 499.1, 0)
+    meter_text("title-example", 0.0024)
+    check(299.68, 500, 0)
+    meter_text("credit-lifecycle", 2.31)
+    check(0, 499.38, 0)
 
     def authorize_title(attempt: str) -> None:
         with get_session(db) as session:
@@ -116,16 +123,16 @@ def test_registered_free_account_credit_lifecycle(
                 execution_tier="cloud",
                 data_classification="internal",
                 idempotency_key=attempt,
-                estimated_ai_credits=1.9,
+                estimated_ai_credits=1.0,
             )
 
-    # The remaining 1.1 credits cannot fund another 1.9-credit title.
-    meter_text("consume-bonus", 496900)
-    check(0, 1.1, 0)
+    # The remaining 0.18 credits cannot pass the 1-credit text admission gate.
+    meter_text("consume-bonus", 3.84)
+    check(0, 0.18, 0)
     with pytest.raises(RuntimeQuotaExceededError) as denied:
         authorize_title("before-purchase")
     assert denied.value.error_code == "commercial.quota_exceeded"
-    check(0, 1.1, 0)
+    check(0, 0.18, 0)
     # Addon exchange does not silently select a billing site in the browser session.
     unscoped = client.post(
         "/portal/v1/account/credit-orders",
@@ -147,7 +154,7 @@ def test_registered_free_account_credit_lifecycle(
     )
     order = response.json()["data"]["order"]
     assert order["amount"] == 1.37 and order["currency"] == "CNY"
-    check(0, 1.1, 0)
+    check(0, 0.18, 0)
     with pytest.raises(RuntimeQuotaExceededError):
         authorize_title("payment-pending")
     for _ in range(2):
@@ -157,18 +164,18 @@ def test_registered_free_account_credit_lifecycle(
             amount=1.37,
             audit_context=_audit("lifecycle-paid"),
         )
-        check(0, 1.1, 137)
+        check(0, 0.18, 137)
     if after_payment == "retry":
         authorize_title("after-purchase")
-        meter_text("title-retry", 800)
-        check(0, 0, 136.2)
+        meter_text("title-retry", 0.0024)
+        check(0, 0, 136.86)
         with pytest.raises(CommercialConflictError) as consumed:
             service.request_payment_refund(
                 order_id=order["order_id"], amount=1.37, reason="fixture",
                 audit_context=_audit("consumed-refund"),
             )
         assert consumed.value.error_code == "service.credit_refund_credits_consumed"
-        check(0, 0, 136.2)
+        check(0, 0, 136.86)
         return
 
     refund = service.request_payment_refund(
@@ -177,7 +184,7 @@ def test_registered_free_account_credit_lifecycle(
         reason="fixture",
         audit_context=_audit("refund-137"),
     )
-    check(0, 1.1, 0)
+    check(0, 0.18, 0)
     for _ in range(2):
         service.mark_payment_refund_succeeded(
             refund_id=refund["refund_id"],
@@ -185,7 +192,7 @@ def test_registered_free_account_credit_lifecycle(
             provider_refund_no="refund-fixture-137",
             audit_context=_audit("confirm-137"),
         )
-        check(0, 1.1, 0)
+        check(0, 0.18, 0)
     with get_session(db) as session:
         assert sorted(
             session.scalars(
