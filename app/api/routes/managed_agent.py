@@ -13,7 +13,7 @@ from typing import Any
 
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app.adapters.providers.base import ProviderExecutionError
@@ -24,7 +24,7 @@ from app.core.config import Settings
 from app.core.runtime_config import production_runtime_enabled
 from app.core.security import RequestAuthContext
 from app.domain.runtime.errors import RuntimeErrorBase
-from app.domain.runtime.managed_agent import Step, advance, managed_run_id
+from app.domain.runtime.managed_agent import Step, _digest, advance, managed_run_id
 from app.domain.runtime.zhipu_dispatch import ZhipuManaged, trusted_step
 
 router = APIRouter()
@@ -88,6 +88,14 @@ async def _host_request(request: Request) -> JSONResponse:
     return await handler(request)
 
 
+class BrowserAllowance(BaseModel):
+    """Explicit private-host delegation, never parsed from the signed task body."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    browser_tasks: int = Field(ge=1, le=3)
+    seconds: int = Field(ge=180, le=3600)
+
+
 @dataclass(frozen=True, slots=True, repr=False, kw_only=True)
 class ManagedApproval:
     """One startup in the issuing process, never inherited by forked workers."""
@@ -95,7 +103,7 @@ class ManagedApproval:
     site_id: str
     key_id: str
     actor: str
-    approved_task: str
+    approved_task: str | BrowserAllowance
     agent_id: str
     environment_id: str
     account_revision: str
@@ -175,7 +183,7 @@ def approved_host_step(
     site_id: str,
     key_id: str,
     actor: str,
-    approved_task: str,
+    approved_task: str | BrowserAllowance,
     agent_id: str,
     environment_id: str,
     account_revision: str,
@@ -187,18 +195,23 @@ def approved_host_step(
     """Private host only. No public registration, request-selected provider or replay fallback."""
     if settings.environment != "development" or production_runtime_enabled():
         raise ValueError("Isolated development host required")
-    adapter: ZhipuManaged | None = None
-    bound_id = None
+    allowance = approved_task if isinstance(approved_task, BrowserAllowance) else None
+    if allowance and (max_cny != 1 or delivery_credits != 5):
+        raise ValueError("Invalid browser allowance")
+    adapters: dict[str, ZhipuManaged] = {}
+    questions: set[str] = set()
     closed = False
     lock = Lock()
-    expires = monotonic() + 120
+    issued = monotonic()
     if start_deadline is not None:
-        expires = min(expires, start_deadline)
+        issued = min(issued, start_deadline - 120)
+    # Leave a full execution deadline after the last browser start.
+    expires = issued + (allowance.seconds - 120 if allowance else 120)
 
     def dispatch(request: Request, auth: RequestAuthContext, step: Step) -> dict:
-        nonlocal adapter, bound_id
         services = get_cloud_services(request)
         with lock:
+            adapter = adapters.get(step.task_id)
             if (
                 closed
                 or (revoked is not None and revoked.is_set())
@@ -209,12 +222,19 @@ def approved_host_step(
                 or settings.commercial_emergency_stop
                 or (adapter is None and monotonic() >= expires)
                 or (auth.site_id, auth.key_id, step.actor) != (site_id, key_id, actor)
-                or (step.action == "start" and step.task != approved_task)
+                or (not allowance and step.action == "start" and step.task != approved_task)
+                or (allowance and monotonic() >= expires + 120)
             ):
                 raise _disabled()
             try:
                 if adapter is None:
-                    if step.action != "start":
+                    if (
+                        step.action != "start"
+                        or not step.task
+                        or len(adapters) >= (allowance.browser_tasks if allowance else 1)
+                    ):
+                        raise _disabled()
+                    if allowance and _digest(step.task) in questions:
                         raise _disabled()
                     adapter = ZhipuManaged(
                         settings=settings,
@@ -222,13 +242,12 @@ def approved_host_step(
                         site_id=site_id,
                         agent_id=agent_id,
                         environment_id=environment_id,
-                        approved_task=approved_task,
+                        approved_task=step.task,
                         account_revision=account_revision,
                         max_cny=max_cny,
                     )
-                    bound_id = step.task_id
-                if step.task_id != bound_id:
-                    raise _disabled()
+                    adapters[step.task_id] = adapter
+                    questions.add(_digest(step.task))
                 return trusted_step(settings, adapter, auth, step, delivery_credits)
             except (ValueError, ProviderExecutionError):
                 raise _disabled() from None
@@ -241,7 +260,7 @@ def approved_host_step(
     finally:
         with lock:
             closed = True
-            if adapter is not None:
+            for adapter in adapters.values():
                 adapter.close()
                 try:
                     adapter.finish_waiting()

@@ -17,7 +17,7 @@ from tests.api.test_managed_agent_account import DRAFT, setup_replay
 from tests.api.test_site_knowledge_runtime import _build_client
 
 
-def configure_dispatch_account(client, url):
+def configure_dispatch_account(client, url, daily=1):
     """Use the same account and budget endpoints as the development Admin."""
     from app.core.models import ProviderConnection
     from app.domain.provider_connections.zhipu_account import ACCOUNT, KIND, revision
@@ -44,7 +44,7 @@ def configure_dispatch_account(client, url):
                 "/internal/admin/v1/service-settings/provider-account-spend-budget",
                 {
                     "expected_revision": provider_budget_revision(None),
-                    "providers": [{"provider_id": ACCOUNT, "daily_cny": 1, "monthly_cny": 2}],
+                    "providers": [{"provider_id": ACCOUNT, "daily_cny": daily, "monthly_cny": 2}],
                 },
             ),
             ("PATCH", f"{path}/{ACCOUNT}", dict(account, enabled=True)),
@@ -459,3 +459,58 @@ def test_managed_approval_single_startup(tmp_path, monkeypatch):
     with get_session(url) as db:
         assert not db.scalars(select(ProviderBudgetClaim)).all()
         assert not db.scalars(select(RunRecord)).all()
+
+
+def test_scoped_browser_dispatch(tmp_path, monkeypatch):
+    from app.api.routes import managed_agent as host
+    from tests.api.test_managed_agent import send
+    from tests.api.test_zhipu_managed import ZhipuWire
+
+    url, _, _, client = _build_client(tmp_path, settings_overrides={"environment": "development"})
+    clock = [0]
+    monkeypatch.setattr(host, "monotonic", lambda: clock[0])
+    wires = []
+
+    def transport(**kwargs):
+        wire = ZhipuWire()
+        wires.append(wire)
+
+        def handle(request):
+            assert request.headers["authorization"] == "Bearer synthetic-only-key"
+            request.headers["authorization"] = "Bearer offline"
+            return wire.handle(request)
+
+        return httpx.MockTransport(handle)
+
+    revision = configure_dispatch_account(client, url, daily=2)
+    monkeypatch.setattr(httpx, "HTTPTransport", transport)
+    with host.approved_host_app(
+        client.app,
+        site_id="site_alpha",
+        key_id="key_default",
+        actor="b" * 64,
+        approved_task=host.BrowserAllowance(browser_tasks=2, seconds=300),
+        agent_id="agt_pilot",
+        environment_id="env_pilot",
+        account_revision=revision,
+        max_cny=1,
+        delivery_credits=5,
+    ):
+        assert send(client, actor="c" * 64, **START).status_code == 403
+        assert send(client).status_code == 403
+        assert not wires
+        assert send(client, **START).json()["data"]["status"] == "running"
+        assert send(client, **START).status_code == 200
+        assert send(client, task_id="c" * 32, **START).status_code == 403
+        assert send(client, action="start", task="different").status_code == 409
+        assert len(wires) == 1
+        clock[0] = 180
+        assert send(client, task_id="d" * 32, action="start", task="new").status_code == 403
+        assert send(client).json()["data"]["status"] == "waiting"
+        clock[0] = 179
+        assert send(client, task_id="d" * 32, action="start", task="new").status_code == 200
+        assert send(client, task_id="e" * 32, action="start", task="third").status_code == 403
+        assert [w.created for w in wires] == [1, 1]
+        clock[0] = 300
+        assert send(client).status_code == 403
+    assert send(client).status_code == 404
