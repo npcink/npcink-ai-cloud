@@ -32,8 +32,8 @@ const failures = [
 ] as const;
 
 const locales = [
-  { locale: 'en', title: 'Tickets', open: 'Open', error: 'Failed to load data.', retry: 'Retry' },
-  { locale: 'zh-CN', title: '工单', open: '待处理', error: '加载数据失败。', retry: '重试' },
+  { locale: 'en', title: 'Tickets', open: 'Open', errorTitle: 'Failed to load data.', error: 'Cloud service is temporarily unavailable. Try again shortly or contact support if it continues.', retry: 'Retry' },
+  { locale: 'zh-CN', title: '工单', open: '待处理', errorTitle: '加载数据失败。', error: 'Cloud 服务暂时不可用，请稍后重试；如果持续发生，请联系支持。', retry: '重试' },
 ] as const;
 
 for (const copy of locales) {
@@ -112,7 +112,7 @@ for (const copy of locales) {
         await openTab.click();
         const error = page.locator('[data-portal-page-state="error"]');
         await expect(error).toBeVisible();
-        await expect(error.getByRole('heading')).toHaveText(copy.error);
+        await expect(error.getByRole('heading')).toHaveText(copy.errorTitle);
         await expect(error.locator('p').first()).toHaveText(copy.error);
         await expect(error.getByRole('button', { name: copy.retry, exact: true })).toBeVisible();
         await expect(openTab).toHaveAttribute('aria-selected', 'true');
