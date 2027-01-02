@@ -2,7 +2,10 @@
 
 > M4 专用命令与自动晋升流程已退役，下文相关内容仅供追溯。开发环境以[119 操作说明](119-development-migration-v1.md)为准；[移除记录](paused-capabilities/engineering-closeout-v39.md)。
 
-Status: active engineering guide.
+Status: current
+Owner: repository engineering and AI development workflow.
+Authority: self; referenced by `AGENTS.md` for development and validation workflow.
+Evidence date: 2027-01-02
 
 Purpose: provide one durable entry point for feature development, bug fixes,
 M4 Preview validation, Git publication, CI feedback, and post-merge
@@ -43,6 +46,32 @@ from current `master`. Run focused checks after each change. When the related
 changes form one independently reviewable and reversible outcome, run the
 combined changed-scope checks, push once and open one PR for CI. Do not push
 just to save a checkpoint. Continue independent offline work while CI runs.
+
+#### Internal development feedback lane (2027-01-02)
+
+This repository is currently in internal development and has no formal user
+cohort to migrate. Do not make a release-grade GitHub CI matrix the default
+feedback loop for every internal iteration. The default first feedback lane is
+the smallest affected local or PR check set: focused tests, contract/static
+checks, documentation checks, and the directly affected cross-repository
+behavior tests.
+
+The full backend pytest matrix, production-image smoke, database cutover
+regression, and other release-oriented checks remain required when the change
+is ready to merge, changes runtime/provider/permission/data behavior, enters
+119 candidate verification, or is being prepared for release. They are not
+replaced; they are moved to the appropriate merge or release gate.
+
+For the current profile-contract migration, the complete CI run is allowed to
+finish once as a baseline because the change crosses Cloud, Addon, and Toolbox
+runtime contracts. Its result must be classified as local, CI, 119 candidate,
+119 accepted, production, or human evidence; a CI failure is not a user-value
+failure without the corresponding evidence. Subsequent internal iterations
+should not wait on unrelated release checks before continuing focused work.
+
+Stop conditions for the fast lane are unchanged: security, permission, privacy,
+fee, data-integrity, irreversible-write, and required cross-repository contract
+checks are never skipped.
 
 Split unrelated changes, incompatible rollback boundaries or independently
 required migrations. Keep independent review for billing, permissions,
