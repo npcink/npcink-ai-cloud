@@ -105,6 +105,37 @@ This pass does not prove:
 No paid Provider call, 119 operation, production operation or WordPress content
 write was performed for this handoff.
 
+## 119 and WordPress preflight (2027-01-02)
+
+The read-only preflight was completed before any candidate start:
+
+- `wp119 option get home` returned `http://127.0.0.1:18020`;
+- the 119 Cloud status was API `ab31d18a197d9361e80804705a4899ba0d6bbe53` and
+  frontend `a357062994cc946fae9364f9639510c9d3b50666`;
+- the Cloud health endpoint through the existing local entry returned healthy,
+  with backend revision `ab31d18a197d` and `backend_source_dirty=false`;
+- the active WordPress site has official AI 1.6.0, DeepSeek Provider 1.0.3,
+  Cloud Addon 0.4.5, Abilities Toolkit 0.8.1, AI Client Adapter 0.4.3,
+  Governance Core 0.3.0 and Workflow Toolbox 0.6.0;
+- the shared host was read as user `dxy` with the rootless Docker context;
+  existing Cloud, WordPress rehearsal and other containers were present, so no
+  container was started or stopped;
+- `AI-NOTICE.md` was empty at the read-only check.
+
+The standard read-only sync plan was also checked from this candidate worktree:
+
+```text
+pnpm run dev119:sync
+STOP: 依赖、迁移或运行配置变化，需单独处理，不执行局部同步
+```
+
+This is an intentional stop. The profile-contract candidate is not the latest
+GitHub `master` checkout and the standard 119 sync refuses a local partial
+synchronization when dependency, migration or runtime-configuration deltas are
+present. No `--build-only`, `--apply`, candidate start, WordPress mutation,
+Provider call or production action was performed. Do not bypass this guard by
+copying the candidate into the常驻 service or using the old M4 path.
+
 ## Next smallest action
 
 Before adding more tests, run one explicitly authorized isolated WordPress
