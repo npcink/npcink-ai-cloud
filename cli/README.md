@@ -105,7 +105,8 @@ npcink --format contract diagnostics runs --site-id "$SITE" --from "$FROM" --to 
 
 - `runs` 返回执行类型、层级、模式、实例、具备执行条件及处理时间、取消、回调尝试/下一次/送达、过期和清理事实。未记录的时间或未识别的回调错误码为 null。Cloud 回调送达不是用户采用，也不证明客户端已保存。
 - `overview.worker_heartbeats` 复用服务端心跳判定（年龄为秒，missing 的时间和年龄为 null），不是进程实时探测。`operational_readiness.failed_checks` 可见失败项，`runtime_diagnostics.queue` 看积压。`--runtime-recent-minutes` 与 `--hosted-model-recent-minutes` 是独立窗口；前者不是心跳阈值。`provider_budget` 含 UTC 周期、单位、限额、预占和余额等已配置预算事实，不等于模型资格或客户账单。
-- 插件按接收时间筛选；发生和采集时间为客户端上报。`ability_id` 仅在同站运行的能力匹配时返回。知识库按历史指标读取同步模式、检索意图、查询字符数、请求上限、分数和向量配置；失败的结果数和未命中标记为 null，成功未命中为 0 和 true，两者均无有效分数。不同模型的分数不一定可比。媒体尺寸用像素，大小用字节，节省比例 0.75 表示 75%，到期时间不证明文件可用。
+- 插件按接收时间筛选；发生和采集时间为客户端上报。`ability_id` 仅在同站运行的能力匹配时返回。Toolkit 本地回调失败且未提供运行关联时，`local_ability_page_group` 用本页同站、同一上报能力的首条事件 ID 分组。仅在当前页比较，不是能力名、运行 ID 或已核实的故障原因；缺失不代表成功。
+- 知识库按历史指标读取同步模式、检索意图、查询字符数、请求上限、分数和向量配置；失败的结果数和未命中标记为 null，成功未命中为 0 和 true，两者均无有效分数。不同模型的分数不一定可比。媒体尺寸用像素，大小用字节，节省比例 0.75 表示 75%，到期时间不证明文件可用。
 
 ### 0.1.7：移除无在用上报端的 `diagnostics adoption`；`diagnostics feedback` 只查独立 Agent 反馈，不是旧编辑采纳统计。
 

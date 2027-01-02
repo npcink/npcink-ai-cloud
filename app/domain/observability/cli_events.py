@@ -62,6 +62,18 @@ def _projection(dataset: EventDataset) -> tuple[Select[Any], Any, Any, Any]:
                 case((p.ability_id == RunRecord.ability_name, RunRecord.ability_name)).label(
                     "ability_id"
                 ),
+                case(
+                    (
+                        and_(
+                            p.plugin_slug == "npcink-abilities-toolkit",
+                            p.source == "local",
+                            p.event_kind == "abilities.callback.failed",
+                            p.status.in_(("error", "failed")),
+                            p.correlation_id.is_(None),
+                        ),
+                        p.ability_id,
+                    )
+                ).label("_local_ability"),
                 RunRecord.run_id,
             )
             .outerjoin(
@@ -283,7 +295,16 @@ def event_page(
     query = query.where(clock >= since, clock <= until).order_by(key.desc()).limit(limit + 1)
     with get_session(database_url) as session:
         rows = session.execute(query).mappings().all()
-    items = [_safe_row(dict(row)) for row in rows[:limit]]
+    # Compare unverified names only within this site and page. Never export the
+    # name, a persistent fingerprint, or a link to a Cloud run for these reports.
+    groups: dict[tuple[str, str], int] = {}
+    items = []
+    for result in rows[:limit]:
+        row = dict(result)
+        local = row.pop("_local_ability", None)
+        if local and local.strip():
+            row["local_ability_page_group"] = groups.setdefault((row["site_id"], local), row["id"])
+        items.append(_safe_row(row))
     more = len(rows) > limit
     return {
         "dataset": dataset,
