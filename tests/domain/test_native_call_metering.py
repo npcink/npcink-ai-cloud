@@ -502,6 +502,7 @@ def finish_bound(
             command.error_code, "synthetic failure", reported_usage=usage, usage_context=bogus,
             tokens_in=command.tokens_in, tokens_out=command.tokens_out, cost=99,
         )
+        outcome.latency_ms = command.latency_ms
     else:
         outcome = ProviderExecutionResult(
             output=bogus, latency_ms=command.latency_ms, tokens_in=command.tokens_in,
@@ -567,8 +568,7 @@ def test_native_bound_cost_settles_original_period_and_never_charges_twice(
         )
         assert duplicate.id == call.id
         assert receipt.dispatch_request is not None
-        expected_latency = receipt.dispatch_request.timeout_ms if error else command.latency_ms
-        assert duplicate.latency_ms == call.latency_ms == expected_latency
+        assert duplicate.latency_ms == call.latency_ms == command.latency_ms
         assert call.cost == 0 and call.error_code == error
         call_id = call.id
         session.commit()

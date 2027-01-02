@@ -78,12 +78,12 @@ class ProviderCallEvidenceCommand:
     @classmethod
     def from_error(
         cls, candidate: ProviderCandidate, error: ProviderExecutionError, *,
-        timeout_ms: int, retry_count: int = 0, fallback_used: bool = False,
+        retry_count: int = 0, fallback_used: bool = False,
     ) -> ProviderCallEvidenceCommand:
         return cls(
             provider_id=candidate.provider_id, model_id=candidate.model_id,
             instance_id=candidate.instance_id, region=candidate.region,
-            latency_ms=timeout_ms if error.error_code == "provider.timeout" else 0,
+            latency_ms=error.latency_ms,
             tokens_in=max(0, int(error.tokens_in or 0)),
             tokens_out=max(0, int(error.tokens_out or 0)),
             cost=max(0.0, float(error.cost or 0.0)),
@@ -418,16 +418,14 @@ class RuntimeProviderExecutionService:
                     context["reasoning_tokens"] = usage.reasoning_tokens
             if isinstance(outcome, ProviderExecutionError):
                 error_code: str | None = outcome.error_code
-                latency = (dispatch_request.timeout_ms if error_code == "provider.timeout"
-                           and dispatch_request is not None else 0)
             else:
                 error_code = (output_decision.error_code
                               if output_decision is not None and not output_decision.accepted
                               else None)
-                latency = outcome.latency_ms
             command = ProviderCallEvidenceCommand(
                 provider_id=attempt.provider_id, model_id=attempt.model_id,
-                instance_id=attempt.instance_id, region=candidate.region, latency_ms=latency,
+                instance_id=attempt.instance_id, region=candidate.region,
+                latency_ms=outcome.latency_ms,
                 tokens_in=usage.total_input_tokens if usage is not None else 0,
                 tokens_out=usage.output_tokens if usage is not None else 0,
                 cost=0, retry_count=retry_count, fallback_used=fallback_used, error_code=error_code,
@@ -785,7 +783,7 @@ class RuntimeProviderExecutionService:
                         self.record_provider_call(
                             repository=repository, run=run,
                             command=ProviderCallEvidenceCommand.from_error(
-                                candidate, error, timeout_ms=provider_request.timeout_ms,
+                                candidate, error,
                                 retry_count=retry_count, fallback_used=fallback_used,
                             ),
                             usage_context=error.usage_context,

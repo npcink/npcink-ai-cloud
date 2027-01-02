@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -143,6 +144,49 @@ def test_completed_responses_result_reports_stop() -> None:
     ))
     assert result.finish_reason == "stop"
     assert result.output["output_text"] == "complete"
+
+
+@pytest.mark.parametrize("case, code", [
+    ("timeout", "provider.timeout"), ("network", "provider.network_error"),
+    ("http", "provider.rate_limited"), ("json", "provider.output_contract_invalid"),
+    ("incomplete", "provider.output_contract_invalid"),
+])
+def test_failed_http_attempt_measures_elapsed_not_budget(
+    monkeypatch: pytest.MonkeyPatch, case: str, code: str,
+) -> None:
+    clock = [10.0]
+    monkeypatch.setattr(openai_provider, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    sent = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        sent.append(request.method)
+        clock[0] += 0.375
+        if case == "timeout":
+            raise httpx.ReadTimeout("timeout")
+        if case == "network":
+            raise httpx.ConnectError("network")
+        if case == "http":
+            return httpx.Response(429, json={})
+        if case == "json":
+            return httpx.Response(200, content=b"not-json")
+        return httpx.Response(200, json={
+            "status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"},
+            "usage": {"input_tokens": 3517, "output_tokens": 2400},
+        })
+
+    adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid", api_key="synthetic",
+        transport=httpx.MockTransport(reply),
+    )
+    with pytest.raises(ProviderExecutionError) as caught:
+        adapter.execute(_build_request(
+            execution_kind="text", endpoint_variant="responses", model_id="test",
+            input_payload={"input": "test", "max_output_tokens": 2400},
+        ))
+    assert sent == ["POST"]
+    assert caught.value.error_code == code
+    assert caught.value.tokens_out == (2400 if case == "incomplete" else 0)
+    assert caught.value.latency_ms == 375
 
 
 def test_flash_responses_default_keeps_output_limit_and_rejects_incomplete() -> None:
@@ -353,6 +397,7 @@ def test_retired_endpoint_rejected_before_dispatch(legacy: str, declared: bool) 
                 input_payload={"input": "example"},
             ))
         assert error.value.error_code == "provider.invalid_request"
+        assert error.value.latency_ms == 0
         assert not error.value.retryable
 
 

@@ -253,6 +253,8 @@ class ProviderExecutionError(Exception):
     ) -> None:
         super().__init__(message)
         self.error_code = error_code
+        # Zero is unmeasured, not the configured timeout or proof of a dispatch.
+        self.latency_ms = 0
         self.message = message
         self.retryable = (
             get_error_taxonomy(error_code).retryable if retryable is None else retryable
