@@ -48,7 +48,7 @@ def _request(**overrides: Any) -> RuntimeRequest:
         "ability_name": "npcink-cloud/test-runtime",
         "channel": "editor",
         "execution_kind": "text",
-        "profile_id": "text.ai",
+        "profile_id": "cloud.text-runtime",
         "input_payload": {"text": "safe runtime input"},
         "contract_version": "test_runtime.v1",
         "execution_pattern": "inline",
@@ -373,7 +373,7 @@ def test_build_execution_contract_preserves_callback_and_backend_contract() -> N
         },
     )
     resolution = RoutingResolution(
-        profile_id="text.ai",
+        profile_id="cloud.text-runtime",
         execution_kind="text",
         revision="routing-v1",
         default_policy={},
@@ -390,7 +390,7 @@ def test_build_execution_contract_preserves_callback_and_backend_contract() -> N
     assert contract == {
         "ability_name": "npcink-cloud/test-runtime",
         "contract_version": "test_runtime.v1",
-        "profile_id": "text.ai",
+        "profile_id": "cloud.text-runtime",
         "execution_pattern": "whole_run_offload",
         "data_classification": "internal",
         "storage_mode": "result_only",
@@ -463,7 +463,7 @@ def test_apply_execution_contract_preserves_runtime_controls_and_callback() -> N
         execution_contract={
             "ability_name": "npcink-cloud/test-runtime",
             "contract_version": "test_runtime.v1",
-            "profile_id": "text.ai",
+            "profile_id": "cloud.text-runtime",
             "execution_pattern": "whole_run_offload",
             "data_classification": "internal",
             "storage_mode": "result_only",
@@ -489,7 +489,7 @@ def test_apply_execution_contract_preserves_runtime_controls_and_callback() -> N
     assert policy["execution_contract"] == {
         "ability_name": "npcink-cloud/test-runtime",
         "contract_version": "test_runtime.v1",
-        "profile_id": "text.ai",
+        "profile_id": "cloud.text-runtime",
         "execution_pattern": "whole_run_offload",
         "data_classification": "internal",
         "storage_mode": "result_only",

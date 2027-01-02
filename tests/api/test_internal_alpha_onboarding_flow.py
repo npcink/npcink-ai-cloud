@@ -315,7 +315,7 @@ def test_internal_alpha_onboarding_flow_closes_admin_addon_usage_audit(
     assert execute_data["status"] == "succeeded"
     assert execute_data["provider_id"] == "openai"
     request, = provider.requests
-    assert request.profile_id == "text.ai" and request.skip_legacy_text_cost
+    assert request.profile_id == "cloud.text-runtime" and request.skip_legacy_text_cost
     run_id = execute_data["run_id"]
 
     admin_account_response = client.get(

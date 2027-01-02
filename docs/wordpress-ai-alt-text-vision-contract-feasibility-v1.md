@@ -171,3 +171,6 @@ document must not be cited as cross-repository or production closeout.
 - No new public endpoint.
 - No raw Base64 request field or generic chat proxy.
 - No second WordPress control plane.
+
+
+当前视觉执行边界：`cloud.vision-runtime`。

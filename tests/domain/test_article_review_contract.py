@@ -181,7 +181,7 @@ def test_request_requires_privacy_no_retry_and_exact_policy() -> None:
         ("policy", {"allow_fallback": True}),
         ("ability_name", "other"),
         ("contract_version", "article_review_cloud_request.v1"),
-        ("profile_id", "text.ai"),
+        ("profile_id", "cloud.text-model-source"),
         ("timeout_seconds", 0),
     ]:
         altered = deepcopy(request)

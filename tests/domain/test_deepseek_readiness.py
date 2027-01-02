@@ -45,7 +45,7 @@ def test_deepseek_uses_saved_route_not_sample_or_environment(tmp_path: Path, mon
     assert instance.endpoint_variant == "responses"
     result = adapter.execute(ProviderExecutionRequest(
         run_id="run_readiness", site_id="test", ability_name="readiness.smoke",
-        profile_id="text.ai", execution_kind="text", model_id=model.model_id,
+        profile_id="cloud.text-runtime", execution_kind="text", model_id=model.model_id,
         instance_id=instance.instance_id, endpoint_variant=instance.endpoint_variant,
         trace_id="readiness", input_payload={"input": "check"}, policy={}, timeout_ms=3000,
     ))

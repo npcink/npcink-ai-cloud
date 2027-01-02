@@ -65,7 +65,7 @@ def test_text_resources_follow_only_the_shared_primary(tmp_path: Path, scenario:
                     display_name=provider,
                     config_json={
                         "provider_id": provider,
-                        "runtime_profile_ids": ["text.ai", "text.free-gpt55"],
+                        "runtime_profile_ids": ["cloud.text-runtime", "text.free-gpt55"],
                     },
                 )
             )
@@ -78,7 +78,7 @@ def test_text_resources_follow_only_the_shared_primary(tmp_path: Path, scenario:
                     config_json={"provider_id": "qwen"},
                 )
             )
-        for profile in ("text.ai", "text.free-gpt55"):
+        for profile in ("cloud.text-runtime", "text.free-gpt55"):
             session.add(
                 RoutingBinding(
                     profile_id=profile,
@@ -90,7 +90,7 @@ def test_text_resources_follow_only_the_shared_primary(tmp_path: Path, scenario:
             slots = {"empty": [], "missing-primary": ["gone", "deepseek"]}
             session.add(
                 RoutingBinding(
-                    profile_id="wp-ai.short-text",
+                    profile_id="cloud.text-model-source",
                     revision="current",
                     candidate_instance_ids=slots.get(scenario, ["qwen", "deepseek"]),
                 )
@@ -103,16 +103,16 @@ def test_text_resources_follow_only_the_shared_primary(tmp_path: Path, scenario:
     assert "text.free-gpt55" not in json.dumps(data)
     assert "gpt-5.5" not in json.dumps(data)
     connections = {row["connection_id"]: row for row in data["connections"]}
-    assert connections["slot-qwen"]["runtime_profile_ids"] == ["text.ai"]
+    assert connections["slot-qwen"]["runtime_profile_ids"] == ["cloud.text-runtime"]
     if scenario == "bound":
         assert connections["slot-qwen"]["model_usage_references"] == [
             {
                 "model_id": "qwen/actual",
-                "profile_id": "wp-ai.short-text",
+                "profile_id": "cloud.text-model-source",
                 "role": "primary",
             }
         ]
-    text = profiles["text.ai"]
+    text = profiles["cloud.text-runtime"]
     provider, model, connection = (
         ("qwen", "qwen/actual", "slot-qwen") if scenario == "bound" else ("", "", "")
     )
@@ -122,12 +122,14 @@ def test_text_resources_follow_only_the_shared_primary(tmp_path: Path, scenario:
     assert text["status"] == "missing_provider"  # Saved metadata is not a live adapter.
     assert "audio.summary.default" not in profiles
     resolution = next(
-        row for row in data["runtime_resolution"] if row["selected_profile_id"] == "text.ai"
+        row
+        for row in data["runtime_resolution"]
+        if row["selected_profile_id"] == "cloud.text-runtime"
     )
     assert resolution["selected_model_id"] == model
     assert resolution["selected_connection_ids"] == ([connection] if connection else [])
     for row in data["feature_model_usage"]:
-        if row["profile_id"] == "text.ai":
+        if row["profile_id"] == "cloud.text-runtime":
             assert row["model_id"] == model
             assert row["connection_ids"] == ([connection] if connection else [])
 

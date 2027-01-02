@@ -164,7 +164,7 @@ def test_retired_read_paths_have_no_hidden_aliases(tmp_path) -> None:
             "/v1/logs/analytics/summary", "/v1/logs/analytics/tool-latency",
             "/v1/logs/analytics/mcp-zone", "/v1/logs/analytics/recommendations",
             "/v1/router/recommendation", "/v1/stats/hosted/discovery",
-            "/v1/stats/hosted/profiles/text.ai/metadata",
+            "/v1/stats/hosted/profiles/cloud.text-runtime/metadata",
             "/v1/stats/hosted/instances/fixture/metadata",
         ):
             assert client.get(path).status_code == 404, path

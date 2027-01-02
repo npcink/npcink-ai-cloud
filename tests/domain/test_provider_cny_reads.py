@@ -13,7 +13,7 @@ from app.core.db import get_session, init_schema
 from app.core.models import AccountSubscription, ProviderCallRecord, RunRecord, UsageMeterEvent
 from app.domain.catalog.pricing import NATIVE_TEXT_COST
 from app.domain.commercial.service import CommercialService
-from app.domain.hosted_model_defaults import TEXT_AI_PROFILE_ID
+from app.domain.hosted_model_defaults import TEXT_RUNTIME_PROFILE_ID
 from app.domain.usage.service import UsageService
 from tests.conftest import seed_site_auth
 from tests.domain.test_native_call_metering import COMMAND, RUN_ID, seed_legacy_amounts
@@ -67,7 +67,7 @@ def seed_read_costs(database_url: str, now: datetime = READ_NOW) -> dict[str, in
     with get_session(database_url) as session:
         run = create_run(RuntimeRepository(session), run_id=RUN_ID)
         run.started_at = now - timedelta(minutes=10)
-        run.profile_id = TEXT_AI_PROFILE_ID
+        run.profile_id = TEXT_RUNTIME_PROFILE_ID
         subscription = session.scalars(select(AccountSubscription)).one()
         subscription.current_period_start_at = now - timedelta(days=1)
         subscription.current_period_end_at = now + timedelta(days=20)

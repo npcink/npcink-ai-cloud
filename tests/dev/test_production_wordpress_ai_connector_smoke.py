@@ -52,7 +52,7 @@ def _title_execute_response() -> dict[str, object]:
             "run_id": "run_prod_title",
             "trace_id": "trace_prod_title",
             "status": "succeeded",
-            "profile_id": "wp-ai.short-text",
+            "profile_id": "cloud.text-model-source",
             "provider_id": "openai",
             "model_id": "gpt-5.5",
             "instance_id": "openai-global-gpt-5-5",

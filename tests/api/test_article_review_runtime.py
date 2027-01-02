@@ -16,7 +16,7 @@ from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.core.db import dispose_engine, get_session
 from app.core.models import ProviderCallRecord, RoutingBinding, RunRecord, UsageMeterEvent
 from app.domain.article_review.contract import ABILITY, PROFILE, REQUEST_CONTRACT
-from app.domain.wordpress_ai_connector.routing_profiles import WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+from app.domain.wordpress_ai_connector.routing_profiles import TEXT_MODEL_SOURCE_PROFILE_ID
 from tests.api.test_runtime_execute import _build_client
 from tests.conftest import (
     bind_fixture_provider_route,
@@ -106,7 +106,7 @@ def test_signed_review_returns_verified_hints_without_durable_text(
     with get_session(database_url) as session:
         primary = "openai-us-east-text-balanced"
         session.get_one(
-            RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+            RoutingBinding, TEXT_MODEL_SOURCE_PROFILE_ID
         ).candidate_instance_ids = [primary]
         seed_text_pricing(session, [primary])
         session.commit()

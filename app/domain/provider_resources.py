@@ -20,8 +20,10 @@ from app.domain.commercial.provider_cost import cny_cost_from_calls
 from app.domain.hosted_model_defaults import (
     CATALOG_IMAGE_GENERATION_MODEL_ID,
     LEGACY_IMAGE_GENERATION_PROFILE_ID,
-    RETIRED_TEXT_PROFILES,
-    TEXT_AI_PROFILE_ID,
+    TEXT_MODEL_SOURCE_PROFILE_ID,
+    TEXT_RUNTIME_PROFILE_ID,
+    VISION_RUNTIME_PROFILE_ID,
+    WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
 )
 from app.domain.model_capabilities.contracts import model_supports_execution_kind
 from app.domain.provider_connections.admission import model_presets
@@ -39,7 +41,7 @@ def build_admin_ai_resource_projection(
     recent_runs = _recent_runtime_evidence(
         resolved_database_url,
         profile_ids=[
-            TEXT_AI_PROFILE_ID,
+            TEXT_RUNTIME_PROFILE_ID,
             LEGACY_IMAGE_GENERATION_PROFILE_ID,
             "embed.default",
         ],
@@ -76,7 +78,7 @@ def build_admin_ai_resource_projection(
             "capability_id": "text_generation",
             "label": "Text generation",
             "status": "ready" if text_configured else "missing_provider",
-            "default_profile_id": TEXT_AI_PROFILE_ID,
+            "default_profile_id": TEXT_RUNTIME_PROFILE_ID,
             "connection_ids": _merge_ids(
                 [text_connection_id] if text_connection_id else [],
                 managed_connection_ids_by_capability.get("text_generation", []),
@@ -133,7 +135,7 @@ def build_admin_ai_resource_projection(
 
     runtime_profiles: list[dict[str, Any]] = [
         {
-            "profile_id": TEXT_AI_PROFILE_ID,
+            "profile_id": TEXT_RUNTIME_PROFILE_ID,
             "kind": "runtime_profile",
             "capability_id": "text_generation",
             "selected_connection_id": text_connection_id,
@@ -142,7 +144,7 @@ def build_admin_ai_resource_projection(
             "status": "ready" if text_configured else "missing_provider",
             "selection_owner": "cloud_runtime_metadata",
             "used_by": ["Hosted Content Support"],
-            "last_run": recent_runs.get(TEXT_AI_PROFILE_ID, {}),
+            "last_run": recent_runs.get(TEXT_RUNTIME_PROFILE_ID, {}),
             "selected_for": [],
         },
         {
@@ -230,7 +232,7 @@ def _shared_text_selection(database_url: str) -> tuple[str, str, str]:
         return "", "", ""
     with get_session(database_url) as session:
         repository = CatalogRepository(session)
-        binding = repository.get_runtime_routing_binding(TEXT_AI_PROFILE_ID)
+        binding = repository.get_runtime_routing_binding(TEXT_RUNTIME_PROFILE_ID)
         if not binding or not binding.candidate_instance_ids:
             return "", "", ""
         # Missing primary slots must not silently promote a backup.
@@ -338,7 +340,7 @@ def _build_feature_model_usage(
             "feature_id": "content_support",
             "label": "Content Support",
             "capability_id": "text_generation",
-            "profile_id": TEXT_AI_PROFILE_ID,
+            "profile_id": TEXT_RUNTIME_PROFILE_ID,
             "surface": "Hosted Content Support",
         },
         {
@@ -431,7 +433,7 @@ def _feature_connection_ids(
     profile: dict[str, Any],
 ) -> list[str]:
     selected = str(profile.get("selected_connection_id") or "").strip()
-    if profile.get("profile_id") == TEXT_AI_PROFILE_ID:
+    if profile.get("profile_id") == TEXT_RUNTIME_PROFILE_ID:
         return [selected] if selected else []
     if selected and " + " not in selected:
         return [selected]
@@ -821,17 +823,28 @@ def _managed_provider_connections(
     connections = result.get("connections")
     if not isinstance(connections, list):
         return []
-    # Saved legacy rows are historical data, not active runtime consumers.
+    active_runtime_profile_ids = {
+        TEXT_RUNTIME_PROFILE_ID,
+        VISION_RUNTIME_PROFILE_ID,
+        WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
+        "embed.default",
+    }
+    # The source profile is an internal model-selection reference, not a
+    # user-facing runtime boundary. Keep it in usage evidence so the selected
+    # model can still be traced to the shared text source.
+    active_reference_profile_ids = active_runtime_profile_ids | {
+        TEXT_MODEL_SOURCE_PROFILE_ID,
+    }
     rows = [item for item in connections if isinstance(item, dict)]
     for row in rows:
         row["runtime_profile_ids"] = [
             key
             for key in row.get("runtime_profile_ids", [])
-            if key not in RETIRED_TEXT_PROFILES
+            if key in active_runtime_profile_ids
         ]
         row["model_usage_references"] = [
             usage for usage in row.get("model_usage_references", [])
-            if usage.get("profile_id") not in RETIRED_TEXT_PROFILES
+            if usage.get("profile_id") in active_reference_profile_ids
         ]
     return rows
 

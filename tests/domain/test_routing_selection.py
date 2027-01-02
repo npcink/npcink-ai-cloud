@@ -19,7 +19,7 @@ from app.core.models import (
 )
 from app.domain.catalog.service import CatalogService
 from app.domain.model_capabilities.probes import vision_probe_fingerprint
-from app.domain.routing.errors import RoutingNoCandidatesError, RoutingProfileNotFoundError
+from app.domain.routing.errors import RoutingNoCandidatesError
 from app.domain.routing.service import RoutingService
 from tests.conftest import (
     seed_provider_model_allowlist,
@@ -96,17 +96,17 @@ def test_text_ai_follows_current_text_chain_without_reviving_legacy_binding(
         # never silently falls back to an unrelated model.
         session.merge(
             RoutingBinding(
-                profile_id="text.ai",
+                profile_id="cloud.text-runtime",
                 candidate_instance_ids=["openai-global-free-gpt55"],
                 selection_policy_json={},
                 revision="legacy-text-binding",
             )
         )
         session.flush()
-        profile = session.get(RoutingProfile, "text.ai")
+        profile = session.get(RoutingProfile, "cloud.text-runtime")
         assert profile is not None
         profile.default_policy_json = {"timeout_ms": 15000, "allow_fallback": False}
-        binding = session.get(RoutingBinding, "wp-ai.short-text")
+        binding = session.get(RoutingBinding, "cloud.text-model-source")
         assert binding is not None
         binding.candidate_instance_ids = (
             [] if source_state == "empty" else ["openai-us-east-text-balanced"]
@@ -127,63 +127,34 @@ def test_text_ai_follows_current_text_chain_without_reviving_legacy_binding(
     seed_verified_text_model_evidence(database_url)
     router = RoutingService(database_url)
     if source_state == "configured":
-        resolution = router.resolve(profile_id="text.ai", execution_kind="text")
+        resolution = router.resolve(profile_id="cloud.text-runtime", execution_kind="text")
         assert [item.model_id for item in resolution.candidates] == ["gpt-4.1-mini"]
-        assert resolution.profile_id == "text.ai"
+        assert resolution.profile_id == "cloud.text-runtime"
         assert resolution.revision == "runtime-profiles-admin-current"
         assert resolution.default_policy == {"timeout_ms": 15000, "allow_fallback": False}
         # No catalog refresh or DB repair is needed after an operator switches models.
         with get_session(database_url) as session:
-            binding = session.get(RoutingBinding, "wp-ai.short-text")
+            binding = session.get(RoutingBinding, "cloud.text-model-source")
             assert binding is not None
             binding.candidate_instance_ids = ["openai-us-east-text-economy"]
             session.commit()
         assert (
             router.resolve(
-                profile_id="text.ai", execution_kind="text"
+                profile_id="cloud.text-runtime", execution_kind="text"
             ).selected_candidate.instance_id
             == "openai-us-east-text-economy"
         )
     else:
         with pytest.raises(RoutingNoCandidatesError):
-            router.resolve(profile_id="text.ai", execution_kind="text")
+            router.resolve(profile_id="cloud.text-runtime", execution_kind="text")
     with get_session(database_url) as session:
-        legacy = session.get(RoutingBinding, "text.ai")
+        legacy = session.get(RoutingBinding, "cloud.text-runtime")
         assert legacy is not None
         assert legacy.revision == "legacy-text-binding"
     dispose_engine(database_url)
 
 
-def test_retired_balanced_never_uses_saved_or_current_candidates(tmp_path: Path) -> None:
-    database_url = _sqlite_url(tmp_path)
-    init_schema(database_url)
-    CatalogService(database_url).refresh_catalog()
-    seed_provider_model_allowlist(
-        database_url, provider_id="openai", kind="openai_compatible", model_ids=["gpt-4.1-mini"],
-    )
-    seed_verified_text_model_evidence(database_url)
-    router = RoutingService(database_url)
-    current = router.resolve(profile_id="text.ai", execution_kind="text")
-    with pytest.raises(RoutingProfileNotFoundError, match=r"text\.balanced"):
-        router.resolve(profile_id="text.balanced", execution_kind="text")
-
-    # An upgraded database may still contain a valid historical candidate.
-    with get_session(database_url) as session:
-        session.add(RoutingProfile(profile_id="text.balanced", execution_kind="text"))
-        session.add(
-            RoutingBinding(
-                profile_id="text.balanced",
-                candidate_instance_ids=[current.selected_candidate.instance_id],
-                revision="legacy",
-            )
-        )
-        session.commit()
-    with pytest.raises(RoutingNoCandidatesError, match=r"text\.balanced"):
-        router.resolve(profile_id="text.balanced", execution_kind="text")
-    dispose_engine(database_url)
-
-
-def test_routing_service_prefers_balanced_text_instance(tmp_path: Path) -> None:
+def test_routing_service_uses_weighted_text_runtime_candidates(tmp_path: Path) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     CatalogService(database_url).refresh_catalog()
@@ -208,7 +179,7 @@ def test_routing_service_prefers_balanced_text_instance(tmp_path: Path) -> None:
                     "provider_id": "openai",
                     "kind": "openai_compatible",
                     "capability_ids": ["text_generation"],
-                    "runtime_profile_ids": ["text.ai"],
+                    "runtime_profile_ids": ["cloud.text-runtime"],
                     "model_ids": ["gpt-4.1-mini"],
                 },
                 secret_ciphertext="configured-in-test",
@@ -221,19 +192,19 @@ def test_routing_service_prefers_balanced_text_instance(tmp_path: Path) -> None:
 
     seed_verified_text_model_evidence(database_url)
     resolution = RoutingService(database_url).resolve(
-        profile_id="text.ai",
+        profile_id="cloud.text-runtime",
         execution_kind="text",
     )
 
-    assert resolution.profile_id == "text.ai"
-    assert resolution.default_policy["timeout_ms"] == 30000
-    assert resolution.selected_candidate.instance_id == "openai-us-east-text-balanced"
+    assert resolution.profile_id == "cloud.text-runtime"
+    assert resolution.default_policy["timeout_ms"] == 45000
+    assert resolution.selected_candidate.instance_id == "openai-us-east-text-quality"
     assert resolution.selected_candidate.context_window == 128000
     assert resolution.selected_candidate.price_cache_read == 0.04
     assert resolution.selected_candidate.price_cache_write == 0.4
     assert [candidate.instance_id for candidate in resolution.candidates] == [
+        "openai-us-east-text-quality",
         "openai-us-east-text-balanced",
-        "openai-us-east-text-economy",
     ]
 
     dispose_engine(database_url)
@@ -257,7 +228,7 @@ def test_routing_service_requires_runtime_execution_provider_when_supplied(
                     "provider_id": "openai",
                     "kind": "openai_compatible",
                     "capability_ids": ["text_generation"],
-                    "runtime_profile_ids": ["text.ai"],
+                    "runtime_profile_ids": ["cloud.text-runtime"],
                     "model_ids": ["gpt-4.1-mini"],
                 },
                 secret_ciphertext="configured-in-test",
@@ -273,7 +244,7 @@ def test_routing_service_requires_runtime_execution_provider_when_supplied(
             database_url,
             execution_provider_ids={"anthropic"},
         ).resolve(
-            profile_id="text.ai",
+            profile_id="cloud.text-runtime",
             execution_kind="text",
         )
 
@@ -298,7 +269,7 @@ def test_routing_service_rejects_allowlisted_model_without_execution_adapter(
                     "provider_id": "openai",
                     "kind": "openai_compatible",
                     "capability_ids": ["text_generation"],
-                    "runtime_profile_ids": ["text.ai"],
+                    "runtime_profile_ids": ["cloud.text-runtime"],
                     "model_ids": ["gpt-4.1-mini"],
                 },
                 secret_ciphertext="configured-but-not-decryptable",
@@ -311,7 +282,7 @@ def test_routing_service_rejects_allowlisted_model_without_execution_adapter(
 
     with pytest.raises(RoutingNoCandidatesError):
         RoutingService(database_url).resolve(
-            profile_id="text.ai",
+            profile_id="cloud.text-runtime",
             execution_kind="text",
         )
 
@@ -329,10 +300,10 @@ def test_routing_service_accepts_allowlisted_model_with_saved_execution_credenti
     )
 
     with pytest.raises(RoutingNoCandidatesError):
-        RoutingService(database_url).resolve(profile_id="text.ai", execution_kind="text")
+        RoutingService(database_url).resolve(profile_id="cloud.text-runtime", execution_kind="text")
     seed_verified_text_model_evidence(database_url)
     resolution = RoutingService(database_url).resolve(
-        profile_id="text.ai",
+        profile_id="cloud.text-runtime",
         execution_kind="text",
     )
 
@@ -351,7 +322,7 @@ def test_routing_service_rejects_binding_outside_provider_model_allowlist(
 
     with pytest.raises(RoutingNoCandidatesError):
         RoutingService(database_url).resolve(
-            profile_id="text.ai",
+            profile_id="cloud.text-runtime",
             execution_kind="text",
         )
 
@@ -379,7 +350,7 @@ def test_routing_service_rejects_deprecated_models_even_when_allowlisted(
                     "provider_id": "openai",
                     "kind": "openai_compatible",
                     "capability_ids": ["text_generation"],
-                    "runtime_profile_ids": ["text.ai"],
+                    "runtime_profile_ids": ["cloud.text-runtime"],
                     "model_ids": ["gpt-4.1-mini"],
                 },
                 secret_ciphertext="configured-in-test",
@@ -392,7 +363,7 @@ def test_routing_service_rejects_deprecated_models_even_when_allowlisted(
 
     with pytest.raises(RoutingNoCandidatesError):
         RoutingService(database_url).resolve(
-            profile_id="text.ai",
+            profile_id="cloud.text-runtime",
             execution_kind="text",
         )
 

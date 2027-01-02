@@ -23,7 +23,7 @@ from app.core.secrets import (
     decrypt_service_setting_secret,
     encrypt_service_setting_secret,
 )
-from app.domain.wordpress_ai_connector.routing_profiles import WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+from app.domain.hosted_model_defaults import VISION_RUNTIME_PROFILE_ID
 from app.setup.security import sha256_text
 from tests.alipay_test_support import alipay_test_keys
 from tests.api.service_routes_test_support import (
@@ -53,7 +53,7 @@ def _seed_verified_text_model(database_url: str) -> None:
         kind="test_provider",
         model_ids=["vision-model"],
         capability_ids=["text_generation", "vision"],
-        runtime_profile_ids=[WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID],
+        runtime_profile_ids=[VISION_RUNTIME_PROFILE_ID],
     )
     with get_session(database_url) as session:
         session.add(
@@ -69,7 +69,7 @@ def _seed_verified_text_model(database_url: str) -> None:
                 model_id="vision-model",
                 provider_id="vision-provider",
                 family="vision-model",
-                feature="text",
+                feature="vision",
                 status="available",
                 revision="test",
             )
@@ -81,20 +81,19 @@ def _seed_verified_text_model(database_url: str) -> None:
                 provider_id="vision-provider",
                 endpoint_variant="responses",
                 region="global",
-                capability_tags=["text", "vision"],
+                capability_tags=["vision"],
                 health_status="healthy",
             )
         )
         binding = session.get(
             RoutingBinding,
-            WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
+            VISION_RUNTIME_PROFILE_ID,
         )
         assert binding is not None
         binding.candidate_instance_ids = ["vision-provider-global-vision-model"]
         binding.selection_policy_json = {}
         binding.revision = "test"
         session.commit()
-    seed_verified_text_model_evidence(database_url)
 
 
 def test_admin_media_recognition_policy_uses_text_model_and_updates_partially(

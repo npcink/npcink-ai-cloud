@@ -50,20 +50,20 @@ def test_snapshot_resolves_only_native_routes_without_executing_or_mutating_poli
     assert all(item["state"] == "configured" for item in snapshot["capabilities"].values())
     assert routing.resolve.call_count == 3
     assert {call.kwargs["profile_id"] for call in routing.resolve.call_args_list} == {
-        "wp-ai.short-text",
+        "cloud.text-model-source",
         "wp-ai.image-generation",
-        "vision.ai",
+        "cloud.vision-runtime",
     }
 
 
 @pytest.mark.parametrize(
     "missing_profile,unavailable_capability",
     [
-        ("wp-ai.short-text", "text_generation"),
+        ("cloud.text-model-source", "text_generation"),
         ("wp-ai.image-generation", "image_generation"),
-        ("vision.ai", "vision"),
-        ("wp-ai.editorial", None),
-        ("wp-ai.classification", None),
+        ("cloud.vision-runtime", "vision"),
+        ("cloud.text-runtime", None),
+        ("cloud.text-runtime", None),
         ("wp-ai.image-editing", None),
     ],
 )

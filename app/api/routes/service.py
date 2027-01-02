@@ -71,7 +71,7 @@ from app.domain.commercial.errors import CommercialServiceError
 from app.domain.health.scoring import NO_RECENT_PROVIDER_CALLS_REASON
 from app.domain.hosted_model_defaults import (
     DEFAULT_MODEL_TIMEOUT_MS,
-    TEXT_AI_PROFILE_ID,
+    TEXT_RUNTIME_PROFILE_ID,
 )
 from app.domain.media_derivatives.metrics import MediaDerivativeObservabilityService
 from app.domain.model_capabilities.contracts import (
@@ -161,10 +161,10 @@ from app.domain.wordpress_ai_connector.routing_profiles import (
     HOSTED_PROFILE_CONTRACT,
     TEXT_MODEL_CONSUMER_PROFILE_IDS,
     TEXT_MODEL_PROFILE_IDS,
+    TEXT_MODEL_SOURCE_PROFILE_ID,
     WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID,
     WP_AI_CONNECTOR_PROFILE_SPECS,
     WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID,
-    WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
     runtime_candidate_source_profile_id,
     wordpress_ai_profile_supports_endpoint,
 )
@@ -1507,7 +1507,7 @@ def _build_hosted_runtime_profile_projection(
         slots_by_source = {
             key: list(row.candidate_instance_ids or [])[:2] for key, row in bindings.items()
         }
-        text_slots = slots_by_source.get(WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID, [])
+        text_slots = slots_by_source.get(TEXT_MODEL_SOURCE_PROFILE_ID, [])
         proofs = verified_routes_by_capability(
             repository,
             instances=[instances_by_id[key] for key in text_slots if key in instances_by_id],
@@ -1642,10 +1642,10 @@ def _build_hosted_runtime_profile_projection(
             )
 
         # Same effective chain as runtime; reading never seeds or changes it.
-        text_source_id = WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+        text_source_id = TEXT_MODEL_SOURCE_PROFILE_ID
         text_source = next(item for item in profiles if item["profile_id"] == text_source_id)
         read_only_profiles = [{
-            "profile_id": TEXT_AI_PROFILE_ID,
+            "profile_id": TEXT_RUNTIME_PROFILE_ID,
             "selection_mode": "automatic",
             "source_profile_id": text_source_id,
             "status": text_source["status"],

@@ -8,6 +8,7 @@ boundaries, engineering standards, runbooks, and plans in the `docs/` root.
 
 ## Collections
 
+- [Profile 合同迁移发布前回归交接（2027-01-02）](engineering/2027/pre-release-profile-contract-regression-handoff-2027-01-02.md) — 统一文本/视觉运行边界后的本地回归证据、限制和下一步。
 - [工程整改复盘（2026-09-22）](engineering-remediation-retrospective-2026-09-22.md)
   — 12 个整改 PR 的经验：子会话实现+主会话发布模式、fail-closed 翻转扫全
   消费面、CI 车道不收窄廉价检查、工作树覆盖事故与确定性重放、契约体系两次

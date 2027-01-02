@@ -27,7 +27,7 @@ from app.domain.catalog.service import CatalogService
 from app.domain.runtime import provider_budget, provider_execution
 from app.domain.runtime.models import RuntimeRequest
 from app.domain.runtime.service import RuntimeService
-from app.domain.wordpress_ai_connector.routing_profiles import WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+from app.domain.wordpress_ai_connector.routing_profiles import TEXT_MODEL_SOURCE_PROFILE_ID
 from tests.conftest import (
     bind_fixture_provider_route,
     seed_provider_model_allowlist,
@@ -83,7 +83,7 @@ class RecordingProviderAdapter:
                             region="test-region",
                             capability_tags=["text", self.tier],
                             is_default=self.tier == "balanced",
-                            weight=100,
+                            weight=120 if self.tier == "balanced" else 80,
                         )
                     ],
                 )
@@ -200,7 +200,7 @@ def runtime_request(
         ability_family=ability_family,
         channel="openapi",
         execution_kind="text",
-        profile_id="text.ai",
+        profile_id="cloud.text-runtime",
         input_payload=input_payload
         or {"messages": [{"role": "user", "content": "characterize provider execution"}]},
         idempotency_key=idempotency_key,
@@ -534,7 +534,7 @@ def test_site_qa_candidates_share_the_provider_time_budget(
     with runtime_harness(tmp_path, [primary, backup]) as harness:
         with get_session(harness.database_url) as session:
             CatalogRepository(session).upsert_routing_binding(
-                profile_id=WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
+                profile_id=TEXT_MODEL_SOURCE_PROFILE_ID,
                 candidate_instance_ids=[primary.instance_id, backup.instance_id],
                 selection_policy_json={"mode": "ordered"},
                 revision="site-qa-time-budget",
@@ -548,7 +548,7 @@ def test_site_qa_candidates_share_the_provider_time_budget(
                     retry_max=retry_max,
                     ability_name="npcink-toolbox/ai-content-support",
                 ),
-                profile_id="text.ai",
+                profile_id="cloud.text-runtime",
                 contract_version="hosted_ai_content_support.v1",
                 storage_mode=storage_mode,
                 timeout_seconds=timeout_seconds,

@@ -15,7 +15,7 @@ def test_pillow_exempts_only_confirmed_local_calls_not_metering(tmp_path: Path) 
     variants = {
         "other-ability": {"ability_name": "other"},
         "batch": {"execution_kind": "media_derivative_batch"},
-        "other-profile": {"profile_id": "vision.ai"},
+        "other-profile": {"profile_id": "cloud.vision-runtime"},
         "other-model": {"selected_model_id": "hosted"},
         "other-provider": {"selected_provider_id": "hosted"},
         "enqueue-only": {"selected_provider_id": "media_processor"},

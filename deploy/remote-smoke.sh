@@ -22,7 +22,7 @@ fi
 SITE_ID="${NPCINK_CLOUD_SITE_ID:-site_smoke}"
 KEY_ID="${NPCINK_CLOUD_KEY_ID:-key_default}"
 SECRET="${NPCINK_CLOUD_SECRET:-}"
-PROFILE_ID="${NPCINK_CLOUD_PROFILE_ID:-text.ai}"
+PROFILE_ID="${NPCINK_CLOUD_PROFILE_ID:-cloud.text-runtime}"
 ABILITY_NAME="${NPCINK_CLOUD_ABILITY_NAME:-npcink-abilities-toolkit/build-article-block-plan}"
 CHANNEL="${NPCINK_CLOUD_CHANNEL:-openapi}"
 EXECUTION_KIND="${NPCINK_CLOUD_EXECUTION_KIND:-text}"

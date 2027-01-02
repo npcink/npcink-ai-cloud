@@ -140,7 +140,7 @@ def _seed_rows(connection: sa.Connection, tables: dict[str, sa.Table]) -> None:
         profiles.insert(),
         [
             {
-                "profile_id": "wp-ai.short-text",
+                "profile_id": "cloud.text-model-source",
                 "execution_kind": "text",
                 "default_policy_json": _master_admin_profile_policy(
                     note="operator canary"
@@ -148,7 +148,7 @@ def _seed_rows(connection: sa.Connection, tables: dict[str, sa.Table]) -> None:
                 "updated_at": "2026-07-17T10:00:00Z",
             },
             {
-                "profile_id": "wp-ai.editorial",
+                "profile_id": "cloud.text-runtime",
                 "execution_kind": "text",
                 "default_policy_json": _master_catalog_profile_policy(),
                 "updated_at": "2026-07-17T10:01:00Z",
@@ -171,7 +171,7 @@ def _seed_rows(connection: sa.Connection, tables: dict[str, sa.Table]) -> None:
         bindings.insert(),
         [
             {
-                "profile_id": "wp-ai.short-text",
+                "profile_id": "cloud.text-model-source",
                 "candidate_instance_ids": ["instance-primary", "instance-fallback"],
                 "selection_policy_json": _master_admin_binding_policy(
                     note="operator canary"
@@ -180,7 +180,7 @@ def _seed_rows(connection: sa.Connection, tables: dict[str, sa.Table]) -> None:
                 "updated_at": "2026-07-17T10:00:00Z",
             },
             {
-                "profile_id": "wp-ai.editorial",
+                "profile_id": "cloud.text-runtime",
                 "candidate_instance_ids": ["instance-editorial"],
                 "selection_policy_json": _master_catalog_binding_policy(),
                 "revision": "catalog-20260717T100100Z",
@@ -257,7 +257,7 @@ def test_0068_sqlite_upgrade_migrates_real_master_shapes_idempotently() -> None:
         assert upgraded_profiles == _rows_by_id(connection, tables["profiles"], "profile_id")
         assert upgraded_bindings == _rows_by_id(connection, tables["bindings"], "profile_id")
 
-        for profile_id in ("wp-ai.short-text", "wp-ai.editorial"):
+        for profile_id in ("cloud.text-model-source", "cloud.text-runtime"):
             _assert_upgraded_policy(
                 upgraded_profiles[profile_id]["default_policy_json"]
             )
@@ -265,21 +265,21 @@ def test_0068_sqlite_upgrade_migrates_real_master_shapes_idempotently() -> None:
                 upgraded_bindings[profile_id]["selection_policy_json"]
             )
 
-        short_text_policy = upgraded_profiles["wp-ai.short-text"][
+        short_text_policy = upgraded_profiles["cloud.text-model-source"][
             "default_policy_json"
         ]
         assert isinstance(short_text_policy, dict)
         assert short_text_policy["operator_note"] == "operator canary"
         assert short_text_policy["timeout_ms"] == 12_000
-        assert upgraded_bindings["wp-ai.short-text"]["candidate_instance_ids"] == [
+        assert upgraded_bindings["cloud.text-model-source"]["candidate_instance_ids"] == [
             "instance-primary",
             "instance-fallback",
         ]
-        assert upgraded_bindings["wp-ai.short-text"]["revision"] == (
+        assert upgraded_bindings["cloud.text-model-source"]["revision"] == (
             f"{ADMIN_REVISION_PREFIX}1721210400"
         )
-        assert upgraded_bindings["wp-ai.editorial"]["revision"] == (
-            before_bindings["wp-ai.editorial"]["revision"]
+        assert upgraded_bindings["cloud.text-runtime"]["revision"] == (
+            before_bindings["cloud.text-runtime"]["revision"]
         )
 
         for profile_id in ("ghost.short-text", "wp-ai.null-policy"):
@@ -344,7 +344,7 @@ def test_0068_sqlite_downgrade_restores_real_master_shapes_idempotently() -> Non
 
         assert downgraded_profiles == _rows_by_id(connection, profiles, "profile_id")
         assert downgraded_bindings == _rows_by_id(connection, bindings, "profile_id")
-        for profile_id in ("wp-ai.short-text", "wp-ai.editorial"):
+        for profile_id in ("cloud.text-model-source", "cloud.text-runtime"):
             assert downgraded_profiles[profile_id] == before_profiles[profile_id]
             assert downgraded_bindings[profile_id] == before_bindings[profile_id]
 
@@ -364,7 +364,7 @@ def test_0068_upgrade_preserves_master_admin_state_through_catalog_refresh(
     with get_session(database_url) as session:
         session.add(
             RoutingProfile(
-                profile_id="wp-ai.short-text",
+                profile_id="cloud.text-model-source",
                 execution_kind="text",
                 default_policy_json=_master_admin_profile_policy(
                     note="operator canary"
@@ -373,7 +373,7 @@ def test_0068_upgrade_preserves_master_admin_state_through_catalog_refresh(
         )
         session.add(
             RoutingBinding(
-                profile_id="wp-ai.short-text",
+                profile_id="cloud.text-model-source",
                 candidate_instance_ids=["instance-primary", "instance-fallback"],
                 selection_policy_json=_master_admin_binding_policy(
                     note="operator canary"
@@ -390,8 +390,8 @@ def test_0068_upgrade_preserves_master_admin_state_through_catalog_refresh(
     CatalogService(database_url, providers={}).refresh_catalog()
 
     with get_session(database_url) as session:
-        profile = session.get(RoutingProfile, "wp-ai.short-text")
-        binding = session.get(RoutingBinding, "wp-ai.short-text")
+        profile = session.get(RoutingProfile, "cloud.text-model-source")
+        binding = session.get(RoutingBinding, "cloud.text-model-source")
         assert profile is not None
         assert binding is not None
         _assert_upgraded_policy(profile.default_policy_json)

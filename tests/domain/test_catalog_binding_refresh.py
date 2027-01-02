@@ -8,12 +8,11 @@ from app.domain.hosted_model_defaults import TEXT_MODEL_CONSUMER_PROFILE_IDS
 from app.domain.wordpress_ai_connector.routing_profiles import ADMIN_PROFILE_REVISION_PREFIX
 
 
-def test_refresh_preserves_admin_bindings_and_ignores_retired_tiers(tmp_path):
+def test_refresh_uses_only_current_runtime_and_source_bindings(tmp_path):
     url = f"sqlite:///{tmp_path}/routes.db"
     Base.metadata.create_all(get_engine(url))
-    retired = ("text.balanced", "text.economy", "text.quality", "text.free-gpt55")
     with get_session(url) as session:
-        for profile_id in (*retired, "wp-ai.short-text", "embed.default"):
+        for profile_id in ("cloud.text-model-source", "embed.default"):
             revision = (
                 ADMIN_PROFILE_REVISION_PREFIX + "fixture"
                 if profile_id == "embed.default"
@@ -29,17 +28,15 @@ def test_refresh_preserves_admin_bindings_and_ignores_retired_tiers(tmp_path):
             )
         session.commit()
         repo = CatalogRepository(session)
-        for profile_id in retired:
-            assert repo.get_runtime_routing_binding(profile_id) is None
         for profile_id in TEXT_MODEL_CONSUMER_PROFILE_IDS:
             effective = repo.get_runtime_routing_binding(profile_id)
-            assert effective is not None and effective.profile_id == "wp-ai.short-text"
+            assert effective is not None and effective.profile_id == "cloud.text-model-source"
             assert effective.candidate_instance_ids == ["old"]
         CatalogService(
             url, providers={}, settings=SimpleNamespace(database_url=url)
         )._sync_default_routing(repo, "refresh", [])
         session.commit()
-        auto = session.get_one(RoutingBinding, "wp-ai.short-text")
+        auto = session.get_one(RoutingBinding, "cloud.text-model-source")
         assert auto.revision == "refresh"
         assert auto.candidate_instance_ids == []
         assert session.get_one(RoutingBinding, "embed.default").candidate_instance_ids == ["old"]

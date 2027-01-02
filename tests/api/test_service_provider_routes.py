@@ -39,8 +39,8 @@ from app.core.secrets import (
 from app.domain.catalog.pricing import TEXT_PRICE_CNY
 from app.domain.catalog.service import CatalogService
 from app.domain.hosted_model_defaults import (
-    TEXT_AI_PROFILE_ID,
-    VISION_AI_PROFILE_ID,
+    TEXT_RUNTIME_PROFILE_ID,
+    VISION_RUNTIME_PROFILE_ID,
 )
 from app.domain.model_capabilities.evidence import text_dispatch_fingerprint
 from app.domain.model_references import MODELS_DEV_API_URL
@@ -131,7 +131,7 @@ def test_admin_provider_image_host_approval_uses_persisted_run_evidence_and_audi
             "enabled": True,
             "base_url": "https://api.siliconflow.cn/v1",
             "capability_ids": ["text_generation", "embedding"],
-            "runtime_profile_ids": ["text.ai", "embed.default"],
+            "runtime_profile_ids": ["cloud.text-runtime", "embed.default"],
             "config": {},
             "credential": "siliconflow-key",
         }
@@ -351,7 +351,7 @@ def test_admin_ai_resources_projects_connections_capabilities_and_profiles(
     assert data["provider_model_health"]["content_exposed"] is False
     assert data["provider_model_health"]["boundary"]["not_a_control_plane"] is True
     assert {
-        TEXT_AI_PROFILE_ID,
+        TEXT_RUNTIME_PROFILE_ID,
         "grok-imagine-image-quality",
         "embed.default",
     }.issubset(profile_ids)
@@ -426,7 +426,7 @@ def test_admin_provider_connections_store_encrypted_credentials_and_project_to_a
             "enabled": True,
             "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["text_generation", "image_generation"],
-            "runtime_profile_ids": [TEXT_AI_PROFILE_ID, "grok-imagine-image-quality"],
+            "runtime_profile_ids": [TEXT_RUNTIME_PROFILE_ID, "grok-imagine-image-quality"],
             "config": {
                 "model_ids": ["gpt-5.5", "gpt-4o-mini"],
                 "model_id": "gpt-5.5",
@@ -606,7 +606,7 @@ def test_admin_provider_connection_catalog_preview_fetches_models_without_persis
             "enabled": True,
             "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["text_generation"],
-            "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
+            "runtime_profile_ids": [TEXT_RUNTIME_PROFILE_ID],
             "credential": "preview-secret-value",
         },
     )
@@ -687,7 +687,7 @@ def test_admin_provider_connection_test_syncs_catalog_for_openai_compatible_supp
             "enabled": True,
             "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["text_generation"],
-            "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
+            "runtime_profile_ids": [TEXT_RUNTIME_PROFILE_ID],
             "config": {"model_ids": ["deepseek-chat"], "model_id": "deepseek-chat"},
             "credential": "deepseek-secret-value",
         },
@@ -890,7 +890,7 @@ def test_provider_catalog_sync_keeps_enabled_models_missing_from_partial_upstrea
             "enabled": True,
             "base_url": "https://partial-gateway.test/v1",
             "capability_ids": ["text_generation"],
-            "runtime_profile_ids": [TEXT_AI_PROFILE_ID, VISION_AI_PROFILE_ID],
+            "runtime_profile_ids": [TEXT_RUNTIME_PROFILE_ID, VISION_RUNTIME_PROFILE_ID],
             "config": {
                 "model_ids": ["gpt-5.5"],
                 "model_id": "gpt-5.5",
@@ -987,7 +987,7 @@ def test_admin_provider_connection_catalog_preview_uses_saved_secret_without_exp
             "enabled": True,
             "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["text_generation"],
-            "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
+            "runtime_profile_ids": [TEXT_RUNTIME_PROFILE_ID],
             "credential": "saved-preview-secret",
         },
     )
@@ -1026,7 +1026,7 @@ def test_admin_provider_connection_catalog_preview_uses_saved_secret_without_exp
             "enabled": True,
             "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["text_generation"],
-            "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
+            "runtime_profile_ids": [TEXT_RUNTIME_PROFILE_ID],
         },
     )
 
@@ -1056,7 +1056,7 @@ def test_admin_provider_connection_catalog_preview_reports_unreadable_saved_secr
             "enabled": True,
             "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["text_generation"],
-            "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
+            "runtime_profile_ids": [TEXT_RUNTIME_PROFILE_ID],
             "credential": "saved-preview-secret",
         },
     )
@@ -1079,7 +1079,7 @@ def test_admin_provider_connection_catalog_preview_reports_unreadable_saved_secr
             "enabled": True,
             "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["text_generation"],
-            "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
+            "runtime_profile_ids": [TEXT_RUNTIME_PROFILE_ID],
         },
     )
 
@@ -1118,7 +1118,7 @@ def test_admin_provider_connection_catalog_preview_error_hides_upstream_detail(
             "enabled": True,
             "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["text_generation"],
-            "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
+            "runtime_profile_ids": [TEXT_RUNTIME_PROFILE_ID],
             "credential": "preview-secret-value",
         },
     )
@@ -1599,7 +1599,7 @@ def test_admin_provider_connection_test_redacts_catalog_fetch_exception(
             "enabled": True,
             "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["text_generation"],
-            "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
+            "runtime_profile_ids": [TEXT_RUNTIME_PROFILE_ID],
             "credential": "catalog-secret-value",
         },
     )
@@ -1654,7 +1654,7 @@ def test_admin_provider_connection_test_redacts_catalog_sync_exception(
             "enabled": True,
             "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["text_generation"],
-            "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
+            "runtime_profile_ids": [TEXT_RUNTIME_PROFILE_ID],
             "credential": "catalog-sync-secret-value",
         },
     )
@@ -1778,7 +1778,7 @@ def test_admin_provider_connection_test_updates_masked_diagnostics(
             "enabled": True,
             "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["text_generation"],
-            "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
+            "runtime_profile_ids": [TEXT_RUNTIME_PROFILE_ID],
             "credential": "provider-connection-test-secret",
         },
     )
@@ -1852,7 +1852,7 @@ def test_admin_provider_connection_test_updates_masked_diagnostics(
             "enabled": True,
             "base_url": "https://api.deepseek.com",
             "capability_ids": ["text_generation"],
-            "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
+            "runtime_profile_ids": [TEXT_RUNTIME_PROFILE_ID],
         },
     )
     assert update_response.status_code == 200, update_response.text
@@ -2010,7 +2010,7 @@ def test_admin_provider_connection_test_reports_missing_secret_without_leaking(
             "display_name": "Missing secret",
             "enabled": True,
             "capability_ids": ["text_generation"],
-            "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
+            "runtime_profile_ids": [TEXT_RUNTIME_PROFILE_ID],
         },
     )
     assert create_response.status_code == 200, create_response.text
@@ -2203,7 +2203,7 @@ def test_admin_provider_connection_delete_rejects_stale_preflight(
             "display_name": "Delete conflict",
             "enabled": True,
             "capability_ids": ["text_generation"],
-            "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
+            "runtime_profile_ids": [TEXT_RUNTIME_PROFILE_ID],
             "credential": "delete-conflict-secret",
         },
     )
@@ -2226,7 +2226,7 @@ def test_admin_provider_connection_delete_rejects_stale_preflight(
             "display_name": "Delete conflict updated",
             "enabled": True,
             "capability_ids": ["text_generation"],
-            "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
+            "runtime_profile_ids": [TEXT_RUNTIME_PROFILE_ID],
         },
     )
     assert update_response.status_code == 200, update_response.text
@@ -2266,7 +2266,7 @@ def test_provider_create_conflict_and_edit_preserve_saved_credentials(
         "provider_type": "openai_compatible", "kind": "openai_compatible",
         "display_name": "Original", "enabled": True,
         "base_url": "https://api.deepseek.com/v1", "capability_ids": ["text_generation"],
-        "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
+        "runtime_profile_ids": [TEXT_RUNTIME_PROFILE_ID],
         "config": {"model_ids": ["gpt-5.5"]}, "credential": "fixture-original-credential",
     }
     path = "/internal/admin/v1/provider-connections"

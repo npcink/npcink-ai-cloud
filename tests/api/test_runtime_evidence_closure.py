@@ -33,7 +33,7 @@ def test_gap_counts_records_and_review_share_the_same_cohort(
             session.add(RunRecord(
                 run_id=run_id, site_id=site, ability_name="test/closure",
                 ability_family="text", channel="openapi", execution_kind=kind,
-                profile_id="text.ai", status=status, trace_id=run_id,
+                profile_id="cloud.text-runtime", status=status, trace_id=run_id,
                 started_at=now - timedelta(minutes=minutes),
                 finished_at=(
                     None if status in {"queued", "running"} else now - timedelta(seconds=30)
@@ -92,7 +92,7 @@ def test_gap_counts_records_and_review_share_the_same_cohort(
     assert [row["run_id"] for row in exact] == ["recorded-a"]
     assert exact[0]["provider_call_count"] == (10002 if call_overflow else 1)
     assert not read("/runs", run_id="recorded-a", site_id="other")["items"]
-    for capability in ("text", "text.ai", "test/closure"):
+    for capability in ("text", "cloud.text-runtime", "test/closure"):
         assert read(capability=capability)["totals"] == summary["totals"]
         assert read("/runs", capability=capability, issue_code=issue)["items"] == affected
     bounded = read("/runs", issue_code=issue, limit=1)

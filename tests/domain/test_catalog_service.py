@@ -16,19 +16,25 @@ from app.adapters.providers.base import (
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.core.db import dispose_engine, get_engine, get_session, init_schema
-from app.core.models import CatalogModel, CatalogRevision, ProviderConnection, RoutingBinding
+from app.core.models import (
+    CatalogInstance,
+    CatalogModel,
+    CatalogRevision,
+    ProviderConnection,
+    RoutingBinding,
+)
 from app.domain.catalog.service import CatalogService
 from app.domain.hosted_model_defaults import (
     CATALOG_IMAGE_GENERATION_MODEL_ID,
     LEGACY_IMAGE_GENERATION_PROFILE_ID,
-    TEXT_AI_PROFILE_ID,
-    VISION_AI_PROFILE_ID,
+    TEXT_RUNTIME_PROFILE_ID,
+    VISION_RUNTIME_PROFILE_ID,
 )
 from app.domain.runtime.models import RuntimeRequest
 from app.domain.runtime.service import RuntimeService
 from app.domain.wordpress_ai_connector.routing_profiles import (
     TEXT_MODEL_CONSUMER_PROFILE_IDS,
-    WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
+    TEXT_MODEL_SOURCE_PROFILE_ID,
 )
 from tests.conftest import bind_priced_text_fixture, seed_openai_model_allowlist, seed_site_auth
 
@@ -203,32 +209,29 @@ def test_list_models_returns_recommended_sets_and_profile_filter(tmp_path: Path)
     service.refresh_catalog()
 
     all_models = service.list_models()
-    text_models = service.list_models(recommended_for=TEXT_AI_PROFILE_ID)
+    text_models = service.list_models(recommended_for=TEXT_RUNTIME_PROFILE_ID)
 
     assert "recommended_sets" in all_models
     assert all_models["platform_models"]["surface"] == "platform_models"
     assert all_models["platform_models"]["total"] == 4
-    assert all_models["recommended_sets"][TEXT_AI_PROFILE_ID]["model_ids"] == ["gpt-4.1-mini"]
-    assert text_models["recommended_for"] == TEXT_AI_PROFILE_ID
-    assert text_models["platform_models"]["recommended_for"] == TEXT_AI_PROFILE_ID
+    assert all_models["recommended_sets"][TEXT_RUNTIME_PROFILE_ID]["model_ids"] == ["gpt-4.1-mini"]
+    assert text_models["recommended_for"] == TEXT_RUNTIME_PROFILE_ID
+    assert text_models["platform_models"]["recommended_for"] == TEXT_RUNTIME_PROFILE_ID
     assert text_models["total"] == 1
     assert text_models["items"][0]["model_id"] == "gpt-4.1-mini"
-    assert text_models["items"][0]["recommended_profiles"] == [
-        TEXT_AI_PROFILE_ID,
-        "vision.ai",
-    ]
+    assert text_models["items"][0]["recommended_profiles"] == [TEXT_RUNTIME_PROFILE_ID]
     # Public text recommendations and persisted selection order must stay aligned.
     with get_session(database_url) as session:
         repository = CatalogRepository(session)
-        source = repository.get_routing_binding(WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
+        source = repository.get_routing_binding(TEXT_MODEL_SOURCE_PROFILE_ID)
         assert source is not None and source.candidate_instance_ids
         for consumer in TEXT_MODEL_CONSUMER_PROFILE_IDS:
             assert repository.get_routing_profile(consumer) is not None
             assert repository.get_routing_binding(consumer) is None
             assert repository.get_runtime_routing_binding(consumer) is source
-        assert source.selection_policy_json["ordered_tiers"] == ["balanced", "economy", "quality"]
+        assert source.selection_policy_json["ordered_tiers"] == []
         assert source.candidate_instance_ids == (
-            all_models["recommended_sets"][TEXT_AI_PROFILE_ID]["instance_ids"]
+            all_models["recommended_sets"][TEXT_RUNTIME_PROFILE_ID]["instance_ids"]
         )
         for retired in ("text.balanced", "text.economy", "text.quality", "text.free-gpt55"):
             assert retired not in all_models["recommended_sets"]
@@ -239,9 +242,10 @@ def test_list_models_returns_recommended_sets_and_profile_filter(tmp_path: Path)
     assert all_models["recommended_sets"][LEGACY_IMAGE_GENERATION_PROFILE_ID]["model_ids"] == [
         CATALOG_IMAGE_GENERATION_MODEL_ID
     ]
-    assert all_models["recommended_sets"][VISION_AI_PROFILE_ID] == {
-        **all_models["recommended_sets"][TEXT_AI_PROFILE_ID],
-        "profile_id": VISION_AI_PROFILE_ID,
+    assert all_models["recommended_sets"][VISION_RUNTIME_PROFILE_ID] == {
+        "profile_id": VISION_RUNTIME_PROFILE_ID,
+        "model_ids": ["gpt-4.1"],
+        "instance_ids": ["openai-us-east-vision-default"],
     }
 
     dispose_engine(database_url)
@@ -254,7 +258,7 @@ def test_recommendations_read_bindings_and_instances_once_in_saved_order(tmp_pat
     service.refresh_catalog()
     ids = ["openai-us-east-text-economy", "missing", "openai-us-east-text-balanced"]
     with get_session(database_url) as session:
-        binding = session.get(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
+        binding = session.get(RoutingBinding, TEXT_MODEL_SOURCE_PROFILE_ID)
         assert binding is not None
         binding.candidate_instance_ids = ids + ids[:1]
         session.commit()
@@ -267,11 +271,13 @@ def test_recommendations_read_bindings_and_instances_once_in_saved_order(tmp_pat
 
     event.listen(engine, "before_cursor_execute", capture)
     try:
-        result = service.list_models(recommended_for=TEXT_AI_PROFILE_ID)
-        for profile_id in (TEXT_AI_PROFILE_ID, VISION_AI_PROFILE_ID):
-            recommended = result["recommended_sets"][profile_id]
-            assert recommended["instance_ids"] == ids + ids[:1]
-            assert recommended["model_ids"] == ["gpt-4.1-mini"]
+        result = service.list_models(recommended_for=TEXT_RUNTIME_PROFILE_ID)
+        recommended = result["recommended_sets"][TEXT_RUNTIME_PROFILE_ID]
+        assert recommended["instance_ids"] == ids + ids[:1]
+        assert recommended["model_ids"] == ["gpt-4.1-mini"]
+        vision = result["recommended_sets"][VISION_RUNTIME_PROFILE_ID]
+        assert vision["instance_ids"] == ["openai-us-east-vision-default"]
+        assert vision["model_ids"] == ["gpt-4.1"]
         assert [item["model_id"] for item in result["items"]] == ["gpt-4.1-mini"]
         for table in ("routing_bindings", "catalog_instances"):
             assert sum(f"from {table}" in sql for sql in statements) == 1
@@ -380,7 +386,7 @@ def test_wordpress_text_profile_ignores_embedding_only_provider_candidates(
     ).refresh_catalog()
 
     with get_session(database_url) as session:
-        binding = session.get(RoutingBinding, "wp-ai.short-text")
+        binding = session.get(RoutingBinding, "cloud.text-model-source")
         assert binding is not None
         assert binding.candidate_instance_ids == ["openai-global-free-gpt55"]
 
@@ -427,15 +433,18 @@ def test_text_ai_recommendations_follow_text_model_without_free_model_tags(
     )
     service.refresh_catalog()
 
-    models = service.list_models(recommended_for=TEXT_AI_PROFILE_ID)
+    models = service.list_models(recommended_for=TEXT_RUNTIME_PROFILE_ID)
 
-    assert models["recommended_sets"][TEXT_AI_PROFILE_ID]["model_ids"] == ["gpt-hosted-free-next"]
-    assert models["recommended_sets"][TEXT_AI_PROFILE_ID]["instance_ids"] == [
+    assert (
+        models["recommended_sets"][TEXT_RUNTIME_PROFILE_ID]["model_ids"]
+        == ["gpt-hosted-free-next"]
+    )
+    assert models["recommended_sets"][TEXT_RUNTIME_PROFILE_ID]["instance_ids"] == [
         "openai-global-hosted-free-next"
     ]
     assert models["total"] == 1
     assert models["items"][0]["model_id"] == "gpt-hosted-free-next"
-    assert TEXT_AI_PROFILE_ID in models["items"][0]["recommended_profiles"]
+    assert TEXT_RUNTIME_PROFILE_ID in models["items"][0]["recommended_profiles"]
 
     dispose_engine(database_url)
 
@@ -560,17 +569,15 @@ def test_vision_ai_recommendations_follow_text_model(tmp_path: Path) -> None:
     service = CatalogService(database_url)
     service.refresh_catalog()
 
-    models = service.list_models(recommended_for=VISION_AI_PROFILE_ID)
+    models = service.list_models(recommended_for=VISION_RUNTIME_PROFILE_ID)
 
-    recommended_set = models["recommended_sets"][VISION_AI_PROFILE_ID]
-    assert recommended_set == {
-        **models["recommended_sets"][TEXT_AI_PROFILE_ID],
-        "profile_id": VISION_AI_PROFILE_ID,
-    }
-    assert recommended_set["model_ids"] == ["gpt-4.1-mini"]
+    recommended_set = models["recommended_sets"][VISION_RUNTIME_PROFILE_ID]
+    assert recommended_set["profile_id"] == VISION_RUNTIME_PROFILE_ID
+    assert recommended_set["model_ids"] == ["gpt-4.1"]
+    assert recommended_set["instance_ids"] == ["openai-us-east-vision-default"]
     assert models["total"] == 1
-    assert models["items"][0]["model_id"] == "gpt-4.1-mini"
-    assert VISION_AI_PROFILE_ID in models["items"][0]["recommended_profiles"]
+    assert models["items"][0]["model_id"] == "gpt-4.1"
+    assert VISION_RUNTIME_PROFILE_ID in models["items"][0]["recommended_profiles"]
 
     dispose_engine(database_url)
 
@@ -614,8 +621,8 @@ def test_evidence_backed_vision_override_survives_catalog_refresh(
     service.refresh_catalog()
     service.refresh_catalog()
 
-    models = service.list_models(recommended_for=VISION_AI_PROFILE_ID)
-    recommended_set = models["recommended_sets"][VISION_AI_PROFILE_ID]
+    models = service.list_models(recommended_for=VISION_RUNTIME_PROFILE_ID)
+    recommended_set = models["recommended_sets"][VISION_RUNTIME_PROFILE_ID]
     assert recommended_set["model_ids"][0] == "gpt-5.4-mini"
     assert recommended_set["instance_ids"][0] == "openai-global-gpt-5-4-mini"
 
@@ -651,17 +658,21 @@ def test_scan_provider_health_degrades_instance_after_failures(tmp_path: Path) -
     seed_site_auth(database_url, site_id="site_alpha")
     runtime_service = RuntimeService(database_url)
     bind_priced_text_fixture(database_url, runtime_service.providers["openai"])
+    with get_session(database_url) as session:
+        binding = session.get(RoutingBinding, TEXT_MODEL_SOURCE_PROFILE_ID)
+        assert binding is not None and binding.candidate_instance_ids
+        target_instance_id = binding.candidate_instance_ids[0]
     runtime_service.execute(
         RuntimeRequest(
             site_id="site_alpha",
             ability_name="npcink-abilities-toolkit/build-article-block-plan",
             channel="openapi",
             execution_kind="text",
-            profile_id=TEXT_AI_PROFILE_ID,
+            profile_id=TEXT_RUNTIME_PROFILE_ID,
             input_payload={
                 "messages": [{"role": "user", "content": "degrade me"}],
                 "simulate_error_for_instances": [
-                    "openai-us-east-text-balanced",
+                    target_instance_id,
                 ],
             },
             policy={"allow_fallback": True},
@@ -671,15 +682,17 @@ def test_scan_provider_health_degrades_instance_after_failures(tmp_path: Path) -
     )
 
     result = catalog_service.scan_provider_health()
-    model = catalog_service.get_model("gpt-4.1-mini")
+    with get_session(database_url) as session:
+        persisted = session.get(CatalogInstance, target_instance_id)
+        assert persisted is not None
+        model_id = persisted.model_id
+    model = catalog_service.get_model(model_id)
     assert model is not None
-
-    balanced_instance = next(
-        instance
-        for instance in model["instances"]
-        if instance["instance_id"] == "openai-us-east-text-balanced"
+    target_instance = next(
+        instance for instance in model["instances"]
+        if instance["instance_id"] == target_instance_id
     )
-    assert balanced_instance["health_status"] == "degraded"
+    assert target_instance["health_status"] == "degraded"
     assert result["status_counts"]["degraded"] >= 1
 
     dispose_engine(database_url)
@@ -792,22 +805,25 @@ def test_refresh_catalog_replaces_stale_provider_models_and_bindings(
     service.refresh_catalog()
 
     all_models = service.list_models()
-    text_models = service.list_models(recommended_for=TEXT_AI_PROFILE_ID)
+    text_models = service.list_models(recommended_for=TEXT_RUNTIME_PROFILE_ID)
 
     assert [item["model_id"] for item in all_models["items"]] == [
         "deepseek-chat",
         "deepseek-reasoner",
     ]
     assert all_models["total"] == 2
-    assert text_models["recommended_sets"][TEXT_AI_PROFILE_ID]["model_ids"] == [
-        "deepseek-chat",
+    assert text_models["recommended_sets"][TEXT_RUNTIME_PROFILE_ID]["model_ids"] == [
         "deepseek-reasoner",
+        "deepseek-chat",
     ]
-    assert text_models["recommended_sets"][TEXT_AI_PROFILE_ID]["instance_ids"] == [
-        "deepseek-us-east-text-balanced",
+    assert text_models["recommended_sets"][TEXT_RUNTIME_PROFILE_ID]["instance_ids"] == [
         "deepseek-us-east-text-quality",
+        "deepseek-us-east-text-balanced",
     ]
-    assert "gpt-4.1-mini" not in text_models["recommended_sets"][TEXT_AI_PROFILE_ID]["model_ids"]
+    assert (
+        "gpt-4.1-mini"
+        not in text_models["recommended_sets"][TEXT_RUNTIME_PROFILE_ID]["model_ids"]
+    )
 
     dispose_engine(database_url)
 
