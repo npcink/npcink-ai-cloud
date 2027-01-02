@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from app.adapters.providers.zhipu_managed import ManagedAgentClient
+from app.adapters.providers.zhipu_managed import ManagedAgentClient, ZhipuReplay
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.config import Settings
 from app.core.db import begin_sqlite_write, get_session
@@ -67,13 +67,32 @@ class Article(Strict):
         return f"#{self.id} 正文节选" if self.truncated else f"#{self.id} 正文"
 
 
+class Page(Article):
+    # Offset refers to exact UTF-8 bytes, including leading and trailing whitespace.
+    model_config = ConfigDict(str_strip_whitespace=False)
+    offset: int = Field(ge=0, le=16000)
+    next_offset: int = Field(ge=0, le=24000)
+    links: int = Field(ge=0, le=1000000)
+    images: int = Field(ge=0, le=1000000)
+
+
 class ReadResult(Strict):
-    articles: list[Article] = Field(max_length=3)
+    articles: list[Page | Article] = Field(max_length=3)
+
+
+class PostChecks(Match):
+    manual_excerpt: bool | Literal["unknown"]
+    featured_media: bool | Literal["unknown"]
+    categories: bool | Literal["unknown"]
+
+
+class RecentResult(Strict):
+    posts: list[PostChecks] = Field(max_length=5)
 
 
 class Result(Strict):
     id: EventID
-    data: SearchResult | ReadResult
+    data: SearchResult | ReadResult | RecentResult
     search_run_id: str | None = Field(default=None, max_length=191)
 
 
@@ -81,6 +100,7 @@ class Step(Strict):
     task_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     actor: str = Field(pattern=r"^[0-9a-f]{64}$")
     action: Literal["start", "poll", "submit", "delivered"]
+    reader: Literal["markdown.v1", "markdown.v2"] | None = None
     answer_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     task: str | None = Field(default=None, min_length=1, max_length=1000)
     results: list[Result] | None = Field(default=None, min_length=1, max_length=3)
@@ -88,7 +108,7 @@ class Step(Strict):
     @model_validator(mode="after")
     def exact_fields(self) -> Step:
         extra = {
-            "start": {"task"},
+            "start": {"task", "reader"} if self.reader else {"task"},
             "submit": {"results"},
             "poll": set(),
             "delivered": {"answer_sha256"},
@@ -108,10 +128,18 @@ class Read(Strict):
     ids: list[ArticleID] = Field(min_length=1, max_length=3)
 
 
+class ReadPage(Read):
+    offset: int = Field(ge=0, le=16000)
+
+
+class Recent(Strict):
+    limit: int = Field(ge=1, le=5)
+
+
 class Call(Strict):
     id: EventID
-    name: Literal["search_articles", "get_article"]
-    input: Search | Read
+    name: Literal["search_articles", "get_article", "list_recent_posts"]
+    input: Search | ReadPage | Read | Recent
 
 
 CALLS: TypeAdapter[list[Call]] = TypeAdapter(
@@ -127,21 +155,40 @@ def _reject(status: int = 409) -> RuntimeErrorBase:
     return RuntimeErrorBase(status, "managed_agent.invalid_step", "Task step unavailable")
 
 
-def _pending(state: dict[str, Any], raw: object) -> list[dict[str, Any]]:
+def _pending(
+    state: dict[str, Any], raw: object, *, recent: bool = False, reader: bool = False
+) -> list[dict[str, Any]]:
     calls = CALLS.validate_python(raw, strict=True)
     seen = set(state["seen"])
     for call in calls:
         if call.id in seen:
             raise ValueError("Repeated event")
         seen.add(call.id)
-        if call.name == "search_articles" and isinstance(call.input, Search):
+        if "recent_count" in state:
+            raise ValueError("Recent list already submitted")
+        if call.name == "list_recent_posts" and isinstance(call.input, Recent):
+            if not recent or state["queries"] or state["seen"] or len(calls) != 1:
+                raise ValueError("Invalid recent list scope")
+        elif call.name == "search_articles" and isinstance(call.input, Search):
             if state["queries"]:
                 raise ValueError("Search limit")
             state["queries"].append(call.input.query)
         elif call.name == "get_article" and isinstance(call.input, Read):
             ids = call.input.ids
-            if not set(ids) <= set(state["hits"]) or len(set(ids)) != len(ids) or state["read"]:
+            if not set(ids) <= set(state["hits"]) or len(set(ids)) != len(ids):
                 raise ValueError("Read outside search results")
+            if reader != isinstance(call.input, ReadPage) or len(calls) != 1:
+                raise ValueError("Invalid reader profile")
+            if isinstance(call.input, ReadPage) and call.input.offset:
+                if (
+                    len(ids) != 1
+                    or state.get("next_offsets", {}).get(str(ids[0])) != call.input.offset
+                    or state.get("continuations", 0) >= 2
+                ):
+                    raise ValueError("Invalid continuation")
+                state["continuations"] = state.get("continuations", 0) + 1
+            elif state["read"]:
+                raise ValueError("Repeated read")
             state["read"] = True
         else:
             raise ValueError("Invalid arguments")
@@ -283,16 +330,43 @@ def _validate_results(
             raise _reject()
         if call["name"] == "search_articles" and isinstance(result.data, SearchResult):
             state["hits"].extend(m.id for m in result.data.matches)
+        elif call["name"] == "list_recent_posts" and isinstance(result.data, RecentResult):
+            posts = result.data.posts
+            if len(posts) > call["input"]["limit"] or len({p.id for p in posts}) != len(posts):
+                raise _reject()
+            state["recent_count"] = len(posts)
         elif call["name"] == "get_article" and isinstance(result.data, ReadResult):
             ids = [a.id for a in result.data.articles]
             if len(ids) != len(set(ids)) or set(ids) != set(call["input"]["ids"]):
                 raise _reject()
+            for article in result.data.articles:
+                if isinstance(article, Page) != ("offset" in call["input"]):
+                    raise _reject()
+                if isinstance(article, Page):
+                    end = article.offset + len(article.text.encode())
+                    if (
+                        article.offset != call["input"]["offset"]
+                        or not article.text.strip()
+                        or article.truncated != bool(article.offset or article.next_offset)
+                        or (
+                            article.next_offset
+                            and (article.next_offset != end or len(article.text) != 2000)
+                        )
+                    ):
+                        raise _reject()
+                    state.setdefault("next_offsets", {})[str(article.id)] = article.next_offset
+                    state["article_scope"] = [
+                        f"#{key} 正文" + ("节选" if val else "投影已读至末段")
+                        for key, val in state["next_offsets"].items()
+                    ]
         else:
             raise _reject()
 
 
 def _scoped_answer(state: dict[str, Any], answer: str) -> str:
     # Only signed tool receipts, never IDs inferred from the model's prose.
+    if "recent_count" in state:
+        return f"本次范围：最近 {state['recent_count']} 篇公开文章的字段，未读取正文。\n\n{answer}"
     if not state["queries"]:
         scope = "未检索本站文章"
     else:
@@ -336,6 +410,12 @@ def advance(
     if formal and (not callable(check_dispatch) or delivery_credits is None or grant is not None):
         raise _reject()
     scoped = grant is not None or formal
+    reader = type(client) is ZhipuReplay and grant is None and client.reader
+    if step.reader == "markdown.v2" and not formal:
+        raise _reject()
+    if step.reader and not (reader or (formal and settings.managed_binding is not None)):
+        raise _reject()
+    recent = type(client) is ZhipuReplay and grant is None and client.recent_posts
     now = datetime.now(UTC)
     with get_session(settings.database_url) as db:
         begin_sqlite_write(db)
@@ -356,6 +436,11 @@ def advance(
         if run is None:
             if step.action != "start":
                 raise _reject(404)
+            if formal and step.reader:
+                reader = True
+                client.reader = True
+                recent = step.reader == "markdown.v2"
+                client.recent_posts = recent
             admission = (
                 authorize_delivery_fee(settings, db, auth, delivery_credits)
                 if formal and delivery_credits is not None
@@ -363,6 +448,8 @@ def advance(
             )
             state: dict[str, Any] = dict(
                 owner=owner,
+                reader=reader,
+                recent=recent,
                 binding=binding(),
                 status="running",
                 seen=[],
@@ -442,6 +529,10 @@ def advance(
                 raise _reject(404)
             resume = getattr(client, "resume", None)
             if formal and callable(resume):
+                reader = state.get("reader") is True
+                client.reader = reader
+                recent = state.get("recent") is True
+                client.recent_posts = recent
                 resume(run, state)
             if step.action == "delivered":
                 if state.get("delivered") and state["delivered"] == step.answer_sha256:
@@ -471,7 +562,11 @@ def advance(
                 _save(run, settings, state)
                 db.commit()
                 return {"task_id": step.task_id, "status": "succeeded"}
-            if step.action == "start" and run.request_fingerprint != _digest(step.task):
+            if step.action == "start" and (
+                run.request_fingerprint != _digest(step.task)
+                or (formal and bool(step.reader) != reader)
+                or (formal and (step.reader == "markdown.v2") != recent)
+            ):
                 raise _reject()
             # Never disclose pending calls or send data to a replacement provider.
             # Terminal receipts require ownership, not an active provider session.
@@ -513,6 +608,7 @@ def advance(
             if (
                 run.status == "running"
                 and state.get("seen")
+                and not (recent and "recent_count" in state and not state["queries"])
                 and not (run.policy_json or {}).get("managed_search")
             ):
                 raise _reject()
@@ -544,12 +640,24 @@ def advance(
                     for result in step.results or []:
                         if isinstance(result.data, SearchResult):
                             state["degraded"] = result.data.degraded
-                        else:
+                        elif formal and recent and isinstance(result.data, RecentResult):
+                            state["complete_inputs"] = bool(result.data.posts) and all(
+                                "unknown" not in (p.manual_excerpt, p.featured_media, p.categories)
+                                for p in result.data.posts
+                            )
+                        elif isinstance(result.data, ReadResult) and not reader:
                             state["article_scope"] = [a.scope_label() for a in result.data.articles]
                 if (formal or (grant and grant.rehearsal_credits is not None)) and state["read"]:
-                    state["complete_inputs"] = bool(state["hits"] and state["receipts"]) and all(
-                        a["text"].strip() and not a["truncated"]
-                        for a in results[0]["data"]["articles"]
+                    complete = (
+                        bool(state.get("next_offsets")) and not any(state["next_offsets"].values())
+                        if reader
+                        else all(
+                            a["text"].strip() and not a["truncated"]
+                            for a in results[0]["data"]["articles"]
+                        )
+                    )
+                    state["complete_inputs"] = (
+                        bool(state["hits"] and state["receipts"]) and complete
                     )
                 state["seen"].extend(r.id for r in step.results or [])
                 state["receipts"].append(_digest(results))
@@ -557,7 +665,10 @@ def advance(
             else:
                 event = client.poll(state["session"], submitted=tuple(state["seen"]))
                 if event["status"] == "waiting":
-                    state.update(status="waiting", calls=_pending(state, event["calls"]))
+                    state.update(
+                        status="waiting",
+                        calls=_pending(state, event["calls"], recent=recent, reader=reader),
+                    )
                     for call in state["calls"]:
                         if call["name"] == "search_articles":
                             state["search_fingerprint"] = _search_fingerprint(
@@ -568,7 +679,7 @@ def advance(
                     answer = event["answer"]
                     if not isinstance(answer, str) or not answer.strip() or len(answer) > 4000:
                         raise ValueError("Invalid answer")
-                    if scoped:
+                    if scoped or reader or "recent_count" in state:
                         answer = _scoped_answer(state, answer)
                         if len(answer) > 4000:
                             raise ValueError("Exceeded delivery limit")
@@ -624,6 +735,8 @@ def advance(
                     "status",
                     "answer",
                     "code",
+                    "reader",
+                    "recent",
                     "complete_inputs",
                     "binding",
                     "receipt_required",

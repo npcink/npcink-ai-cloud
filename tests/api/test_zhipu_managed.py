@@ -5,7 +5,7 @@ import json
 import httpx
 import pytest
 
-from app.adapters.providers.zhipu_managed import _SYSTEM, _TOOLS, ZhipuReplay
+from app.adapters.providers.zhipu_managed import _READER_SYSTEM, _SYSTEM, _TOOLS, ZhipuReplay
 from tests.api.test_managed_agent import SEARCH, START, Offline
 
 
@@ -52,8 +52,15 @@ class ZhipuWire(Offline):
         assert request.headers["zai-beta"] == "managed-agents-2026-09-22"
         path = request.url.path.removeprefix("/api/agent/managed/v1/")
         if path == "sessions":
+            ref = {"type": "agent", "id": "agt_pilot", "version": 1}
+            if getattr(self, "reader", False):
+                ref.update(
+                    type="agent_with_overrides",
+                    tools=self.snapshot["agent"]["tools"],
+                    system=_READER_SYSTEM,
+                )
             assert json.loads(request.content) == {
-                "agent": {"type": "agent", "id": "agt_pilot", "version": 1},
+                "agent": ref,
                 "environment_id": "env_pilot",
             }
             self.created += 1
@@ -176,3 +183,41 @@ def test_development_without_grant_is_closed(tmp_path):
     wire = ZhipuWire()
     assert send(configured(client, wire.adapter()), **START).status_code == 403
     assert wire.created == 0 and not wire.posts
+
+
+def test_reader_fences_and_byte_offsets():
+    from app.domain.runtime.managed_agent import Result, _pending, _validate_results
+
+    state = dict(hits=[1, 2], seen=["search"], queries=["example"], read=False)
+
+    def read(ids, offset, reader=True):
+        call = dict(name="get_article", id="page", input=dict(ids=ids, offset=offset))
+        return _pending(state, [call], reader=reader)
+
+    with pytest.raises(ValueError):
+        read([1], 0, False)
+    with pytest.raises(ValueError):
+        read([1], 1)
+    state["calls"] = read([1], 0)
+    text = " " + "中" * 1998 + "\n"
+    end = len(text.encode())
+
+    def submit(next_offset):
+        page = dict(
+            id=1, text=text, truncated=True, offset=0, next_offset=next_offset, links=1, images=0
+        )
+        result = Result.model_validate(dict(id="page", data=dict(articles=[page])))
+        _validate_results(state, [result], parent=None, repo=None)
+
+    from app.domain.runtime.managed_agent import RuntimeErrorBase
+
+    with pytest.raises(RuntimeErrorBase):
+        submit(len(text))
+    submit(end)
+    for ids, offset in [([1], 0), ([1], end - 1), ([2], end), ([1, 2], end), ([3], end)]:
+        with pytest.raises(ValueError):
+            read(ids, offset)
+    assert read([1], end)
+    state["continuations"] = 2
+    with pytest.raises(ValueError):
+        read([1], end)
