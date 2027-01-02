@@ -60,30 +60,22 @@ def _prepare_quote(url):
         model = session.get_one(CatalogModel, "beta/flash")
         instance = session.get_one(CatalogInstance, "beta_text")
         fingerprint = capability_route_fingerprint(
-            capability="text",
-            instance=instance,
+            capability="text", instance=instance,
             route_identities={"beta": provider_connection_route(connection)},
         )
         assert fingerprint is not None
         CatalogRepository(session).upsert_capability_evidence(
-            instance_id=instance.instance_id,
-            capability="text",
-            state="verified",
-            route_fingerprint=fingerprint,
-            source="synthetic",
-            revision="test",
+            instance_id=instance.instance_id, capability="text", state="verified",
+            route_fingerprint=fingerprint, source="synthetic", revision="test",
             checked_at=datetime.now(UTC),
         )
         session.commit()
         return {
-            "model_id": model.model_id,
-            "instance_id": instance.instance_id,
+            "model_id": model.model_id, "instance_id": instance.instance_id,
             "endpoint_variant": instance.endpoint_variant,
             "expected_model_revision": model.revision,
             "expected_connection_updated_at": connection.updated_at.isoformat(),
-            "unit": CNY_TEXT_PRICE_UNIT,
-            "price_input": 2.0,
-            "price_output": 8.0,
+            "unit": CNY_TEXT_PRICE_UNIT, "price_input": 2.0, "price_output": 8.0,
             "price_cache_read": 0.04,
         }
 
@@ -168,22 +160,11 @@ def test_price_write_does_not_expose_exception_details(quote_setup, monkeypatch)
     assert "private-fixture" not in response.text
 
 
-@pytest.mark.parametrize(
-    "corruption",
-    [
-        {"unit": "per_million_tokens_usd"},
-        {"unit": "per_token_cny"},
-        {"price_input": True},
-        {"price_output": None},
-        {"price_input": "2"},
-        {"price_input": -1},
-        {"price_output": 0.0001},
-        {"price_cache_write": False},
-        {"daily_usd": 1},
-        {"amount_usd": 1},
-        {"source": "client-input"},
-    ],
-)
+@pytest.mark.parametrize("corruption", [
+    {"unit": "per_million_tokens_usd"}, {"unit": "per_token_cny"}, {"price_input": True},
+    {"price_output": None}, {"price_input": "2"}, {"price_input": -1}, {"price_output": 0.0001},
+    {"price_cache_write": False}, {"daily_usd": 1}, {"amount_usd": 1}, {"source": "client-input"},
+])
 def test_price_write_rejects_noncanonical_values_without_mutation(quote_setup, corruption):
     url, client, _, payload = quote_setup
     before = _state(url)
@@ -240,17 +221,11 @@ def test_only_current_unique_text_route_can_be_priced(quote_setup, case):
                 )
             )
         elif case == "duplicate-provider":
-            session.add(
-                ProviderConnection(
-                    connection_id="another_beta",
-                    provider_type=connection.provider_type,
-                    display_name="duplicate",
-                    enabled=True,
-                    base_url=connection.base_url,
-                    config_json=connection.config_json,
-                    source_role="execution_source",
-                )
-            )
+            session.add(ProviderConnection(
+                connection_id="another_beta", provider_type=connection.provider_type,
+                display_name="duplicate", enabled=True, base_url=connection.base_url,
+                config_json=connection.config_json, source_role="execution_source",
+            ))
         elif case == "diagnostic":
             connection.source_role = "diagnostic_source"
         elif case == "disabled":
@@ -264,16 +239,11 @@ def test_only_current_unique_text_route_can_be_priced(quote_setup, case):
         elif case == "stale-connection":
             connection.updated_at = datetime.now(UTC) - timedelta(days=1)
         elif case == "conflicting-declaration":
-            connection.config_json = {
-                **connection.config_json,
-                "model_metadata_overrides": {
-                    "beta/flash": {
-                        "source": "fixture",
-                        "revision": "v2",
-                        "endpoint_variant": "chat_completions",
-                    },
+            connection.config_json = {**connection.config_json, "model_metadata_overrides": {
+                "beta/flash": {
+                    "source": "fixture", "revision": "v2", "endpoint_variant": "chat_completions",
                 },
-            }
+            }}
         elif case == "stale-model":
             payload["expected_model_revision"] = "old-revision"
         session.commit()
@@ -300,17 +270,14 @@ def test_retired_text_protocol_cannot_be_priced_even_with_evidence(quote_setup, 
         instance = session.get_one(CatalogInstance, "beta_text")
         instance.endpoint_variant = endpoint
         route = provider_connection_route(session.get_one(ProviderConnection, "fixture_beta"))
-        evidence = session.scalars(
-            select(CatalogCapabilityEvidence).where(
-                CatalogCapabilityEvidence.instance_id == instance.instance_id,
-                CatalogCapabilityEvidence.capability == "text",
-            )
-        ).one()
+        evidence = session.scalars(select(CatalogCapabilityEvidence).where(
+            CatalogCapabilityEvidence.instance_id == instance.instance_id,
+            CatalogCapabilityEvidence.capability == "text",
+        )).one()
         # Reproduce a persisted pre-retirement proof without asking routing to admit it.
         if case != "different":
             evidence.route_fingerprint = text_model_probe_fingerprint(
-                provider_connection_id=route.text_identity,
-                model_id=instance.model_id,
+                provider_connection_id=route.text_identity, model_id=instance.model_id,
                 endpoint_variant=endpoint,
             )
         if case == "expired":
@@ -328,9 +295,7 @@ def test_retired_text_protocol_cannot_be_priced_even_with_evidence(quote_setup, 
 @pytest.mark.parametrize("case", ["missing", "expired", "failed", "different"])
 @pytest.mark.parametrize("feature", ["text", "vision", "text_generation"])
 def test_responses_quote_does_not_qualify_shared_text_runtime_or_admin_trial(
-    quote_setup,
-    case,
-    feature,
+    quote_setup, case, feature,
 ):
     url, client, _, payload = quote_setup
     seed_site_auth(url, site_id="site_alpha", scopes=["runtime:execute", "runtime:read"])
@@ -341,18 +306,11 @@ def test_responses_quote_does_not_qualify_shared_text_runtime_or_admin_trial(
     with get_session(url) as session:
         session.get_one(CatalogModel, "beta/flash").feature = feature
         session.get_one(Site, "site_alpha").site_url = CONNECTOR_SITE_URL
-        session.get_one(RoutingBinding, "cloud.text-model-source").candidate_instance_ids = [
-            "beta_text"
-        ]
-        session.add(
-            ServiceSetting(
-                setting_id="provider_account_spend_budget",
-                setting_kind="runtime",
-                enabled=True,
-                status="ready",
-                config_json={"providers": {"beta": {"daily_cny": 1, "monthly_cny": 5}}},
-            )
-        )
+        session.get_one(RoutingBinding, "cloud.text-model-source").candidate_instance_ids = ["beta_text"]
+        session.add(ServiceSetting(
+            setting_id="provider_account_spend_budget", setting_kind="runtime", enabled=True,
+            status="ready", config_json={"providers": {"beta": {"daily_cny": 1, "monthly_cny": 5}}},
+        ))
         evidence = session.scalars(proof).one()
         if case == "missing":
             session.delete(evidence)
@@ -366,10 +324,8 @@ def test_responses_quote_does_not_qualify_shared_text_runtime_or_admin_trial(
 
     def stored_proofs():
         with get_session(url) as session:
-            return [
-                (row.id, row.state, row.checked_at, row.route_fingerprint, row.revision)
-                for row in session.scalars(proof)
-            ]
+            return [(row.id, row.state, row.checked_at, row.route_fingerprint, row.revision)
+                    for row in session.scalars(proof)]
 
     before = stored_proofs()
     response = _put(client, payload)
@@ -383,8 +339,7 @@ def test_responses_quote_does_not_qualify_shared_text_runtime_or_admin_trial(
         assert quote["source"] == "operator_text_price_cny"
         assert quote["revision"] == model.revision == response.json()["data"]["revision"]
         assert quote["route_fingerprint"] == text_dispatch_fingerprint(
-            instance,
-            provider_connection_route(connection),
+            instance, provider_connection_route(connection),
         )
     runtime = _execute(client, _payload())
     assert runtime.status_code == 400, runtime.text
@@ -396,8 +351,7 @@ def test_responses_quote_does_not_qualify_shared_text_runtime_or_admin_trial(
     )
     assert trial.status_code == 409, trial.text
     assert trial.json()["error_code"] == (
-        "model_test.catalog_unconfirmed"
-        if feature == "text_generation"
+        "model_test.catalog_unconfirmed" if feature == "text_generation"
         else "model_test.native_pricing_unavailable"
     )
     with get_session(url) as session:
@@ -406,10 +360,8 @@ def test_responses_quote_does_not_qualify_shared_text_runtime_or_admin_trial(
     assert stored_proofs() == before
     # With real route evidence the same binding and quote become selectable, without repricing.
     _prepare_quote(url)
-    selected = RoutingService(url).resolve(
-        profile_id="cloud.text-model-source", execution_kind="text"
-    )
-    (candidate,) = selected.candidates
+    selected = RoutingService(url).resolve(profile_id="cloud.text-model-source", execution_kind="text")
+    candidate, = selected.candidates
     assert candidate.instance_id == "beta_text" and candidate.text_price_cny == quote
 
 
@@ -432,8 +384,7 @@ def test_frozen_quote_survives_refresh_and_repricing_without_lending_to_a_change
         TEXT_PRICE_CNY: saved,
     }
     policy = {
-        "routing_candidates": [candidate],
-        FROZEN_TEXT_ROUTES: {"beta_text": old_proof},
+        "routing_candidates": [candidate], FROZEN_TEXT_ROUTES: {"beta_text": old_proof},
         "routing_explainability": {"candidate_order": ["beta_text"]},
     }
     budget = ProviderBudgetService()
@@ -449,17 +400,8 @@ def test_frozen_quote_survives_refresh_and_repricing_without_lending_to_a_change
         _publish(client, "refresh", idempotency="protected-refresh").json()["error_code"]
         == "catalog.cost_evidence_protected"
     )
-    zero = _put(
-        client,
-        {
-            **payload,
-            "expected_model_revision": first["revision"],
-            "price_input": 0,
-            "price_output": 0,
-            "price_cache_read": 0,
-        },
-        "price-zero",
-    )
+    zero = _put(client, {**payload, "expected_model_revision": first["revision"], "price_input": 0,
+                         "price_output": 0, "price_cache_read": 0}, "price-zero")
     assert zero.status_code == 200, zero.text
     assert zero.json()["data"][TEXT_PRICE_CNY]["is_free"] is True
     budget.validate_native_text_chain(
@@ -475,17 +417,9 @@ def test_frozen_quote_survives_refresh_and_repricing_without_lending_to_a_change
         session.commit()
     for altered in (
         {**policy, FROZEN_TEXT_ROUTES: {"beta_text": new_proof}},
-        {
-            **policy,
-            "routing_candidates": [
-                {
-                    **candidate,
-                    TEXT_PRICE_CNY: {
-                        key: value for key, value in saved.items() if key != "route_fingerprint"
-                    },
-                }
-            ],
-        },
+        {**policy, "routing_candidates": [{**candidate, TEXT_PRICE_CNY: {
+            key: value for key, value in saved.items() if key != "route_fingerprint"
+        }}]},
     ):
         with pytest.raises(ProviderExecutionError, match="invalid frozen CNY text quote"):
             budget.validate_native_text_chain(
@@ -572,8 +506,7 @@ def _image_payload(url):
         instance.endpoint_variant = "image_generations"
         instance.capability_tags = ["image_generation"]
         fingerprint = capability_route_fingerprint(
-            capability="image_generation",
-            instance=instance,
+            capability="image_generation", instance=instance,
             route_identities={"beta": provider_connection_route(connection)},
         )
         assert fingerprint
@@ -613,10 +546,7 @@ def test_image_tariff_requires_authorized_explicit_price_and_survives_refresh(qu
     assert response.status_code == 200, response.text
     result = response.json()["data"]
     assert result["image_price_cny"] == {
-        "unit": "per_image_cny",
-        "status": "ready",
-        "is_free": True,
-        "price_per_image": 0,
+        "unit": "per_image_cny", "status": "ready", "is_free": True, "price_per_image": 0,
     }
     with get_session(url) as session:
         quote = session.get_one(CatalogModel, "beta/flash").raw_json["image_price_cny"]
@@ -633,7 +563,7 @@ def test_image_tariff_requires_authorized_explicit_price_and_survives_refresh(qu
     assert _put(client, payload, path=IMAGE_PRICE).status_code == 409
     assert _put(client, payload, "stale", IMAGE_PRICE).status_code == 409
     for surface in ("refresh", "test"):
-        assert _publish(client, surface, idempotency="repeat-" + surface).status_code == 409
+        assert _publish(client, surface, idempotency="repeat-"+surface).status_code == 409
     assert service.get_model("beta/flash")["image_price_cny"] == result["image_price_cny"]
     assert (
         service.list_models(feature="image_generation")["items"][0]["image_price_cny"]
@@ -648,17 +578,10 @@ def test_image_tariff_requires_authorized_explicit_price_and_survives_refresh(qu
     assert updated["price_per_image"] == 1e-9 and updated["is_free"] is False
 
 
-@pytest.mark.parametrize(
-    "bad",
-    [{"price_per_image": value} for value in (True, None, -1, "0", 1e-10)]
-    + [
-        {"unit": "per_image_usd"},
-        {"unit": CNY_TEXT_PRICE_UNIT},
-        {"source": "client"},
-        {"route_fingerprint": "client"},
-        {"price_input": 0},
-    ],
-)
+@pytest.mark.parametrize("bad", [
+    {"price_per_image": value} for value in (True, None, -1, "0", 1e-10)
+] + [{"unit": "per_image_usd"}, {"unit": CNY_TEXT_PRICE_UNIT}, {"source": "client"},
+     {"route_fingerprint": "client"}, {"price_input": 0}])
 def test_invalid_image_tariff_does_not_mutate_catalog(quote_setup, bad):
     url, client, _, _ = quote_setup
     payload = _image_payload(url)
@@ -676,13 +599,11 @@ def test_image_tariff_requires_current_target_but_not_prior_qualification(quote_
     with get_session(url) as session:
         connection = session.get_one(ProviderConnection, "fixture_beta")
         if case == "expired":
-            session.scalars(
-                select(CatalogCapabilityEvidence).where(
-                    CatalogCapabilityEvidence.instance_id == "beta_text",
-                    CatalogCapabilityEvidence.capability == "image_generation",
-                    CatalogCapabilityEvidence.source == "synthetic",
-                )
-            ).one().checked_at = datetime.now(UTC) - timedelta(days=365)
+            session.scalars(select(CatalogCapabilityEvidence).where(
+                CatalogCapabilityEvidence.instance_id == "beta_text",
+                CatalogCapabilityEvidence.capability == "image_generation",
+                CatalogCapabilityEvidence.source == "synthetic",
+            )).one().checked_at = datetime.now(UTC) - timedelta(days=365)
         elif case == "changed-host":
             connection.base_url = "https://changed.invalid/v1"
         elif case == "duplicate":
@@ -718,15 +639,10 @@ def test_image_tariff_requires_current_target_but_not_prior_qualification(quote_
 def test_upstream_image_quote_is_never_operator_evidence(catalog_setup, surface):
     url, client, adapters = catalog_setup
     _connection(url)
-    adapters["beta"].snapshot.models[0].raw_json = {
-        "image_price_cny": {
-            "unit": "per_image_cny",
-            "price_per_image": 0,
-            "source": "operator_image_price_cny",
-            "revision": "fake",
-            "route_fingerprint": "a" * 64,
-        }
-    }
+    adapters["beta"].snapshot.models[0].raw_json = {"image_price_cny": {
+        "unit": "per_image_cny", "price_per_image": 0, "source": "operator_image_price_cny",
+        "revision": "fake", "route_fingerprint": "a" * 64,
+    }}
     before = _state(url)
     assert _publish(client, surface).status_code == 409
     assert _state(url) == before

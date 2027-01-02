@@ -54,9 +54,9 @@ from app.domain.provider_connections.model_identity import connection_runtime_pr
 from app.domain.wordpress_ai_connector.routing_profiles import (
     ADMIN_PROFILE_REVISION_PREFIX,
     TEXT_MODEL_CONSUMER_PROFILE_IDS,
-    TEXT_MODEL_SOURCE_PROFILE_ID,
     WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
     WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID,
+    TEXT_MODEL_SOURCE_PROFILE_ID,
     runtime_candidate_source_profile_id,
     wordpress_ai_profile_supports_endpoint,
 )
@@ -249,14 +249,10 @@ class CatalogService:
         """Publish a prepared snapshot for its selected provider, without inferring a connection."""
         provider_id = (
             str(snapshot.provider_id or "").strip()
-            if expected_provider_id is None
-            else expected_provider_id
+            if expected_provider_id is None else expected_provider_id
         )
         return self._store_snapshots(
-            [(provider_id, snapshot)],
-            source=source,
-            notes=notes,
-            single_provider_id=provider_id,
+            [(provider_id, snapshot)], source=source, notes=notes, single_provider_id=provider_id,
         )
 
     def write_model_price_cny(
@@ -328,11 +324,9 @@ class CatalogService:
                 )
 
             if (
-                sources.get(provider_id) != [connection]
-                or not (connection.base_url or "").strip()
+                sources.get(provider_id) != [connection] or not (connection.base_url or "").strip()
                 or not connection_can_supply_credential(connection)
-                or model is None
-                or model.provider_id != provider_id
+                or model is None or model.provider_id != provider_id
                 or not model_supports_execution_kind(model.feature, capability)
                 or (model.raw_json is not None and not isinstance(model.raw_json, dict))
             ):
@@ -354,9 +348,7 @@ class CatalogService:
                 raise unverified()
             route = provider_connection_route(connection)
             fingerprint = capability_route_fingerprint(
-                capability=capability,
-                instance=target,
-                route_identities={provider_id: route},
+                capability=capability, instance=target, route_identities={provider_id: route},
             )
             binding = (image_dispatch_fingerprint if image else text_dispatch_fingerprint)(
                 target, route
@@ -372,12 +364,9 @@ class CatalogService:
             }
             if not can_price_before_probe and not capability_evidence_is_current(
                 repository.get_capability_evidence(
-                    instance_id=instance_id,
-                    capability=capability,
-                    route_fingerprint=fingerprint,
+                    instance_id=instance_id, capability=capability, route_fingerprint=fingerprint,
                     for_update=True,
-                ),
-                route_fingerprint=fingerprint,
+                ), route_fingerprint=fingerprint,
             ):
                 raise unverified()
 
@@ -444,9 +433,7 @@ class CatalogService:
                     )
                 if connection := by_provider.get(key):
                     snapshot = merge_configured_catalog_candidates(
-                        connection,
-                        snapshot,
-                        adapter=self.providers[key],
+                        connection, snapshot, adapter=self.providers[key],
                     )
                 prepared.append(snapshot)
 
@@ -455,9 +442,7 @@ class CatalogService:
                 repository.upsert_provider_snapshot(snapshot, revision)
 
             repository.create_revision(
-                revision,
-                single_provider_id,
-                source=source,
+                revision, single_provider_id, source=source,
                 notes=notes or "providers=" + ",".join(refreshed),
             )
             self._sync_default_routing(repository, revision, connections)
@@ -489,10 +474,8 @@ class CatalogService:
         if any(has_native_price(raw) for _, raw in existing_models) or any(
             (native_quote_overrides(row.config_json) or native_quote_overrides(row.metadata_json))
             and connection_runtime_provider_id(
-                row.connection_id,
-                row.config_json if isinstance(row.config_json, dict) else {},
-            )
-            in provider_ids
+                row.connection_id, row.config_json if isinstance(row.config_json, dict) else {},
+            ) in provider_ids
             for row in connections
         ):
             raise CatalogPublishConflict(
@@ -606,9 +589,9 @@ class CatalogService:
             for profile_id in DEFAULT_RECOMMENDED_PROFILE_IDS
         }
         bindings = repository.bindings_by_id(set(sources.values()))
-        model_by_instance = repository.model_ids_by_instance(
-            {key for binding in bindings.values() for key in binding.candidate_instance_ids}
-        )
+        model_by_instance = repository.model_ids_by_instance({
+            key for binding in bindings.values() for key in binding.candidate_instance_ids
+        })
         recommended_sets: dict[str, dict[str, Any]] = {}
         for profile_id, source in sources.items():
             binding = bindings.get(source)
@@ -683,15 +666,12 @@ class CatalogService:
         # Respect declared visibility before ranking and truncation. Undeclared
         # legacy/sample catalogs retain their existing fallback behavior.
         hosted_instance_ids = {
-            instance.instance_id
-            for instance in instances
-            if instance.model_id in available_model_ids
-            and instance.health_status != "unhealthy"
+            instance.instance_id for instance in instances
+            if instance.model_id in available_model_ids and instance.health_status != "unhealthy"
             and (
                 instance.provider_id not in model_allowlist.allowed_model_ids_by_provider
                 or model_allowlist.allows(
-                    provider_id=instance.provider_id,
-                    model_id=instance.model_id,
+                    provider_id=instance.provider_id, model_id=instance.model_id,
                 )
             )
         }
@@ -740,7 +720,9 @@ class CatalogService:
 
         for profile_id, (execution_kind, ordered_tiers) in profile_specs.items():
             binding = repository.get_routing_binding(profile_id)
-            if binding and str(binding.revision or "").startswith(ADMIN_PROFILE_REVISION_PREFIX):
+            if binding and str(binding.revision or "").startswith(
+                ADMIN_PROFILE_REVISION_PREFIX
+            ):
                 # An explicitly empty or development-pinned Admin chain is also a decision.
                 # This applies to non-WordPress profiles such as embed.default too.
                 continue
@@ -764,8 +746,7 @@ class CatalogService:
 
             required_capability = (
                 WP_AI_EXECUTION_CAPABILITY_BY_KIND.get(execution_kind)
-                if spec and provider_capabilities
-                else None
+                if spec and provider_capabilities else None
             )
             scored: list[tuple[int, int, str]] = []
             for instance in instances:
@@ -778,8 +759,7 @@ class CatalogService:
                 if execution_kind not in tags:
                     continue
                 if required_capability and required_capability not in provider_capabilities.get(
-                    instance.provider_id,
-                    set(),
+                    instance.provider_id, set(),
                 ):
                     continue
                 if profile_id in {TEXT_MODEL_SOURCE_PROFILE_ID, VISION_RUNTIME_PROFILE_ID}:
@@ -789,8 +769,7 @@ class CatalogService:
                     tier_rank = 0
                 else:
                     tier_rank = next(
-                        (rank for rank, tier in enumerate(ordered_tiers) if tier in tags),
-                        None,
+                        (rank for rank, tier in enumerate(ordered_tiers) if tier in tags), None,
                     )
                 if tier_rank is not None:
                     scored.append((tier_rank, -instance.weight, instance.instance_id))
@@ -806,20 +785,16 @@ class CatalogService:
                 # Keep exact-model preference before endpoint filtering, and cap only
                 # afterwards. An edit-only match must not promote another generator.
                 candidates = [
-                    key
-                    for key in candidates
+                    key for key in candidates
                     if wordpress_ai_profile_supports_endpoint(
-                        profile_id,
-                        instances_by_id[key].endpoint_variant,
+                        profile_id, instances_by_id[key].endpoint_variant,
                     )
                 ][:2]
             repository.upsert_routing_binding(
                 profile_id=profile_id,
                 candidate_instance_ids=candidates,
                 selection_policy_json={
-                    "strategy": "ordered",
-                    "ordered_tiers": ordered_tiers,
-                    **managed,
+                    "strategy": "ordered", "ordered_tiers": ordered_tiers, **managed,
                 },
                 revision=revision,
             )

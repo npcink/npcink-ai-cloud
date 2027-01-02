@@ -9,7 +9,10 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 
 ROOT = Path(__file__).resolve().parents[2]
-MIGRATION = ROOT / "migrations/versions/20260828_0082_consolidate_vision_runtime_profile.py"
+MIGRATION = (
+    ROOT
+    / "migrations/versions/20260828_0082_consolidate_vision_runtime_profile.py"
+)
 
 
 def _load() -> ModuleType:
@@ -131,10 +134,7 @@ def test_0082_moves_legacy_vision_configuration_to_canonical_profile() -> None:
         "vision.fallback",
     ]
     assert canonical_binding["selection_policy_json"]["operator_note"] == "keep this note"
-    assert provider["config_json"]["runtime_profile_ids"] == [
-        "cloud.vision-runtime",
-        "cloud.text-runtime",
-    ]
+    assert provider["config_json"]["runtime_profile_ids"] == ["cloud.vision-runtime", "cloud.text-runtime"]
 
 
 def test_0082_preserves_an_explicitly_empty_legacy_admin_chain() -> None:
@@ -179,13 +179,9 @@ def test_0082_preserves_an_explicitly_empty_legacy_admin_chain() -> None:
         migration.op = Operations(MigrationContext.configure(connection))
         migration.upgrade()
 
-        canonical_binding = (
-            connection.execute(
-                sa.select(bindings).where(bindings.c.profile_id == "cloud.vision-runtime")
-            )
-            .mappings()
-            .one()
-        )
+        canonical_binding = connection.execute(
+            sa.select(bindings).where(bindings.c.profile_id == "cloud.vision-runtime")
+        ).mappings().one()
 
     assert canonical_binding["candidate_instance_ids"] == []
     assert canonical_binding["revision"] == "runtime-profiles-admin-legacy-empty"
@@ -233,20 +229,12 @@ def test_0082_keeps_existing_admin_managed_canonical_profile() -> None:
         migration.op = Operations(MigrationContext.configure(connection))
         migration.upgrade()
 
-        canonical_profile = (
-            connection.execute(
-                sa.select(profiles).where(profiles.c.profile_id == "cloud.vision-runtime")
-            )
-            .mappings()
-            .one()
-        )
-        canonical_binding = (
-            connection.execute(
-                sa.select(bindings).where(bindings.c.profile_id == "cloud.vision-runtime")
-            )
-            .mappings()
-            .one()
-        )
+        canonical_profile = connection.execute(
+            sa.select(profiles).where(profiles.c.profile_id == "cloud.vision-runtime")
+        ).mappings().one()
+        canonical_binding = connection.execute(
+            sa.select(bindings).where(bindings.c.profile_id == "cloud.vision-runtime")
+        ).mappings().one()
         legacy_count = connection.scalar(
             sa.select(sa.func.count())
             .select_from(profiles)

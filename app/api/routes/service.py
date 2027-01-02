@@ -161,10 +161,10 @@ from app.domain.wordpress_ai_connector.routing_profiles import (
     HOSTED_PROFILE_CONTRACT,
     TEXT_MODEL_CONSUMER_PROFILE_IDS,
     TEXT_MODEL_PROFILE_IDS,
-    TEXT_MODEL_SOURCE_PROFILE_ID,
     WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID,
     WP_AI_CONNECTOR_PROFILE_SPECS,
     WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID,
+    TEXT_MODEL_SOURCE_PROFILE_ID,
     runtime_candidate_source_profile_id,
     wordpress_ai_profile_supports_endpoint,
 )
@@ -247,7 +247,9 @@ def _build_admin_overview_operator_projection(
     checks_failed = max(0, runtime_int(readiness.get("checks_failed")))
     raw_failure_scopes = readiness.get("failure_scopes")
     failure_scopes = (
-        [str(scope) for scope in raw_failure_scopes] if isinstance(raw_failure_scopes, list) else []
+        [str(scope) for scope in raw_failure_scopes]
+        if isinstance(raw_failure_scopes, list)
+        else []
     )
     readiness_href = str(readiness.get("href") or "/admin/troubleshooting")
     callback_failed = max(0, runtime_int(callback.get("failed")))
@@ -377,7 +379,9 @@ def _build_admin_overview_operator_projection(
                     "detail_code": "commercial_subscription_attention",
                     "detail_args": {
                         "reason": str(
-                            first_attention.get("reason") or first_attention.get("message") or ""
+                            first_attention.get("reason")
+                            or first_attention.get("message")
+                            or ""
                         )
                     },
                 },
@@ -409,7 +413,9 @@ def _build_admin_overview_operator_projection(
     elif callback_failed > 0 or telemetry_status == "error" or provider_budget_status == "exceeded":
         status = "error"
         conclusion_code = (
-            "provider_budget_exceeded" if provider_budget_status == "exceeded" else "runtime_error"
+            "provider_budget_exceeded"
+            if provider_budget_status == "exceeded"
+            else "runtime_error"
         )
     elif (
         attention_subscriptions
@@ -822,8 +828,7 @@ class SiteRelinkPolicyServiceSettingsPayload(BaseModel):
     enabled: bool = True
     cooldown_days: int = Field(
         default=DEFAULT_SITE_RELINK_COOLDOWN_DAYS,
-        ge=MIN_SITE_RELINK_COOLDOWN_DAYS,
-        le=MAX_SITE_RELINK_COOLDOWN_DAYS,
+        ge=MIN_SITE_RELINK_COOLDOWN_DAYS, le=MAX_SITE_RELINK_COOLDOWN_DAYS,
     )
 
 
@@ -1152,8 +1157,7 @@ def _provider_connection_audit_payload(
             "config_present": bool(raw.get("config")),
             "metadata_present": bool(raw.get("metadata")),
             "confirmed_interrupted_profile_ids": [
-                profile_id
-                for profile_id in raw.get("confirm_interrupted_profile_ids", [])
+                profile_id for profile_id in raw.get("confirm_interrupted_profile_ids", [])
                 if profile_id in WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID
             ],
         }
@@ -1360,11 +1364,7 @@ def _hosted_runtime_instance_is_routing_eligible(
 
 
 def _hosted_runtime_model_diagnostic(
-    *,
-    instance_id: str,
-    provider_id: str,
-    model_id: str,
-    reason: str,
+    *, instance_id: str, provider_id: str, model_id: str, reason: str,
     providers_by_id: dict[str, Any],
 ) -> dict[str, str]:
     provider = providers_by_id.get(provider_id)
@@ -1378,9 +1378,7 @@ def _hosted_runtime_model_diagnostic(
 
 
 def _build_hosted_runtime_profile_projection(
-    database_url: str,
-    *,
-    include_latest_run: bool = True,
+    database_url: str, *, include_latest_run: bool = True,
 ) -> dict[str, Any]:
     evidence_now = datetime.now(UTC)
     with get_session(database_url) as session:
@@ -1403,8 +1401,7 @@ def _build_hosted_runtime_profile_projection(
         instance_counts = Counter(row.model_id for row in instances)
         instances_by_id = {instance.instance_id: instance for instance in instances}
         latest_evidence = repository.latest_capability_evidence(
-            instances_by_id.keys(),
-            MODEL_CAPABILITIES,
+            instances_by_id.keys(), MODEL_CAPABILITIES,
         )
 
         available_instances_by_kind: dict[str, list[dict[str, Any]]] = {
@@ -1420,25 +1417,17 @@ def _build_hosted_runtime_profile_projection(
         ):
             for model_id in sorted(enabled_ids):
                 if (provider_id, model_id) not in synced_model_keys:
-                    unavailable_models.append(
-                        _hosted_runtime_model_diagnostic(
-                            instance_id="",
-                            provider_id=provider_id,
-                            model_id=model_id,
-                            reason="not_in_runtime_catalog",
-                            providers_by_id=providers_by_id,
-                        )
-                    )
+                    unavailable_models.append(_hosted_runtime_model_diagnostic(
+                        instance_id="", provider_id=provider_id, model_id=model_id,
+                        reason="not_in_runtime_catalog", providers_by_id=providers_by_id,
+                    ))
         for instance in instances:
             model = models_by_id.get(instance.model_id)
             reason = hosted_candidate_catalog_block(instance, model, provider_model_allowlist)
             if reason:
                 block = _hosted_runtime_model_diagnostic(
-                    instance_id=instance.instance_id,
-                    provider_id=instance.provider_id,
-                    model_id=instance.model_id,
-                    reason=reason,
-                    providers_by_id=providers_by_id,
+                    instance_id=instance.instance_id, provider_id=instance.provider_id,
+                    model_id=instance.model_id, reason=reason, providers_by_id=providers_by_id,
                 )
                 unavailable_models.append(block)
                 blocks_by_id[instance.instance_id] = block
@@ -1454,20 +1443,14 @@ def _build_hosted_runtime_profile_projection(
                 if evidence is None:
                     continue
                 fingerprint = capability_route_fingerprint(
-                    capability=capability,
-                    instance=instance,
-                    route_identities=route_identities,
+                    capability=capability, instance=instance, route_identities=route_identities,
                 )
                 if fingerprint and capability_evidence_is_fresh(
-                    evidence,
-                    route_fingerprint=fingerprint,
-                    now=evidence_now,
+                    evidence, route_fingerprint=fingerprint, now=evidence_now,
                 ):
                     fresh_evidence[capability] = evidence
             projected_instance = _serialize_hosted_runtime_instance(
-                instance,
-                model,
-                providers_by_id.get(instance.provider_id),
+                instance, model, providers_by_id.get(instance.provider_id),
                 capability_evidence=fresh_evidence,
             )
             # Reuse this Admin read for the existing version-checked price PUT.
@@ -1475,21 +1458,17 @@ def _build_hosted_runtime_profile_projection(
             if (
                 model_supports_execution_kind(model.feature, "text")
                 and instance.endpoint_variant == "responses"
-                and len(owners) == 1
-                and instance_counts[instance.model_id] == 1
+                and len(owners) == 1 and instance_counts[instance.model_id] == 1
             ):
                 route = route_identities.get(instance.provider_id)
                 price_binding = text_dispatch_fingerprint(instance, route) if route else None
                 quote = read_text_price_cny(model.raw_json)
                 if quote is not None and not current_text_quote(
-                    quote,
-                    model.revision,
-                    price_binding or "",
+                    quote, model.revision, price_binding or "",
                 ):
                     # No old price defaults on a new supplier endpoint, even for zero rates.
                     projected_instance[TEXT_PRICE_CNY] = {
-                        **(project_text_price_cny(None) or {}),
-                        "status": "invalid",
+                        **(project_text_price_cny(None) or {}), "status": "invalid",
                     }
                 projected_instance.update(
                     connection_id=owners[0].connection_id,
@@ -1508,8 +1487,7 @@ def _build_hosted_runtime_profile_projection(
         # The execution health score deliberately treats no samples as eligible.
         # Surface that evidence separately without changing routing or release readiness.
         text_capable_instances = [
-            *available_instances_by_kind["text"],
-            *available_instances_by_kind["vision"],
+            *available_instances_by_kind["text"], *available_instances_by_kind["vision"],
         ]
         unobserved_ids = {
             snapshot.instance_id
@@ -1574,15 +1552,12 @@ def _build_hosted_runtime_profile_projection(
                 ):
                     reason = "capability_unverified"
                 if reason:
-                    blocked_candidates.append(
-                        _hosted_runtime_model_diagnostic(
-                            instance_id=instance_id,
-                            provider_id=saved_instance.provider_id if saved_instance else "",
-                            model_id=saved_instance.model_id if saved_instance else "",
-                            reason=reason,
-                            providers_by_id=providers_by_id,
-                        )
-                    )
+                    blocked_candidates.append(_hosted_runtime_model_diagnostic(
+                        instance_id=instance_id,
+                        provider_id=saved_instance.provider_id if saved_instance else "",
+                        model_id=saved_instance.model_id if saved_instance else "", reason=reason,
+                        providers_by_id=providers_by_id,
+                    ))
                     continue
                 effective_candidate_instance_ids.append(instance_id)
 
@@ -1600,48 +1575,31 @@ def _build_hosted_runtime_profile_projection(
                     started_since_binding = RunRecord.started_at >= literal(
                         binding.updated_at.isoformat(sep=" ", timespec="seconds"),
                     )
-                run = session.execute(
-                    select(
-                        RunRecord.run_id,
-                        RunRecord.site_id,
-                        RunRecord.status,
-                        RunRecord.finished_at,
-                    )
-                    .where(
-                        RunRecord.profile_id == spec.profile_id,
-                        started_since_binding,
-                        RunRecord.started_at >= evidence_now - timedelta(days=14),
-                        RunRecord.finished_at.is_not(None),
-                        RunRecord.status.in_(("succeeded", "failed", "canceled")),
-                    )
-                    .order_by(RunRecord.finished_at.desc(), RunRecord.run_id.desc())
-                    .limit(1)
+                run = session.execute(select(
+                    RunRecord.run_id, RunRecord.site_id, RunRecord.status, RunRecord.finished_at,
+                ).where(
+                    RunRecord.profile_id == spec.profile_id,
+                    started_since_binding,
+                    RunRecord.started_at >= evidence_now - timedelta(days=14),
+                    RunRecord.finished_at.is_not(None),
+                    RunRecord.status.in_(("succeeded", "failed", "canceled")),
+                ).order_by(RunRecord.finished_at.desc(), RunRecord.run_id.desc()).limit(1)
                 ).one_or_none()
                 if run:
                     # A planned or early-failed run can have a selected model without
                     # making any supplier request. Only call evidence proves a model ran.
-                    call = session.execute(
-                        select(
-                            ProviderCallRecord.model_id,
-                            ProviderCallRecord.instance_id,
-                            ProviderCallRecord.fallback_used,
-                        )
-                        .where(ProviderCallRecord.run_id == run.run_id)
-                        .order_by(ProviderCallRecord.id.desc())
-                        .limit(1)
-                    ).one_or_none()
+                    call = session.execute(select(
+                        ProviderCallRecord.model_id, ProviderCallRecord.instance_id,
+                        ProviderCallRecord.fallback_used,
+                    ).where(ProviderCallRecord.run_id == run.run_id)
+                        .order_by(ProviderCallRecord.id.desc()).limit(1)).one_or_none()
                     latest_run = {
-                        "run_id": run.run_id,
-                        "site_id": run.site_id,
-                        "status": run.status,
+                        "run_id": run.run_id, "site_id": run.site_id, "status": run.status,
                         "finished_at": run.finished_at.isoformat(),
                         "model_id": call.model_id if call else None,
-                        "fallback_used": bool(
-                            call
-                            and (
-                                call.fallback_used or call.instance_id in candidate_instance_ids[1:]
-                            )
-                        ),
+                        "fallback_used": bool(call and (
+                            call.fallback_used or call.instance_id in candidate_instance_ids[1:]
+                        )),
                     }
             profiles.append(
                 {
@@ -1654,13 +1612,10 @@ def _build_hosted_runtime_profile_projection(
                     "description": spec.description,
                     "tasks": list(spec.tasks),
                     "availability_state": (
-                        "paused"
-                        if paused_runtime_feature(
-                            ability_name="",
-                            execution_kind=spec.execution_kind,
+                        "paused" if paused_runtime_feature(
+                            ability_name="", execution_kind=spec.execution_kind,
                             profile_id=spec.profile_id,
-                        )
-                        else "active"
+                        ) else "active"
                     ),
                     "execution_kind": (
                         profile.execution_kind if profile is not None else spec.execution_kind
@@ -1689,39 +1644,37 @@ def _build_hosted_runtime_profile_projection(
         # Same effective chain as runtime; reading never seeds or changes it.
         text_source_id = TEXT_MODEL_SOURCE_PROFILE_ID
         text_source = next(item for item in profiles if item["profile_id"] == text_source_id)
-        read_only_profiles = [
-            {
-                "profile_id": TEXT_RUNTIME_PROFILE_ID,
-                "selection_mode": "automatic",
-                "source_profile_id": text_source_id,
-                "status": text_source["status"],
-                "candidates": [
-                    {
-                        "instance_id": read_only_instance.instance_id,
-                        "provider_id": read_only_instance.provider_id,
-                        "provider_display_name": (
-                            providers_by_id[read_only_instance.provider_id].display_name
-                            if read_only_instance.provider_id in providers_by_id
-                            else read_only_instance.provider_id
-                        ),
-                        "model_id": read_only_instance.model_id,
-                        "upstream_model_id": (
-                            str(
-                                (models_by_id[read_only_instance.model_id].raw_json or {}).get(
-                                    "upstream_model_id"
-                                )
-                                or read_only_instance.model_id
+        read_only_profiles = [{
+            "profile_id": TEXT_RUNTIME_PROFILE_ID,
+            "selection_mode": "automatic",
+            "source_profile_id": text_source_id,
+            "status": text_source["status"],
+            "candidates": [
+                {
+                    "instance_id": read_only_instance.instance_id,
+                    "provider_id": read_only_instance.provider_id,
+                    "provider_display_name": (
+                        providers_by_id[read_only_instance.provider_id].display_name
+                        if read_only_instance.provider_id in providers_by_id
+                        else read_only_instance.provider_id
+                    ),
+                    "model_id": read_only_instance.model_id,
+                    "upstream_model_id": (
+                        str(
+                            (models_by_id[read_only_instance.model_id].raw_json or {}).get(
+                                "upstream_model_id"
                             )
-                            if read_only_instance.model_id in models_by_id
-                            else read_only_instance.model_id
-                        ),
-                    }
-                    for instance_id in text_source["candidate_instance_ids"]
-                    if (read_only_instance := instances_by_id.get(instance_id)) is not None
-                    and instance_id not in blocks_by_id
-                ],
-            }
-        ]
+                            or read_only_instance.model_id
+                        )
+                        if read_only_instance.model_id in models_by_id
+                        else read_only_instance.model_id
+                    ),
+                }
+                for instance_id in text_source["candidate_instance_ids"]
+                if (read_only_instance := instances_by_id.get(instance_id)) is not None
+                and instance_id not in blocks_by_id
+            ],
+        }]
 
     return {
         "contract_version": "cloud-hosted-runtime-profiles.v1",
@@ -1793,17 +1746,14 @@ def _validate_hosted_runtime_profile_payload(
             if len(instances) != len(candidate_instance_ids):
                 found_ids = {instance.instance_id for instance in instances}
                 missing = next(
-                    instance_id
-                    for instance_id in candidate_instance_ids
+                    instance_id for instance_id in candidate_instance_ids
                     if instance_id not in found_ids
                 )
                 return [], f"profile {profile_id} references unknown instance: {missing}"
 
             evidence_capability = spec.execution_kind
             verified = verified_route_instance_ids(
-                repository,
-                instances=instances,
-                capability=evidence_capability,
+                repository, instances=instances, capability=evidence_capability,
                 route_identities=route_identities,
             )
             for instance in instances:
@@ -1823,15 +1773,9 @@ def _validate_hosted_runtime_profile_payload(
                     return [], (
                         f"profile {profile_id} may only use {spec.execution_kind} instances"
                     )
-                if (
-                    evidence_capability
-                    in {
-                        "text",
-                        "vision",
-                        "image_generation",
-                    }
-                    and instance.instance_id not in verified
-                ):
+                if evidence_capability in {
+                    "text", "vision", "image_generation",
+                } and instance.instance_id not in verified:
                     return [], (
                         f"profile {profile_id} requires current verified "
                         f"{evidence_capability} evidence for instance {instance.instance_id}"
@@ -2011,8 +1955,7 @@ async def upsert_account(
 
 @admin_router.get("/accounts/creation-operations/{operation_id}")
 async def confirm_admin_account_creation(
-    request: Request,
-    operation_id: str,
+    request: Request, operation_id: str,
     primary_email: str = Query(min_length=1, max_length=320),
 ) -> Any:
     auth = await authorize_internal_request(request, require_idempotency=False)
@@ -2020,8 +1963,7 @@ async def confirm_admin_account_creation(
         return auth
     result = await run_in_threadpool(
         _get_commercial_service(request).confirm_admin_account_creation,
-        operation_id=operation_id,
-        primary_email=primary_email,
+        operation_id=operation_id, primary_email=primary_email,
         audit_context=_build_audit_context(request),
     )
     return build_envelope(status="ok", message="creation confirmation", data=result, revision="m6")
@@ -2043,12 +1985,8 @@ async def update_admin_account_operator_profile(
         )
     except CommercialServiceError as error:
         _record_service_failure(
-            request,
-            event_kind="account.operator_profile.update",
-            error=error,
-            account_id=account_id,
-            scope_kind="account",
-            scope_id=account_id,
+            request, event_kind="account.operator_profile.update", error=error,
+            account_id=account_id, scope_kind="account", scope_id=account_id,
             payload_json=_build_audit_payload(payload),
         )
         return _service_error_response(error, request=request)
@@ -2238,7 +2176,8 @@ async def activate_site(request: Request, site_id: str) -> Any:
     audit_context = _build_audit_context(request)
     try:
         result = await run_in_threadpool(
-            service.activate_site, site_id, audit_context=audit_context
+            service.activate_site,
+            site_id, audit_context=audit_context
         )
     except CommercialServiceError as error:
         _record_service_failure(
@@ -2638,7 +2577,8 @@ async def suspend_account_subscription(request: Request, account_id: str) -> Any
     audit_context = _build_audit_context(request)
     try:
         result = await run_in_threadpool(
-            service.suspend_account_subscription, account_id, audit_context=audit_context
+            service.suspend_account_subscription,
+            account_id, audit_context=audit_context
         )
     except CommercialServiceError as error:
         _record_service_failure(
@@ -2977,7 +2917,8 @@ async def cancel_account_subscription(request: Request, account_id: str) -> Any:
     audit_context = _build_audit_context(request)
     try:
         result = await run_in_threadpool(
-            service.cancel_account_subscription, account_id, audit_context=audit_context
+            service.cancel_account_subscription,
+            account_id, audit_context=audit_context
         )
     except CommercialServiceError as error:
         _record_service_failure(
@@ -3022,7 +2963,8 @@ async def inspect_usage_meter(
         return auth
     try:
         result = await run_in_threadpool(
-            _get_commercial_service(request).inspect_usage_meter, site_id, limit=limit
+            _get_commercial_service(request).inspect_usage_meter,
+            site_id, limit=limit
         )
     except CommercialServiceError as error:
         return _service_error_response(error)
@@ -3041,7 +2983,8 @@ async def list_billing_snapshots(request: Request, site_id: str) -> Any:
         return auth
     try:
         result = await run_in_threadpool(
-            _get_commercial_service(request).list_billing_snapshots, site_id
+            _get_commercial_service(request).list_billing_snapshots,
+            site_id
         )
     except CommercialServiceError as error:
         return _service_error_response(error)
@@ -3060,7 +3003,8 @@ async def reconcile_billing_snapshot(request: Request, site_id: str) -> Any:
         return auth
     try:
         result = await run_in_threadpool(
-            _get_commercial_service(request).reconcile_billing_snapshot, site_id
+            _get_commercial_service(request).reconcile_billing_snapshot,
+            site_id
         )
     except CommercialServiceError as error:
         return _service_error_response(error)
@@ -3081,7 +3025,8 @@ async def rebuild_billing_snapshot(request: Request, site_id: str) -> Any:
     audit_context = _build_audit_context(request)
     try:
         result = await run_in_threadpool(
-            service.rebuild_billing_snapshot, site_id, audit_context=audit_context
+            service.rebuild_billing_snapshot,
+            site_id, audit_context=audit_context
         )
     except CommercialServiceError as error:
         _record_service_failure(
@@ -3108,7 +3053,8 @@ async def inspect_commercial_policy(request: Request, site_id: str) -> Any:
         return auth
     try:
         result = await run_in_threadpool(
-            _get_commercial_service(request).inspect_commercial_policy, site_id
+            _get_commercial_service(request).inspect_commercial_policy,
+            site_id
         )
     except CommercialServiceError as error:
         return _service_error_response(error)
@@ -3328,7 +3274,8 @@ async def get_admin_support_request(request: Request, request_id: str) -> Any:
         return auth
     try:
         result = await run_in_threadpool(
-            _get_commercial_service(request).get_admin_support_request, request_id=request_id
+            _get_commercial_service(request).get_admin_support_request,
+            request_id=request_id
         )
     except CommercialServiceError as error:
         return _service_error_response(error, request=request)
@@ -3488,7 +3435,8 @@ async def get_admin_account(
         return auth
     try:
         result = await run_in_threadpool(
-            _get_commercial_service(request).get_admin_account, account_id
+            _get_commercial_service(request).get_admin_account,
+            account_id
         )
     except CommercialServiceError as error:
         return _service_error_response(error, request=request)
@@ -3510,7 +3458,8 @@ async def get_admin_account_quota_summary(
         return auth
     try:
         result = await run_in_threadpool(
-            _get_commercial_service(request).get_admin_account_quota_summary, account_id
+            _get_commercial_service(request).get_admin_account_quota_summary,
+            account_id
         )
     except CommercialServiceError as error:
         return _service_error_response(error, request=request)
@@ -3784,9 +3733,7 @@ async def get_admin_account_credit_adjustment(
     try:
         result = await run_in_threadpool(
             _get_commercial_service(request).get_admin_account_credit_adjustment,
-            account_id,
-            operation_id=operation_id,
-            audit_context=_build_audit_context(request),
+            account_id, operation_id=operation_id, audit_context=_build_audit_context(request),
         )
     except CommercialServiceError as error:
         return _service_error_response(error, request=request)
@@ -3862,7 +3809,8 @@ async def get_admin_account_subscription(
         return auth
     try:
         account = await run_in_threadpool(
-            _get_commercial_service(request).get_admin_account, account_id
+            _get_commercial_service(request).get_admin_account,
+            account_id
         )
     except CommercialServiceError as error:
         return _service_error_response(error, request=request)
@@ -3928,7 +3876,9 @@ async def get_admin_site(
     except CommercialServiceError as error:
         return _service_error_response(error, request=request)
     result["runtime_diagnostics"] = await run_in_threadpool(
-        RuntimeService(services.settings.database_url).get_runtime_diagnostics_summary,
+        RuntimeService(
+        services.settings.database_url
+    ).get_runtime_diagnostics_summary,
         site_id=site_id,
         recent_minutes=runtime_recent_minutes,
     )
@@ -3978,9 +3928,7 @@ async def get_admin_site(
 
 @admin_router.get("/sites/{site_id}/operations/{operation_id}")
 async def confirm_admin_site_operation(
-    request: Request,
-    site_id: str,
-    operation_id: str,
+    request: Request, site_id: str, operation_id: str,
     action: Literal["activate", "set", "clear", "reset"] = Query(),
 ) -> Any:
     auth = await authorize_internal_request(request, require_idempotency=False)
@@ -3988,9 +3936,7 @@ async def confirm_admin_site_operation(
         return auth
     result = await run_in_threadpool(
         _get_commercial_service(request).confirm_admin_site_operation,
-        site_id=site_id,
-        operation_id=operation_id,
-        action=action,
+        site_id=site_id, operation_id=operation_id, action=action,
         audit_context=_build_audit_context(request),
     )
     return build_envelope(
@@ -4073,9 +4019,7 @@ async def get_admin_plan(
 
 @admin_router.get("/plans/{plan_id}/parameter-operations/{operation_id}")
 async def confirm_admin_plan_parameters(
-    request: Request,
-    plan_id: str,
-    operation_id: str,
+    request: Request, plan_id: str, operation_id: str,
     source_revision: str = Query(min_length=1, max_length=128),
 ) -> Any:
     auth = await authorize_internal_request(request, require_idempotency=False)
@@ -4083,9 +4027,7 @@ async def confirm_admin_plan_parameters(
         return auth
     result = await run_in_threadpool(
         _get_commercial_service(request).confirm_admin_plan_parameters,
-        plan_id=plan_id,
-        operation_id=operation_id,
-        source_revision=source_revision,
+        plan_id=plan_id, operation_id=operation_id, source_revision=source_revision,
         audit_context=_build_audit_context(request),
     )
     return build_envelope(
@@ -4166,27 +4108,14 @@ async def get_admin_plugin_history(
     if auth is not None:
         return auth
     try:
-        result = await run_in_threadpool(
-            partial(
-                get_plugin_event_history,
-                get_cloud_services(request).settings.database_url,
-                window_hours=window_hours,
-                site_id=site_id,
-                plugin_slug=plugin_slug,
-                event_kind=event_kind,
-                error_code=error_code,
-                event_category=event_category,
-                unassigned_site=unassigned_site,
-                record_scope=record_scope,
-                status=status,
-                sort=sort,
-                view=view,
-                page=page,
-                page_size=page_size,
-                snapshot_at=snapshot_at,
-                snapshot_id=snapshot_id,
-            )
-        )
+        result = await run_in_threadpool(partial(
+            get_plugin_event_history, get_cloud_services(request).settings.database_url,
+            window_hours=window_hours, site_id=site_id, plugin_slug=plugin_slug,
+            event_kind=event_kind, error_code=error_code, event_category=event_category,
+            unassigned_site=unassigned_site, record_scope=record_scope, status=status, sort=sort,
+            view=view, page=page, page_size=page_size, snapshot_at=snapshot_at,
+            snapshot_id=snapshot_id,
+        ))
     except ValueError:
         return JSONResponse(status_code=422, content={"detail": "Invalid history snapshot"})
     return build_envelope(
@@ -4279,18 +4208,17 @@ async def get_admin_agent_feedback(
     )
 
 
+
 @admin_router.get("/service-settings")
 async def get_admin_service_settings(request: Request) -> Any:
     auth = await authorize_internal_request(request, require_idempotency=False)
     if auth is not None:
         return auth
     services = get_cloud_services(request)
-    result = await run_in_threadpool(
-        ServiceSettingsAdminService(
-            services.settings.database_url,
-            services.settings,
-        ).get_settings
-    )
+    result = await run_in_threadpool(ServiceSettingsAdminService(
+        services.settings.database_url,
+        services.settings,
+    ).get_settings)
     return build_envelope(
         status="ok",
         message="service settings loaded",
@@ -4359,13 +4287,10 @@ async def update_admin_portal_public_settings(
         return auth
     services = get_cloud_services(request)
     try:
-        result = await run_in_threadpool(
-            ServiceSettingsAdminService(
-                services.settings.database_url,
-                services.settings,
-            ).save_portal_public,
-            payload.model_dump(mode="json"),
-        )
+        result = await run_in_threadpool(ServiceSettingsAdminService(
+            services.settings.database_url,
+            services.settings,
+        ).save_portal_public, payload.model_dump(mode="json"))
     except ServiceSettingsAdminError as error:
         _record_service_setting_audit(
             request,
@@ -4409,13 +4334,10 @@ async def update_admin_portal_registration_settings(
         return auth
     services = get_cloud_services(request)
     try:
-        result = await run_in_threadpool(
-            ServiceSettingsAdminService(
-                services.settings.database_url,
-                services.settings,
-            ).save_portal_registration,
-            payload.model_dump(mode="json"),
-        )
+        result = await run_in_threadpool(ServiceSettingsAdminService(
+            services.settings.database_url,
+            services.settings,
+        ).save_portal_registration, payload.model_dump(mode="json"))
     except ServiceSettingsAdminError as error:
         _record_service_setting_audit(
             request,
@@ -4459,13 +4381,10 @@ async def update_admin_site_relink_policy_settings(
         return auth
     services = get_cloud_services(request)
     try:
-        result = await run_in_threadpool(
-            ServiceSettingsAdminService(
-                services.settings.database_url,
-                services.settings,
-            ).save_site_relink_policy,
-            payload.model_dump(mode="json"),
-        )
+        result = await run_in_threadpool(ServiceSettingsAdminService(
+            services.settings.database_url,
+            services.settings,
+        ).save_site_relink_policy, payload.model_dump(mode="json"))
     except ServiceSettingsAdminError as error:
         _record_service_setting_audit(
             request,
@@ -4509,13 +4428,10 @@ async def update_admin_media_recognition_policy_settings(
         return auth
     services = get_cloud_services(request)
     try:
-        result = await run_in_threadpool(
-            ServiceSettingsAdminService(
-                services.settings.database_url,
-                services.settings,
-            ).save_media_recognition_policy,
-            payload.model_dump(mode="json", exclude_none=True),
-        )
+        result = await run_in_threadpool(ServiceSettingsAdminService(
+            services.settings.database_url,
+            services.settings,
+        ).save_media_recognition_policy, payload.model_dump(mode="json", exclude_none=True))
     except ServiceSettingsAdminError as error:
         _record_service_setting_audit(
             request,
@@ -4559,13 +4475,10 @@ async def update_admin_platform_preferences_settings(
         return auth
     services = get_cloud_services(request)
     try:
-        result = await run_in_threadpool(
-            ServiceSettingsAdminService(
-                services.settings.database_url,
-                services.settings,
-            ).save_platform_preferences,
-            payload.model_dump(mode="json"),
-        )
+        result = await run_in_threadpool(ServiceSettingsAdminService(
+            services.settings.database_url,
+            services.settings,
+        ).save_platform_preferences, payload.model_dump(mode="json"))
     except ServiceSettingsAdminError as error:
         _record_service_setting_audit(
             request,
@@ -4609,13 +4522,10 @@ async def update_admin_qq_login_settings(
         return auth
     services = get_cloud_services(request)
     try:
-        result = await run_in_threadpool(
-            ServiceSettingsAdminService(
-                services.settings.database_url,
-                services.settings,
-            ).save_qq_login,
-            payload.model_dump(mode="json"),
-        )
+        result = await run_in_threadpool(ServiceSettingsAdminService(
+            services.settings.database_url,
+            services.settings,
+        ).save_qq_login, payload.model_dump(mode="json"))
     except ServiceSettingsAdminError as error:
         _record_service_setting_audit(
             request,
@@ -4655,12 +4565,10 @@ async def test_admin_qq_login_settings(request: Request) -> Any:
     if auth is not None:
         return auth
     services = get_cloud_services(request)
-    result = await run_in_threadpool(
-        ServiceSettingsAdminService(
-            services.settings.database_url,
-            services.settings,
-        ).test_qq_login
-    )
+    result = await run_in_threadpool(ServiceSettingsAdminService(
+        services.settings.database_url,
+        services.settings,
+    ).test_qq_login)
     _record_service_setting_audit(
         request,
         event_kind="service_setting.test",
@@ -4688,13 +4596,10 @@ async def update_admin_portal_email_settings(
         return auth
     services = get_cloud_services(request)
     try:
-        result = await run_in_threadpool(
-            ServiceSettingsAdminService(
-                services.settings.database_url,
-                services.settings,
-            ).save_email,
-            payload.model_dump(mode="json"),
-        )
+        result = await run_in_threadpool(ServiceSettingsAdminService(
+            services.settings.database_url,
+            services.settings,
+        ).save_email, payload.model_dump(mode="json"))
     except ServiceSettingsAdminError as error:
         _record_service_setting_audit(
             request,
@@ -4740,9 +4645,9 @@ async def test_admin_portal_email_settings(
     try:
         result = await run_in_threadpool(
             ServiceSettingsAdminService(
-                services.settings.database_url,
-                services.settings,
-            ).test_email,
+            services.settings.database_url,
+            services.settings,
+        ).test_email,
             recipient_email=payload.recipient_email,
             project_name=services.settings.project_name,
         )
@@ -4790,9 +4695,9 @@ async def preview_admin_portal_email_settings(
     services = get_cloud_services(request)
     result = await run_in_threadpool(
         ServiceSettingsAdminService(
-            services.settings.database_url,
-            services.settings,
-        ).preview_email,
+        services.settings.database_url,
+        services.settings,
+    ).preview_email,
         preview_type=payload.preview_type,
         project_name=services.settings.project_name,
         locale=payload.locale,
@@ -4817,13 +4722,10 @@ async def update_admin_alipay_payment_settings(
         return auth
     services = get_cloud_services(request)
     try:
-        result = await run_in_threadpool(
-            ServiceSettingsAdminService(
-                services.settings.database_url,
-                services.settings,
-            ).save_alipay_payment,
-            payload.model_dump(mode="json"),
-        )
+        result = await run_in_threadpool(ServiceSettingsAdminService(
+            services.settings.database_url,
+            services.settings,
+        ).save_alipay_payment, payload.model_dump(mode="json"))
     except ServiceSettingsAdminError as error:
         _record_service_setting_audit(
             request,
@@ -4864,12 +4766,10 @@ async def test_admin_alipay_payment_settings(request: Request) -> Any:
         return auth
     services = get_cloud_services(request)
     try:
-        result = await run_in_threadpool(
-            ServiceSettingsAdminService(
-                services.settings.database_url,
-                services.settings,
-            ).test_alipay_payment
-        )
+        result = await run_in_threadpool(ServiceSettingsAdminService(
+            services.settings.database_url,
+            services.settings,
+        ).test_alipay_payment)
     except ServiceSettingsAdminError as error:
         _record_service_setting_audit(
             request,
@@ -4912,21 +4812,16 @@ async def get_admin_site_knowledge_vector_profile(request: Request) -> Any:
         return auth
     services = get_cloud_services(request)
     try:
-        result = await run_in_threadpool(
-            SiteKnowledgeVectorProfileAdminService(
-                services.settings.database_url,
-                services.settings,
-            ).get_profile
-        )
+        result = await run_in_threadpool(SiteKnowledgeVectorProfileAdminService(
+            services.settings.database_url,
+            services.settings,
+        ).get_profile)
         result["delivery"] = await run_in_threadpool(delivery_profile, services.settings)
     except SiteKnowledgeVectorProfileAdminError as error:
         return JSONResponse(
             status_code=error.status_code,
             content=build_envelope(
-                status="error",
-                error_code=error.error_code,
-                message=error.message,
-                revision="m6",
+                status="error", error_code=error.error_code, message=error.message, revision="m6",
             ),
         )
     return build_envelope(
@@ -4945,40 +4840,25 @@ async def test_knowledge_credential(request: Request) -> Any:
     try:
         probe = CredentialProbe.model_validate(await request.json())
     except ValueError:
-        return JSONResponse(
-            status_code=422,
-            content=build_envelope(
-                status="error",
-                error_code="delivery.invalid",
-                message="Invalid probe request",
-                revision="m6",
-            ),
-        )
+        return JSONResponse(status_code=422, content=build_envelope(
+            status="error", error_code="delivery.invalid", message="Invalid probe request",
+            revision="m6",
+        ))
     try:
         data = await run_in_threadpool(
-            probe_credential,
-            get_cloud_services(request).settings,
-            probe,
+            probe_credential, get_cloud_services(request).settings, probe,
             _build_audit_context(request),
         )
     except (DeliveryConflict, ProviderExecutionError) as exc:
-        return JSONResponse(
-            status_code=409,
-            content=build_envelope(
-                status="error",
-                message="Probe not confirmed; check audit before retrying",
-                revision="m6",
-                error_code=exc.error_code
-                if isinstance(exc, ProviderExecutionError)
-                else "delivery.conflict",
-            ),
-        )
+        return JSONResponse(status_code=409, content=build_envelope(
+            status="error", message="Probe not confirmed; check audit before retrying",
+            revision="m6",
+            error_code=exc.error_code if isinstance(exc, ProviderExecutionError)
+            else "delivery.conflict",
+        ))
     return build_envelope(
-        status="ok" if data["ok"] else "error",
-        error_code=data["error_code"],
-        message="Probe passed" if data["ok"] else "Probe failed",
-        data=data,
-        revision="m6",
+        status="ok" if data["ok"] else "error", error_code=data["error_code"],
+        message="Probe passed" if data["ok"] else "Probe failed", data=data, revision="m6",
     )
 
 
@@ -4990,38 +4870,23 @@ async def update_wordpress_delivery(request: Request) -> Any:
     try:
         payload = DeliveryChange.model_validate(await request.json())
     except ValueError:
-        return JSONResponse(
-            status_code=422,
-            content=build_envelope(
-                status="error",
-                error_code="delivery.invalid",
-                message="Invalid delivery settings",
-                revision="m6",
-            ),
-        )
+        return JSONResponse(status_code=422, content=build_envelope(
+            status="error", error_code="delivery.invalid", message="Invalid delivery settings",
+            revision="m6",
+        ))
     try:
         data = await run_in_threadpool(
-            save_delivery,
-            get_cloud_services(request).settings,
-            payload,
+            save_delivery, get_cloud_services(request).settings, payload,
             _build_audit_context(request),
         )
     except DeliveryConflict:
-        return JSONResponse(
-            status_code=409,
-            content=build_envelope(
-                status="error",
-                error_code="delivery.conflict",
-                message="Reload delivery settings",
-                revision="m6",
-            ),
-        )
+        return JSONResponse(status_code=409, content=build_envelope(
+            status="error", error_code="delivery.conflict", message="Reload delivery settings",
+            revision="m6",
+        ))
     data["receipt"] = _build_operator_receipt(
-        event_kind="site_knowledge.delivery.save",
-        scope_kind="service_setting",
-        scope_id=DELIVERY_POLICIES[payload.kind],
-        outcome="succeeded",
-        audit_state="persisted",
+        event_kind="site_knowledge.delivery.save", scope_kind="service_setting",
+        scope_id=DELIVERY_POLICIES[payload.kind], outcome="succeeded", audit_state="persisted",
         effective_summary=(
             ("Search enabled" if payload.enabled else "Search paused")
             if payload.operation == "search"
@@ -5047,10 +4912,8 @@ async def update_admin_site_knowledge_vector_store(
         return JSONResponse(
             status_code=422,
             content=build_envelope(
-                status="error",
-                error_code="site_knowledge_vector_profile.invalid_draft",
-                message="Invalid article connection draft",
-                revision="m6",
+                status="error", error_code="site_knowledge_vector_profile.invalid_draft",
+                message="Invalid article connection draft", revision="m6",
             ),
         )
     token_present = bool(str(payload.token or "").strip())
@@ -5061,8 +4924,7 @@ async def update_admin_site_knowledge_vector_store(
     try:
         result = await run_in_threadpool(
             service.save_article_draft,
-            payload.endpoint,
-            payload.token,
+            payload.endpoint, payload.token,
         )
     except SiteKnowledgeVectorProfileAdminError as error:
         _record_site_knowledge_vector_profile_audit(
@@ -5114,12 +4976,10 @@ async def list_admin_provider_connections(request: Request) -> Any:
     if auth is not None:
         return auth
     services = get_cloud_services(request)
-    result = await run_in_threadpool(
-        ProviderConnectionAdminService(
-            services.settings.database_url,
-            services.settings,
-        ).list_connections
-    )
+    result = await run_in_threadpool(ProviderConnectionAdminService(
+        services.settings.database_url,
+        services.settings,
+    ).list_connections)
     return build_envelope(
         status="ok",
         message="provider connections loaded",
@@ -5138,14 +4998,10 @@ async def create_admin_provider_connection(
         return auth
     services = get_cloud_services(request)
     try:
-        result = await run_in_threadpool(
-            ProviderConnectionAdminService(
-                services.settings.database_url,
-                services.settings,
-            ).save_connection,
-            payload.model_dump(mode="json"),
-            operation="create",
-        )
+        result = await run_in_threadpool(ProviderConnectionAdminService(
+            services.settings.database_url,
+            services.settings,
+        ).save_connection, payload.model_dump(mode="json"), operation="create")
     except ProviderConnectionAdminError as error:
         _record_provider_connection_audit(
             request,
@@ -5206,15 +5062,11 @@ async def update_admin_provider_connection(
         return auth
     services = get_cloud_services(request)
     try:
-        result = await run_in_threadpool(
-            ProviderConnectionAdminService(
-                services.settings.database_url,
-                services.settings,
-            ).save_connection,
-            payload.model_dump(mode="json"),
-            connection_id=connection_id,
-            operation="update",
-        )
+        result = await run_in_threadpool(ProviderConnectionAdminService(
+            services.settings.database_url,
+            services.settings,
+        ).save_connection, payload.model_dump(mode="json"), connection_id=connection_id,
+            operation="update")
     except ProviderConnectionAdminError as error:
         _record_provider_connection_audit(
             request,
@@ -5310,8 +5162,7 @@ async def _write_admin_provider_price(
         )
         message = (
             "Reload the connection and verify the current model route"
-            if conflict
-            else f"Invalid CNY {kind} price"
+            if conflict else f"Invalid CNY {kind} price"
         )
         _record_provider_connection_audit(
             request,
@@ -5321,15 +5172,9 @@ async def _write_admin_provider_price(
             error_code=code,
             message=message,
         )
-        return JSONResponse(
-            status_code=status,
-            content=build_envelope(
-                status="error",
-                error_code=code,
-                message=message,
-                revision="m6",
-            ),
-        )
+        return JSONResponse(status_code=status, content=build_envelope(
+            status="error", error_code=code, message=message, revision="m6",
+        ))
     _record_provider_connection_audit(
         request,
         event_kind=f"provider_connection.{kind}_price",
@@ -5355,13 +5200,10 @@ async def preview_admin_provider_connection_catalog(
         return auth
     services = get_cloud_services(request)
     try:
-        result = await run_in_threadpool(
-            ProviderConnectionAdminService(
-                services.settings.database_url,
-                services.settings,
-            ).preview_catalog,
-            payload.model_dump(mode="json"),
-        )
+        result = await run_in_threadpool(ProviderConnectionAdminService(
+            services.settings.database_url,
+            services.settings,
+        ).preview_catalog, payload.model_dump(mode="json"))
     except ProviderConnectionAdminError as error:
         return JSONResponse(
             status_code=error.status_code,
@@ -5390,13 +5232,10 @@ async def preflight_admin_provider_connection_delete(
         return auth
     services = get_cloud_services(request)
     try:
-        result = await run_in_threadpool(
-            ProviderConnectionAdminService(
-                services.settings.database_url,
-                services.settings,
-            ).get_delete_preflight,
-            connection_id,
-        )
+        result = await run_in_threadpool(ProviderConnectionAdminService(
+            services.settings.database_url,
+            services.settings,
+        ).get_delete_preflight, connection_id)
     except ProviderConnectionAdminError as error:
         return JSONResponse(
             status_code=error.status_code,
@@ -5428,9 +5267,9 @@ async def delete_admin_provider_connection(
     try:
         result = await run_in_threadpool(
             ProviderConnectionAdminService(
-                services.settings.database_url,
-                services.settings,
-            ).delete_connection,
+            services.settings.database_url,
+            services.settings,
+        ).delete_connection,
             connection_id,
             expected_updated_at=payload.expected_updated_at,
         )
@@ -5480,9 +5319,7 @@ async def delete_admin_provider_connection(
 
 @admin_router.post("/provider-connections/{connection_id}/test")
 async def test_admin_provider_connection(
-    request: Request,
-    connection_id: str,
-    payload: ProviderConnectionTestPayload | None = None,
+    request: Request, connection_id: str, payload: ProviderConnectionTestPayload | None = None,
 ) -> Any:
     auth = await authorize_internal_request(request, require_idempotency=True)
     if auth is not None:
@@ -5490,14 +5327,10 @@ async def test_admin_provider_connection(
     services = get_cloud_services(request)
     sync_catalog = bool(payload and payload.sync_catalog)
     try:
-        result = await run_in_threadpool(
-            ProviderConnectionAdminService(
-                services.settings.database_url,
-                services.settings,
-            ).test_connection,
-            connection_id,
-            sync_catalog=sync_catalog,
-        )
+        result = await run_in_threadpool(ProviderConnectionAdminService(
+            services.settings.database_url,
+            services.settings,
+        ).test_connection, connection_id, sync_catalog=sync_catalog)
     except ProviderConnectionAdminError as error:
         _record_provider_connection_audit(
             request,
@@ -5564,9 +5397,9 @@ async def approve_admin_provider_connection_image_host(
     try:
         result = await run_in_threadpool(
             ProviderConnectionAdminService(
-                services.settings.database_url,
-                services.settings,
-            ).approve_detected_image_output_host,
+            services.settings.database_url,
+            services.settings,
+        ).approve_detected_image_output_host,
             connection_id,
             evidence_run_id=payload.evidence_run_id,
             evidence_probe_id=payload.evidence_probe_id,
@@ -5806,16 +5639,13 @@ async def probe_admin_hosted_runtime_capability(
                 ),
             )
         if instance.endpoint_variant == "image_edits" and paused_runtime_feature(
-            ability_name="",
-            profile_id=WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID,
+            ability_name="", profile_id=WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID,
         ):
             return JSONResponse(
                 status_code=409,
                 content=build_envelope(
-                    status="error",
-                    error_code="runtime.feature_paused",
-                    message="WordPress image editing is temporarily paused.",
-                    revision="m6",
+                    status="error", error_code="runtime.feature_paused",
+                    message="WordPress image editing is temporarily paused.", revision="m6",
                 ),
             )
         model = session.get(CatalogModel, instance.model_id)
@@ -5896,8 +5726,7 @@ async def probe_admin_hosted_runtime_capability(
             )
 
         fingerprint = capability_route_fingerprint(
-            capability=payload.capability,
-            instance=instance,
+            capability=payload.capability, instance=instance,
             route_identities=provider_route_identities(connections),
         )
         if not fingerprint or (
@@ -5906,8 +5735,7 @@ async def probe_admin_hosted_runtime_capability(
             return JSONResponse(
                 status_code=409,
                 content=build_envelope(
-                    status="error",
-                    error_code="runtime_profiles.capability_probe_stale",
+                    status="error", error_code="runtime_profiles.capability_probe_stale",
                     message="Check the enabled connection and refresh the model catalog first.",
                     revision="m6",
                 ),
@@ -5926,7 +5754,9 @@ async def probe_admin_hosted_runtime_capability(
                 "source": cached_evidence.source,
                 "revision": cached_evidence.revision,
                 "checked_at": (
-                    cached_evidence.checked_at.isoformat() if cached_evidence.checked_at else ""
+                    cached_evidence.checked_at.isoformat()
+                    if cached_evidence.checked_at
+                    else ""
                 ),
                 "error_code": cached_evidence.error_code,
                 "cache_hit": True,
@@ -5949,7 +5779,9 @@ async def probe_admin_hosted_runtime_capability(
             route_fingerprint=fingerprint,
             error_code="",
         )
-        cached_evidence_data["audit_event_id"] = (probe_audit or {}).get("audit_event_id")
+        cached_evidence_data["audit_event_id"] = (probe_audit or {}).get(
+            "audit_event_id"
+        )
         return build_envelope(
             status="ok",
             message="Current capability evidence reused.",
@@ -5993,8 +5825,7 @@ async def probe_admin_hosted_runtime_capability(
                     capability=payload.capability,
                     instance=current_instance,
                     route_identities=provider_route_identities(current_connections),
-                )
-                != fingerprint
+                ) != fingerprint
             ):
                 return JSONResponse(
                     status_code=409,
@@ -6070,8 +5901,7 @@ async def probe_admin_hosted_runtime_capability(
         content=build_envelope(
             status="ok" if probe_result.state == "verified" else "error",
             error_code=(
-                ""
-                if probe_result.state == "verified"
+                "" if probe_result.state == "verified"
                 else probe_result.error_code or "capability_probe.verification_failed"
             ),
             message=(
@@ -6478,9 +6308,7 @@ async def get_provider_runtime_evidence_summary(
 
 
 def _telemetry_window_error(
-    request: Request,
-    since: datetime | None,
-    until: datetime | None,
+    request: Request, since: datetime | None, until: datetime | None,
 ) -> JSONResponse | None:
     # A lone since remains a lower bound inside the legacy rolling window.
     if until is None:
@@ -6496,12 +6324,10 @@ def _telemetry_window_error(
     ):
         return JSONResponse(
             status_code=422,
-            content={
-                "detail": (
-                    "Use timezone-aware since < until <= now, max 90 days "
-                    "within the last 180 days, omit recent_minutes"
-                )
-            },
+            content={"detail": (
+                "Use timezone-aware since < until <= now, max 90 days "
+                "within the last 180 days, omit recent_minutes"
+            )},
         )
     return None
 
@@ -6522,23 +6348,19 @@ async def get_cli_resources(request: Request, dataset: ResourceDataset) -> Any:
             projection = knowledge_bindings(settings)
         elif dataset == "providers":
             projection = ProviderConnectionAdminService(
-                settings.database_url,
-                settings,
+                settings.database_url, settings,
             ).list_connections()
         else:
             projection = _build_hosted_runtime_profile_projection(
-                settings.database_url,
-                include_latest_run=False,
+                settings.database_url, include_latest_run=False,
             )
         return resource_view(dataset, projection)
 
     return JSONResponse(
         headers={"Cache-Control": "no-store"},
         content=build_envelope(
-            status="ok",
-            message="Resource configuration, not dispatch authorization",
-            data=await run_in_threadpool(read),
-            revision="m1",
+            status="ok", message="Resource configuration, not dispatch authorization",
+            data=await run_in_threadpool(read), revision="m1",
         ),
     )
 
@@ -6569,15 +6391,9 @@ async def get_diagnostic_events(
     if error is not None:
         return error
     data = await run_in_threadpool(
-        event_page,
-        get_cloud_services(request).settings.database_url,
-        dataset=dataset,
-        since=since.astimezone(UTC),
-        until=until.astimezone(UTC),
-        site_id=site_id,
-        run_id=run_id,
-        after_id=after_id,
-        limit=limit,
+        event_page, get_cloud_services(request).settings.database_url,
+        dataset=dataset, since=since.astimezone(UTC), until=until.astimezone(UTC),
+        site_id=site_id, run_id=run_id, after_id=after_id, limit=limit,
     )
     return build_envelope(
         status="ok", message="Retained diagnostic events", data=data, revision="m1"
@@ -6611,8 +6427,7 @@ async def get_runtime_telemetry_diagnostics(
             )
         history = await run_in_threadpool(
             UsageRollupService(services.settings.database_url).daily_history,
-            history_days,
-            services.settings.usage_rollup_retention_days,
+            history_days, services.settings.usage_rollup_retention_days,
         )
         return build_envelope(status="ok", message="UTC runtime days", data=history, revision="m1")
     cli = getattr(request.state, "internal_actor_kind", None) == "admin_cli_token"
@@ -6666,17 +6481,9 @@ async def get_runtime_run_evidence(
         stamp, _, key = before.partition("|")
         try:
             point = datetime.fromisoformat(stamp)
-            if (
-                not cli
-                or run_id is not None
-                or since is None
-                or until is None
-                or point.tzinfo is None
-                or not since <= point <= until
-                or not key.strip()
-                or len(key) > 191
-                or "\x00" in key
-            ):
+            if (not cli or run_id is not None or since is None or until is None
+                    or point.tzinfo is None or not since <= point <= until
+                    or not key.strip() or len(key) > 191 or "\x00" in key):
                 raise ValueError
             cursor = (point.astimezone(UTC), key)
         except (ValueError, OverflowError):

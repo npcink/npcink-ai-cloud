@@ -20,13 +20,6 @@ from app.domain.catalog.pricing import (
     read_image_price_cny,
     read_text_price_cny,
 )
-from app.domain.hosted_model_defaults import (
-    LEGACY_IMAGE_GENERATION_PROFILE_ID,
-    TEXT_MODEL_SOURCE_PROFILE_ID,
-    TEXT_RUNTIME_PROFILE_ID,
-    VISION_RUNTIME_PROFILE_ID,
-    WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
-)
 from app.domain.model_capabilities.contracts import model_supports_execution_kind
 from app.domain.model_capabilities.evidence import (
     text_dispatch_fingerprint,
@@ -44,6 +37,13 @@ from app.domain.routing.errors import (
     RoutingProfileNotFoundError,
 )
 from app.domain.routing.models import FROZEN_TEXT_ROUTES, RoutingCandidate, RoutingResolution
+from app.domain.hosted_model_defaults import (
+    LEGACY_IMAGE_GENERATION_PROFILE_ID,
+    TEXT_MODEL_SOURCE_PROFILE_ID,
+    TEXT_RUNTIME_PROFILE_ID,
+    VISION_RUNTIME_PROFILE_ID,
+    WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
+)
 from app.domain.wordpress_ai_connector.routing_profiles import (
     TEXT_MODEL_PROFILE_IDS,
     WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID,
@@ -53,9 +53,7 @@ from app.domain.wordpress_ai_connector.routing_profiles import (
 
 def frozen_text_routes_match(
     repository: CatalogRepository,
-    *,
-    policy: dict[str, object],
-    candidates: Sequence[RoutingCandidate],
+    *, policy: dict[str, object], candidates: Sequence[RoutingCandidate],
     adapters: Mapping[str, ProviderAdapter],
 ) -> bool:
     if FROZEN_TEXT_ROUTES not in policy:
@@ -65,14 +63,10 @@ def frozen_text_routes_match(
     candidate_order = [candidate.instance_id for candidate in candidates]
     evidence = policy.get("routing_explainability")
     if (
-        not isinstance(frozen, dict)
-        or not isinstance(serialized, list)
-        or not candidates
-        or len(serialized) != len(candidates)
-        or len(frozen) != len(candidates)
+        not isinstance(frozen, dict) or not isinstance(serialized, list) or not candidates
+        or len(serialized) != len(candidates) or len(frozen) != len(candidates)
         or frozen.keys() != set(candidate_order)
-        or not isinstance(evidence, dict)
-        or evidence.get("candidate_order") != candidate_order
+        or not isinstance(evidence, dict) or evidence.get("candidate_order") != candidate_order
     ):
         return False
 
@@ -84,10 +78,7 @@ def frozen_text_routes_match(
     # Freeze the quote, not the right to dispatch after evidence expires or is revoked.
     instances, models = repository.routing_catalog(candidate_order)
     verified = verified_route_instance_ids(
-        repository,
-        instances=instances,
-        capability="text",
-        route_identities=routes,
+        repository, instances=instances, capability="text", route_identities=routes,
     )
     if verified != set(candidate_order):
         return False
@@ -99,8 +90,7 @@ def frozen_text_routes_match(
             return False
         route = routes.get(instance.provider_id)
         if route is None or frozen[instance.instance_id] != text_dispatch_fingerprint(
-            instance,
-            route,
+            instance, route,
         ):
             return False
     for candidate in candidates:
@@ -112,14 +102,11 @@ def frozen_text_routes_match(
         route = routes.get(provider_id)
         base_url = sources[0].base_url.strip().rstrip("/") if route is not None else ""
         if (
-            not isinstance(expected, str)
-            or not expected
-            or route is None
+            not isinstance(expected, str) or not expected or route is None
             or not isinstance(adapter_route, ProviderRoute)
             or text_dispatch_fingerprint(candidate, adapter_route) != expected
             or not connection_can_supply_credential(sources[0])
-            or not base_url
-            or str(getattr(adapter, "base_url", "")).rstrip("/") != base_url
+            or not base_url or str(getattr(adapter, "base_url", "")).rstrip("/") != base_url
             or expected != text_dispatch_fingerprint(candidate, route)
         ):
             return False
@@ -177,13 +164,11 @@ class RoutingService:
             uses_text_model = profile_id in TEXT_MODEL_PROFILE_IDS
             uses_text_pricing = profile_uses_text_pricing(profile_id, execution_kind)
             needs_evidence = uses_text_pricing or execution_kind in {
-                "vision",
-                "image_generation",
+                "vision", "image_generation",
             }
             connections = repository.list_enabled_provider_connections()
             allowlist = proposed_allowlist or provider_model_allowlist_from_connections(
-                connections,
-                execution_provider_ids=self.execution_provider_ids,
+                connections, execution_provider_ids=self.execution_provider_ids,
             )
             text_connections = (
                 execution_connections_by_provider(connections) if uses_text_pricing else {}
@@ -228,9 +213,7 @@ class RoutingService:
                 continue
             text_price_cny = read_text_price_cny(model.raw_json) if uses_text_pricing else None
             if text_price_cny is not None and not current_text_quote(
-                text_price_cny,
-                model.revision,
-                fingerprint or "",
+                text_price_cny, model.revision, fingerprint or "",
             ):
                 text_price_cny = {}  # Invalid at admission; never reprice an existing snapshot.
             candidates.append(

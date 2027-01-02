@@ -30,6 +30,9 @@ from app.adapters.providers.base import (
 )
 from app.adapters.providers.compatibility import NormalizedProviderUsage
 from app.adapters.providers.openai import OpenAIProviderAdapter
+from app.adapters.repositories.catalog_repository import (
+    CatalogRepository,
+)
 from app.api.main import create_app
 from app.core.config import Settings
 from app.core.db import get_engine, get_session, init_schema
@@ -76,10 +79,11 @@ from app.domain.wordpress_ai_connector.contracts import (
 )
 from app.domain.wordpress_ai_connector.routing_profiles import (
     TEXT_MODEL_PROFILE_IDS,
-    TEXT_MODEL_SOURCE_PROFILE_ID,
+    TEXT_RUNTIME_PROFILE_ID,
     TEXT_RUNTIME_PROFILE_ID,
     WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
     WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID,
+    TEXT_MODEL_SOURCE_PROFILE_ID,
 )
 from app.domain.wordpress_ai_connector.runtime import WordPressOperationRuntime
 from tests.conftest import (
@@ -306,10 +310,7 @@ class WordPressAIConnectorTextProvider:
         if request.profile_id == "vision.probe":
             return ProviderExecutionResult(
                 output={"output_text": "circle" if request.run_id.endswith("_1") else "square"},
-                latency_ms=1,
-                tokens_in=1,
-                tokens_out=1,
-                cost=0,
+                latency_ms=1, tokens_in=1, tokens_out=1, cost=0,
             )
         if request.execution_kind == "vision":
             if "provider inline echo" in source_text:
@@ -414,11 +415,8 @@ class WordPressAIConnectorTextProvider:
             tokens_out=8,
             cost=0.0,
             reported_usage=NormalizedProviderUsage(
-                total_input_tokens=24,
-                output_tokens=8,
-                uncached_input_tokens=24,
-                cache_read_tokens=0,
-                cache_write_tokens=0,
+                total_input_tokens=24, output_tokens=8, uncached_input_tokens=24,
+                cache_read_tokens=0, cache_write_tokens=0,
             ),
         )
 
@@ -427,11 +425,9 @@ def _sqlite_url(tmp_path: Path) -> str:
     return f"sqlite+pysqlite:///{tmp_path / 'wp-ai-connector.sqlite3'}"
 
 
+
 def _build_client(
-    tmp_path: Path,
-    *,
-    qualify_text: bool = True,
-    database_url: str | None = None,
+    tmp_path: Path, *, qualify_text: bool = True, database_url: str | None = None,
     price_text: bool = False,
 ) -> tuple[str, TestClient, WordPressAIConnectorTextProvider]:
     database_url = database_url or _sqlite_url(tmp_path)
@@ -586,12 +582,7 @@ def _payload(input_overrides: dict[str, Any] | None = None) -> dict[str, Any]:
 
 
 def _price_image(
-    url,
-    client,
-    *,
-    price=0,
-    instance_id="openai-wp-ai-image-test",
-    budget=True,
+    url, client, *, price=0, instance_id="openai-wp-ai-image-test", budget=True,
     expected_status=200,
 ):
     with get_session(url) as session:
@@ -620,8 +611,7 @@ def _price_image(
             ).updated_at.isoformat(),
         }
     response = client.put(
-        "/internal/admin/v1/provider-connections/openai/image-price",
-        json=payload,
+        "/internal/admin/v1/provider-connections/openai/image-price", json=payload,
         headers=build_internal_headers(idempotency_key=f"price-{instance_id}-{price}"),
     )
     assert response.status_code == expected_status, response.text
@@ -747,8 +737,7 @@ def _resolve(
 
 @pytest.mark.parametrize("legacy", [None, "text.economy", "text.balanced", "text.quality"])
 def test_connector_text_does_not_depend_on_legacy_tier_bindings(
-    tmp_path: Path,
-    legacy: str | None,
+    tmp_path: Path, legacy: str | None,
 ) -> None:
     database_url, client, provider = _build_client(tmp_path, price_text=True)
     with get_session(database_url) as session:
@@ -851,8 +840,7 @@ def _get_result(
 
 
 def test_wordpress_ai_connector_runtime_executes_standard_text(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database_url, client, provider = _build_client(tmp_path, price_text=True)
 
@@ -860,8 +848,7 @@ def test_wordpress_ai_connector_runtime_executes_standard_text(
         pytest.fail("ordinary text generation must not construct the vector backend")
 
     monkeypatch.setattr(
-        "app.domain.site_knowledge.service.build_vector_backend",
-        unexpected_vector_backend,
+        "app.domain.site_knowledge.service.build_vector_backend", unexpected_vector_backend,
     )
     response = _execute(client, _payload())
 
@@ -999,22 +986,17 @@ def test_p2_text_source_contract_fails_closed_before_provider(
 
 @pytest.mark.parametrize("source", ["文" * 4200, "文" * 50000, "<p>" + "文😀" * 24996 + "文</p>"])
 def test_long_source_preserved_through_fake_provider(
-    tmp_path: Path,
-    source: str,
+    tmp_path: Path, source: str,
 ) -> None:
     # Includes markup and supplementary Unicode; no paid provider is used.
     assert len(source) in {4200, WP_AI_CONNECTOR_MAX_SOURCE_TEXT_CHARS}
     _, client, provider = _build_client(tmp_path, price_text=True)
     response = _execute(
         client,
-        _payload(
-            {
-                "request": {
-                    "source_text": source,
-                    "system_instruction": "Keep the local instruction.",
-                }
-            }
-        ),
+        _payload({"request": {
+            "source_text": source,
+            "system_instruction": "Keep the local instruction.",
+        }}),
         idempotency_key="long-source-standard-text",
     )
     assert response.status_code == 200
@@ -1203,40 +1185,30 @@ def test_standard_text_rejects_search_policy_before_dispatch(tmp_path: Path, out
     assert response.status_code == 400
     assert response.json()["error_code"] == (
         "connector_runtime.fields_forbidden"
-        if outer
-        else "wordpress_operation.text_fields_forbidden"
+        if outer else "wordpress_operation.text_fields_forbidden"
     )
     assert not provider.requests
 
 
 @pytest.mark.parametrize("site_id", ["site_alpha", "site_other"])
 def test_standard_text_uses_signed_runtime_and_fixed_profile(
-    tmp_path: Path,
-    site_id: str,
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, site_id: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def unexpected_search(*args: Any, **kwargs: Any) -> None:
         pytest.fail("Standard text must not plan a search during estimation or dispatch")
 
     monkeypatch.setattr(
-        "app.domain.runtime.service.build_automatic_web_search_plan",
-        unexpected_search,
+        "app.domain.runtime.service.build_automatic_web_search_plan", unexpected_search,
     )
     database_url, client, provider = _build_client(tmp_path, price_text=True)
-    payload = _payload(
-        {
-            "task": "text_generation",
-            "request": {
-                "source_text": "A WordPress-owned prompt with no mapped task.",
-                "system_instruction": "Use the local instruction.",
-                "max_tokens": 240,
-                "temperature": 0.1,
-            },
-        }
-    )
-    response = _execute(
-        client, {**payload, "site_id": site_id}, idempotency_key="standard-text-test"
-    )
+    payload = _payload({"task": "text_generation", "request": {
+        "source_text": "A WordPress-owned prompt with no mapped task.",
+        "system_instruction": "Use the local instruction.",
+        "max_tokens": 240,
+        "temperature": 0.1,
+    }})
+    response = _execute(client, {**payload, "site_id": site_id},
+                        idempotency_key="standard-text-test")
     if site_id != "site_alpha":
         assert response.json()["error_code"] == "auth.site_mismatch"
         assert not provider.requests
@@ -1260,17 +1232,10 @@ def test_standard_text_uses_signed_runtime_and_fixed_profile(
     assert sent["temperature"] == 0.1
     assert result["usage"] == {"tokens_in": 24, "tokens_out": 8, "total_tokens": 32}
     path = "/v1/runs/by-idempotency/standard-text-test"
-    receipt = client.get(
-        path,
-        headers=build_auth_headers(
-            "GET",
-            path,
-            site_id="site_alpha",
-            key_id=TEST_KEY_ID,
-            secret=TEST_SECRET,
-            trace_id="tracewpaiidempotency00000000001",
-        ),
-    )
+    receipt = client.get(path, headers=build_auth_headers(
+        "GET", path, site_id="site_alpha", key_id=TEST_KEY_ID, secret=TEST_SECRET,
+        trace_id="tracewpaiidempotency00000000001",
+    ))
     assert receipt.status_code == 200, receipt.json()
     assert receipt.json()["data"]["run_id"] == data["run_id"]
     assert receipt.json()["data"]["idempotency_key"] == "standard-text-test"
@@ -1316,7 +1281,8 @@ def test_connector_model_slots_bound_dispatch_and_usage(
     image = kind == "image_generation"
     database_url, client, provider = _build_client(tmp_path, price_text=not image)
     profile_id = (
-        WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID if image else TEXT_MODEL_SOURCE_PROFILE_ID
+        WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID
+        if image else TEXT_MODEL_SOURCE_PROFILE_ID
     )
     primary_id = "openai-wp-ai-image-test" if image else "openai-wp-ai-connector-test"
     backup_id = "image-backup-fixture" if image else "zz-openai-wp-ai-connector-fallback-test"
@@ -1327,9 +1293,7 @@ def test_connector_model_slots_bound_dispatch_and_usage(
         primary = session.get(CatalogInstance, primary_id)
         assert profile is not None and binding is not None and primary is not None
         profile.default_policy_json = {
-            **(profile.default_policy_json or {}),
-            "allow_fallback": enabled,
-            "max_retries": 1,
+            **(profile.default_policy_json or {}), "allow_fallback": enabled, "max_retries": 1,
             "preferred_instance_id": backup_id,  # Fixed slots outrank profile preferences.
         }
         primary.health_status = primary_health
@@ -1352,16 +1316,11 @@ def test_connector_model_slots_bound_dispatch_and_usage(
                 )
             )
             session.flush()
-            session.add(
-                CatalogInstance(
-                    instance_id=backup_id,
-                    provider_id=primary.provider_id,
-                    model_id=backup_model,
-                    endpoint_variant=primary.endpoint_variant,
-                    region=primary.region,
-                    capability_tags=primary.capability_tags,
-                )
-            )
+            session.add(CatalogInstance(
+                instance_id=backup_id, provider_id=primary.provider_id, model_id=backup_model,
+                endpoint_variant=primary.endpoint_variant, region=primary.region,
+                capability_tags=primary.capability_tags,
+            ))
             session.flush()
             session.add(
                 CatalogCapabilityEvidence(
@@ -1393,16 +1352,11 @@ def test_connector_model_slots_bound_dispatch_and_usage(
             provider.requests.append(request)
             if error_code == "bad_json":
                 return ProviderExecutionResult(
-                    output={"output_text": "not JSON"},
-                    latency_ms=1,
-                    tokens_in=4,
-                    tokens_out=2,
+                    output={"output_text": "not JSON"}, latency_ms=1, tokens_in=4, tokens_out=2,
                     cost=0.0,
                 )
             raise ProviderExecutionError(
-                error_code,
-                "synthetic failure",
-                retryable=True,
+                error_code, "synthetic failure", retryable=True,
                 usage_context={"upstream_http_status": http_status},
             )
         return real_execute(request)
@@ -1411,16 +1365,9 @@ def test_connector_model_slots_bound_dispatch_and_usage(
     request_data = {"source_text": "A fixture prompt."}
     if error_code == "bad_json":
         request_data["output_mime_type"] = "application/json"
-    payload = (
-        _image_payload()
-        if image
-        else _payload(
-            {
-                "task": "text_generation",
-                "request": request_data,
-            }
-        )
-    )
+    payload = _image_payload() if image else _payload({
+        "task": "text_generation", "request": request_data,
+    })
     payload["policy"] = {"allow_fallback": not enabled}
     planned = _resolve(client, payload, idempotency_key="connector-slot-plan")
     assert provider.requests == []
@@ -1442,14 +1389,8 @@ def test_connector_model_slots_bound_dispatch_and_usage(
         assert data["candidates"] == plan["routing_candidates"]
         assert data["selected_candidate"] == data["candidates"][0]
         for field in (
-            "retry_max",
-            "max_retries",
-            "timeout_ms",
-            "timeout_seconds",
-            "allow_fallback",
-            "connector_primary_instance_id",
-            "routing_candidates",
-            "execution_contract",
+            "retry_max", "max_retries", "timeout_ms", "timeout_seconds", "allow_fallback",
+            "connector_primary_instance_id", "routing_candidates", "execution_contract",
         ):
             expected = run.policy_json[field]
             if field == "routing_candidates":
@@ -1462,13 +1403,9 @@ def test_connector_model_slots_bound_dispatch_and_usage(
         assert plan["allow_fallback"] is True
         assert plan["connector_primary_instance_id"] == primary_id
         assert run.fallback_used is (expected_slots[-1] == 1)
-        calls = session.scalars(
-            select(ProviderCallRecord)
-            .where(
-                ProviderCallRecord.run_id == run_id,
-            )
-            .order_by(ProviderCallRecord.id)
-        ).all()
+        calls = session.scalars(select(ProviderCallRecord).where(
+            ProviderCallRecord.run_id == run_id,
+        ).order_by(ProviderCallRecord.id)).all()
         assert [(c.instance_id, c.retry_count, c.fallback_used) for c in calls] == [
             (slots[i], 0, i == 1) for i in expected_slots
         ]
@@ -1477,12 +1414,9 @@ def test_connector_model_slots_bound_dispatch_and_usage(
             assert calls[0].error_code
         else:
             assert run.status == "succeeded"
-        meter = session.scalars(
-            select(UsageMeterEvent).where(
-                UsageMeterEvent.run_id == run_id,
-                UsageMeterEvent.provider_call_id.is_not(None),
-            )
-        ).all()
+        meter = session.scalars(select(UsageMeterEvent).where(
+            UsageMeterEvent.run_id == run_id, UsageMeterEvent.provider_call_id.is_not(None),
+        )).all()
         assert {event.provider_call_id for event in meter} == {call.id for call in calls}
 
 
@@ -2799,9 +2733,7 @@ def test_wordpress_ai_connector_runtime_projects_generic_ability_json_schema(
 @pytest.mark.parametrize("retired_task", ["meta_description", "seo_headline"])
 @pytest.mark.parametrize("with_contract", [False, True])
 def test_wordpress_ai_connector_rejects_retired_meta_before_provider(
-    tmp_path: Path,
-    retired_task: str,
-    with_contract: bool,
+    tmp_path: Path, retired_task: str, with_contract: bool,
 ) -> None:
     database_url, client, provider = _build_client(tmp_path)
     payload = _payload(
@@ -3004,8 +2936,7 @@ def test_wordpress_ai_connector_runtime_rejects_timeout_above_scene_limit(
 
 @pytest.mark.parametrize("field", ["tools", "tool_calls", "function_call"])
 def test_standard_text_rejects_workspace_fields_before_dispatch(
-    tmp_path: Path,
-    field: str,
+    tmp_path: Path, field: str,
 ) -> None:
     _, client, provider = _build_client(tmp_path, price_text=True)
     payload = _payload({"request": {"source_text": "fixture", field: [{"name": "probe"}]}})
@@ -3069,9 +3000,7 @@ def test_wordpress_ai_connector_runtime_fails_closed_on_managed_profile_contract
 
 
 def _patch_runtime_profiles(
-    client: TestClient,
-    key: str,
-    profiles: list[dict[str, Any]],
+    client: TestClient, key: str, profiles: list[dict[str, Any]],
 ) -> httpx.Response:
     return client.patch(
         "/internal/admin/v1/runtime-profiles",
@@ -3093,8 +3022,7 @@ def _runtime_profile_replacement_from_projection(
         {
             "profile_id": profile["profile_id"],
             "candidate_instance_ids": (
-                []
-                if profile["profile_id"] in TEXT_MODEL_PROFILE_IDS
+                [] if profile["profile_id"] in TEXT_MODEL_PROFILE_IDS
                 and profile["profile_id"] != TEXT_MODEL_SOURCE_PROFILE_ID
                 else profile["candidate_instance_ids"]
             ),
@@ -3135,7 +3063,8 @@ def test_smart_ask_projection_uses_live_text_readiness_without_writes(
     data = response.json()["data"]
     automatic = data["read_only_profiles"][0]
     source = next(
-        item for item in data["profiles"] if item["profile_id"] == TEXT_MODEL_SOURCE_PROFILE_ID
+        item for item in data["profiles"]
+        if item["profile_id"] == TEXT_MODEL_SOURCE_PROFILE_ID
     )
     assert automatic["status"] == source["status"]
     assert automatic["status"] == ("configured" if enabled else "needs_candidates")
@@ -3200,7 +3129,9 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
         expected_candidates = list(binding.candidate_instance_ids) if binding else []
     assert data["read_only_profiles"][0]["profile_id"] == "cloud.text-runtime"
     assert data["read_only_profiles"][0]["selection_mode"] == "automatic"
-    assert data["read_only_profiles"][0]["source_profile_id"] == TEXT_MODEL_SOURCE_PROFILE_ID
+    assert (
+        data["read_only_profiles"][0]["source_profile_id"] == TEXT_MODEL_SOURCE_PROFILE_ID
+    )
     assert data["read_only_profiles"][0]["status"] == "configured"
     assert [
         candidate["instance_id"] for candidate in data["read_only_profiles"][0]["candidates"]
@@ -3234,9 +3165,7 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
     assert short_text["tasks"] == []
     assert short_text["routing_intent"] == "content.text_model_source"
     alt_text_vision = next(
-        profile
-        for profile in data["profiles"]
-        if profile["profile_id"] == VISION_RUNTIME_PROFILE_ID
+        profile for profile in data["profiles"] if profile["profile_id"] == VISION_RUNTIME_PROFILE_ID
     )
     assert alt_text_vision["execution_kind"] == "vision"
     assert alt_text_vision["routing_intent"] == "media.alt_text_vision"
@@ -3253,7 +3182,9 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
     assert image_generation["candidate_instance_ids"] == ["openai-wp-ai-image-test"]
     assert image_generation["timeout_ms"] == 90000
     image_editing = next(
-        profile for profile in data["profiles"] if profile["profile_id"] == "wp-ai.image-editing"
+        profile
+        for profile in data["profiles"]
+        if profile["profile_id"] == "wp-ai.image-editing"
     )
     assert image_editing["availability_state"] == "paused"
     assert image_editing["execution_kind"] == "image_generation"
@@ -3423,8 +3354,7 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
 
 @pytest.mark.parametrize("surface", ["routing", "admin"])
 def test_text_chain_shares_connection_reads_and_requires_exact_evidence(
-    tmp_path: Path,
-    surface: str,
+    tmp_path: Path, surface: str,
 ) -> None:
     database_url, client, provider = _build_client(tmp_path)
     profile_id = TEXT_MODEL_SOURCE_PROFILE_ID
@@ -3434,28 +3364,19 @@ def test_text_chain_shares_connection_reads_and_requires_exact_evidence(
         binding = session.get(RoutingBinding, profile_id)
         assert binding is not None
         binding.candidate_instance_ids = [primary, backup]
-        for row in session.scalars(
-            select(CatalogCapabilityEvidence).where(
-                CatalogCapabilityEvidence.capability == "text",
-                CatalogCapabilityEvidence.instance_id.in_([primary, backup]),
-            )
-        ):
+        for row in session.scalars(select(CatalogCapabilityEvidence).where(
+            CatalogCapabilityEvidence.capability == "text",
+            CatalogCapabilityEvidence.instance_id.in_([primary, backup]),
+        )):
             row.checked_at = datetime.now(UTC) - timedelta(hours=1)
             if row.instance_id == primary:
                 row.state = "failed"
         # A newer result for another route must neither qualify primary nor hide valid backup.
         for key, state in ((primary, "verified"), (backup, "failed")):
-            session.add(
-                CatalogCapabilityEvidence(
-                    instance_id=key,
-                    capability="text",
-                    state=state,
-                    route_fingerprint="other-route",
-                    source="fixture",
-                    revision="other",
-                    checked_at=datetime.now(UTC),
-                )
-            )
+            session.add(CatalogCapabilityEvidence(
+                instance_id=key, capability="text", state=state, route_fingerprint="other-route",
+                source="fixture", revision="other", checked_at=datetime.now(UTC),
+            ))
         session.commit()
 
     engine = get_engine(database_url)
@@ -3468,15 +3389,13 @@ def test_text_chain_shares_connection_reads_and_requires_exact_evidence(
     try:
         if surface == "routing":
             route = RoutingService(database_url).resolve(
-                profile_id=profile_id,
-                execution_kind="text",
+                profile_id=profile_id, execution_kind="text",
             )
             assert [item.instance_id for item in route.candidates] == [backup]
             assert route.configured_candidate_ids == (primary, backup)
         else:
             response = client.get(
-                "/internal/admin/v1/runtime-profiles",
-                headers=build_internal_headers(),
+                "/internal/admin/v1/runtime-profiles", headers=build_internal_headers(),
             )
             assert response.status_code == 200
             data = response.json()["data"]
@@ -3489,15 +3408,10 @@ def test_text_chain_shares_connection_reads_and_requires_exact_evidence(
     finally:
         event.remove(engine, "before_cursor_execute", capture)
     assert provider.requests == []
-    counts = [
-        sum(f"from {table}" in sql for sql in statements)
-        for table in (
-            "provider_connections",
-            "catalog_capability_evidence",
-            "routing_profiles",
-            "routing_bindings",
-        )
-    ]
+    counts = [sum(f"from {table}" in sql for sql in statements) for table in (
+        "provider_connections", "catalog_capability_evidence",
+        "routing_profiles", "routing_bindings",
+    )]
     assert counts == [1, 1 if surface == "routing" else 2, 1, 1]
 
 
@@ -3643,8 +3557,7 @@ def test_capability_probe_records_metadata_only_audit_event(tmp_path: Path) -> N
 
 
 def test_text_model_probe_records_text_evidence_without_changing_bindings(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database_url, client, provider = _build_client(tmp_path, qualify_text=False)
     calls = []
@@ -3661,9 +3574,7 @@ def test_text_model_probe_records_text_evidence_without_changing_bindings(
     for index in range(2):
         response = client.post(
             "/internal/admin/v1/runtime-profiles/capability-probe",
-            headers=merge_json_headers(
-                build_internal_headers(idempotency_key=f"text-model-{index}")
-            ),
+            headers=merge_json_headers(build_internal_headers(idempotency_key=f"text-model-{index}")),
             json={"capability": "text", "instance_id": "openai-wp-ai-vision-test"},
         )
         assert response.status_code == 200
@@ -3676,67 +3587,45 @@ def test_text_model_probe_records_text_evidence_without_changing_bindings(
     with get_session(database_url) as session:
         binding = session.get(RoutingBinding, "cloud.text-model-source")
         assert (binding.revision, list(binding.candidate_instance_ids)) == before
-        evidence = session.scalar(
-            select(CatalogCapabilityEvidence).where(
-                CatalogCapabilityEvidence.instance_id == "openai-wp-ai-vision-test",
-                CatalogCapabilityEvidence.capability == "text",
-            )
-        )
+        evidence = session.scalar(select(CatalogCapabilityEvidence).where(
+            CatalogCapabilityEvidence.instance_id == "openai-wp-ai-vision-test",
+            CatalogCapabilityEvidence.capability == "text",
+        ))
         assert evidence is not None
         assert evidence.state == "verified"
 
 
 def _price_first_probe(database_url, client, provider, daily_limit=1, *, feature="text"):
     row = client.get(
-        "/internal/admin/v1/runtime-profiles",
-        headers=build_internal_headers(),
+        "/internal/admin/v1/runtime-profiles", headers=build_internal_headers(),
     ).json()["data"]["available_instances"][feature][0]
     assert row["connection_id"] == "openai" and row["text_price_cny"]["status"] == "missing"
     price = client.put(
         "/internal/admin/v1/provider-connections/openai/text-price",
         headers=build_internal_headers(idempotency_key="first-price"),
         json={
-            **{
-                key: row[key]
-                for key in (
-                    "model_id",
-                    "instance_id",
-                    "endpoint_variant",
-                    "expected_model_revision",
-                    "expected_connection_updated_at",
-                )
-            },
-            "unit": row["text_price_cny"]["unit"],
-            "price_input": 2,
-            "price_output": 8,
+            **{key: row[key] for key in (
+                "model_id", "instance_id", "endpoint_variant", "expected_model_revision",
+                "expected_connection_updated_at",
+            )},
+            "unit": row["text_price_cny"]["unit"], "price_input": 2, "price_output": 8,
         },
     )
     assert price.status_code == 200, price.text
     assert not provider.requests
     with get_session(database_url) as session:
-        session.add(
-            ServiceSetting(
-                setting_id="provider_account_spend_budget",
-                setting_kind="runtime",
-                enabled=True,
-                status="ready",
-                config_json={
-                    "providers": {
-                        "openai": {
-                            "daily_cny": daily_limit,
-                            "monthly_cny": 1,
-                        }
-                    }
-                },
-            )
-        )
+        session.add(ServiceSetting(
+            setting_id="provider_account_spend_budget", setting_kind="runtime", enabled=True,
+            status="ready", config_json={"providers": {"openai": {
+                "daily_cny": daily_limit, "monthly_cny": 1,
+            }}},
+        ))
         session.commit()
 
 
 @pytest.mark.parametrize("feature", ["text", "vision"])
 def test_rebind_same_price_after_endpoint_change_requires_explicit_input(
-    tmp_path: Path,
-    feature: str,
+    tmp_path: Path, feature: str,
 ) -> None:
     url, client, provider = _build_client(tmp_path, qualify_text=False)
     _price_first_probe(url, client, provider, feature=feature)
@@ -3744,8 +3633,7 @@ def test_rebind_same_price_after_endpoint_change_requires_explicit_input(
         session.get_one(ProviderConnection, "openai").base_url = "https://changed.test/v1"
         session.commit()
     row = client.get(
-        "/internal/admin/v1/runtime-profiles",
-        headers=build_internal_headers(),
+        "/internal/admin/v1/runtime-profiles", headers=build_internal_headers(),
     ).json()["data"]["available_instances"][feature][0]
     view = row["text_price_cny"]
     assert view["status"] == "invalid" and view["is_free"] is None
@@ -3754,19 +3642,11 @@ def test_rebind_same_price_after_endpoint_change_requires_explicit_input(
         "/internal/admin/v1/provider-connections/openai/text-price",
         headers=build_internal_headers(idempotency_key="rebind-price"),
         json={
-            **{
-                key: row[key]
-                for key in (
-                    "model_id",
-                    "instance_id",
-                    "endpoint_variant",
-                    "expected_model_revision",
-                    "expected_connection_updated_at",
-                )
-            },
-            "unit": view["unit"],
-            "price_input": 2,
-            "price_output": 8,
+            **{key: row[key] for key in (
+                "model_id", "instance_id", "endpoint_variant", "expected_model_revision",
+                "expected_connection_updated_at",
+            )},
+            "unit": view["unit"], "price_input": 2, "price_output": 8,
         },
     )
     assert response.status_code == 200 and not provider.requests
@@ -3774,16 +3654,10 @@ def test_rebind_same_price_after_endpoint_change_requires_explicit_input(
 
 
 @pytest.mark.parametrize(
-    "fault",
-    [
-        "missing-price",
-        "wrong-model",
-        "missing-model",
-        "missing-usage",
-        "timeout",
-        "length",
+    "fault", [
+        "missing-price", "wrong-model", "missing-model", "missing-usage", "timeout", "length",
         "tool_calls",
-    ],
+    ]
 )
 def test_probe_does_not_release_unknown_cost_or_accept_wrong_results(
     tmp_path: Path,
@@ -3806,20 +3680,11 @@ def test_probe_does_not_release_unknown_cost_or_accept_wrong_results(
         if fault == "timeout":
             raise ProviderExecutionError("provider.timeout", "timeout")
         return ProviderExecutionResult(
-            output={
-                "output_text": "ready",
-                "reported_model_id": (
-                    None
-                    if fault == "missing-model"
-                    else "other"
-                    if fault == "wrong-model"
-                    else request.model_id
-                ),
-            },
-            latency_ms=1,
-            tokens_in=7,
-            tokens_out=4,
-            cost=0,
+            output={"output_text": "ready", "reported_model_id": (
+                None if fault == "missing-model" else
+                "other" if fault == "wrong-model" else request.model_id
+            )},
+            latency_ms=1, tokens_in=7, tokens_out=4, cost=0,
             finish_reason=fault if fault in {"length", "tool_calls"} else "stop",
         )
 
@@ -3848,9 +3713,7 @@ def test_probe_does_not_release_unknown_cost_or_accept_wrong_results(
 
 @pytest.mark.parametrize("daily_limit", [0.0042, 1.0], ids=["stops-mid-probe", "passes-and-caches"])
 def test_text_model_probe_budgets_each_dispatched_request(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    daily_limit: float,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, daily_limit: float,
 ) -> None:
     database_url, client, provider = _build_client(tmp_path, qualify_text=False)
     _price_first_probe(database_url, client, provider, daily_limit)
@@ -3858,13 +3721,9 @@ def test_text_model_probe_budgets_each_dispatched_request(
 
     def execute(request: ProviderExecutionRequest) -> ProviderExecutionResult:
         with get_session(database_url) as session:
-            claims = list(
-                session.scalars(
-                    select(ProviderBudgetClaim).where(
-                        ProviderBudgetClaim.run_id == request.run_id,
-                    )
-                )
-            )
+            claims = list(session.scalars(select(ProviderBudgetClaim).where(
+                ProviderBudgetClaim.run_id == request.run_id,
+            )))
             assert {claim.period_kind for claim in claims} == {"day", "month"}
             assert {(claim.account_id, claim.provider_id, claim.status) for claim in claims} == {
                 (None, "openai", "claimed"),
@@ -3873,16 +3732,10 @@ def test_text_model_probe_budgets_each_dispatched_request(
         sent.append(request)
         return ProviderExecutionResult(
             output={"output_text": output, "reported_model_id": request.model_id},
-            latency_ms=1,
-            tokens_in=7,
-            tokens_out=4,
-            cost=0,
+            latency_ms=1, tokens_in=7, tokens_out=4, cost=0,
             reported_usage=NormalizedProviderUsage(
-                total_input_tokens=7,
-                output_tokens=4,
-                uncached_input_tokens=7,
-                cache_read_tokens=0,
-                cache_write_tokens=0,
+                total_input_tokens=7, output_tokens=4, uncached_input_tokens=7,
+                cache_read_tokens=0, cache_write_tokens=0,
             ),
         )
 
@@ -3927,14 +3780,10 @@ def test_text_and_vision_use_independent_candidate_sources(tmp_path: Path) -> No
     source = TEXT_MODEL_SOURCE_PROFILE_ID
     text_instance = "openai-wp-ai-connector-test"
     vision_instance = "openai-wp-ai-vision-test"
-    response = _patch_runtime_profiles(
-        client,
-        "independent-runtime-sources",
-        [
-            {"profile_id": source, "candidate_instance_ids": [text_instance]},
-            {"profile_id": VISION_RUNTIME_PROFILE_ID, "candidate_instance_ids": [vision_instance]},
-        ],
-    )
+    response = _patch_runtime_profiles(client, "independent-runtime-sources", [
+        {"profile_id": source, "candidate_instance_ids": [text_instance]},
+        {"profile_id": VISION_RUNTIME_PROFILE_ID, "candidate_instance_ids": [vision_instance]},
+    ])
     assert response.status_code == 200, response.text
     assert not provider.requests
 
@@ -3952,18 +3801,14 @@ def test_text_and_vision_use_independent_candidate_sources(tmp_path: Path) -> No
 
 @pytest.mark.parametrize("error_code", ["provider.invalid_request", None])
 def test_failed_capability_probe_returns_valid_error_envelope(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    error_code: str | None,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error_code: str | None,
 ) -> None:
     database_url, client, provider = _build_client(tmp_path)
     with get_session(database_url) as session:
-        evidence = session.scalar(
-            select(CatalogCapabilityEvidence).where(
-                CatalogCapabilityEvidence.instance_id == "openai-wp-ai-image-test",
-                CatalogCapabilityEvidence.capability == "image_generation",
-            )
-        )
+        evidence = session.scalar(select(CatalogCapabilityEvidence).where(
+            CatalogCapabilityEvidence.instance_id == "openai-wp-ai-image-test",
+            CatalogCapabilityEvidence.capability == "image_generation",
+        ))
         assert evidence is not None
         evidence.checked_at = datetime.now(UTC) - timedelta(days=31)
         session.commit()
@@ -3989,20 +3834,17 @@ def test_failed_capability_probe_returns_valid_error_envelope(
     assert len(calls) == 1
     assert provider.requests == []
     with get_session(database_url) as session:
-        evidence = session.scalar(
-            select(CatalogCapabilityEvidence).where(
-                CatalogCapabilityEvidence.instance_id == "openai-wp-ai-image-test",
-                CatalogCapabilityEvidence.capability == "image_generation",
-            )
-        )
+        evidence = session.scalar(select(CatalogCapabilityEvidence).where(
+            CatalogCapabilityEvidence.instance_id == "openai-wp-ai-image-test",
+            CatalogCapabilityEvidence.capability == "image_generation",
+        ))
         assert evidence is not None
         assert evidence.state == "verification_failed"
         assert evidence.error_code == error_code
 
 
 def test_runtime_image_probe_requires_exact_host_approval_before_fetch_and_retry(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database_url, client, provider = _build_client(tmp_path)
     instance_id = "openai-wp-ai-image-test"
@@ -4013,11 +3855,9 @@ def test_runtime_image_probe_requires_exact_host_approval_before_fetch_and_retry
         connection = session.get(ProviderConnection, "openai")
         assert connection is not None
         connection.config_json = {**connection.config_json, "image_response_format": ""}
-        evidence = session.scalar(
-            select(CatalogCapabilityEvidence).where(
-                CatalogCapabilityEvidence.instance_id == instance_id,
-            )
-        )
+        evidence = session.scalar(select(CatalogCapabilityEvidence).where(
+            CatalogCapabilityEvidence.instance_id == instance_id,
+        ))
         assert evidence is not None
         session.delete(evidence)
         session.commit()
@@ -4034,19 +3874,11 @@ def test_runtime_image_probe_requires_exact_host_approval_before_fetch_and_retry
         assert request.input_payload == {"prompt": "A simple solid blue square.", "n": 1}
         _assert_image_probe_claims(database_url, request.run_id, "claimed", None)
         return ProviderExecutionResult(
-            output={"model_id": request.model_id},
-            latency_ms=1,
-            tokens_in=0,
-            tokens_out=0,
-            cost=0,
+            output={"model_id": request.model_id}, latency_ms=1, tokens_in=0, tokens_out=0, cost=0,
             image_model_evidence=None if invalid_image else "reported",
-            media_candidates=(
-                ProviderMediaCandidate(
-                    index=1,
-                    source_url=source_url,
-                    image_output_hosts=provider.image_output_hosts,
-                ),
-            ),
+            media_candidates=(ProviderMediaCandidate(
+                index=1, source_url=source_url, image_output_hosts=provider.image_output_hosts,
+            ),),
         )
 
     def fetch(url: str, *, allowed_hosts: tuple[str, ...], **kwargs: Any) -> ProviderFetchedImage:
@@ -4062,33 +3894,24 @@ def test_runtime_image_probe_requires_exact_host_approval_before_fetch_and_retry
     monkeypatch.setattr("app.domain.model_capabilities.probes.fetch_provider_image_url", fetch)
 
     def probe(key: str):
-        return client.post(
-            probe_path,
-            headers=build_internal_headers(idempotency_key=key),
-            json={
-                "capability": "image_generation",
-                "instance_id": instance_id,
-            },
-        )
+        return client.post(probe_path, headers=build_internal_headers(idempotency_key=key), json={
+            "capability": "image_generation", "instance_id": instance_id,
+        })
 
     pending = probe("image-probe-pending")
     assert pending.status_code == 409, pending.text
     assert "private-fixture" not in pending.text
     repair = pending.json()["data"]["image_host_repair"]
     assert repair == {
-        "status": "pending",
-        "instance_id": instance_id,
-        "connection_id": "openai",
-        "detected_host": host,
-        "probe_id": repair["probe_id"],
+        "status": "pending", "instance_id": instance_id, "connection_id": "openai",
+        "detected_host": host, "probe_id": repair["probe_id"],
     }
     assert pending.json()["data"]["routing_eligible"] is False
     assert fetched == []
 
     def projected_repair():
         response = client.get(
-            "/internal/admin/v1/runtime-profiles",
-            headers=build_internal_headers(),
+            "/internal/admin/v1/runtime-profiles", headers=build_internal_headers(),
         )
         instances = response.json()["data"]["available_instances"]["image_generation"]
         selected = next(item for item in instances if item["instance_id"] == instance_id)
@@ -4135,20 +3958,14 @@ def test_runtime_image_probe_requires_exact_host_approval_before_fetch_and_retry
     _assert_image_probe_claims(database_url, requests[2].run_id, "reconciled", 0.125)
 
 
-@pytest.mark.parametrize(
-    ("profile_id", "endpoint_variant", "compatible"),
-    [
-        ("wp-ai.image-editing", "image_generations", False),
-        ("wp-ai.image-editing", "image_edits", True),
-        ("wp-ai.image-generation", "image_edits", False),
-        ("wp-ai.image-generation", "image_generations", True),
-    ],
-)
+@pytest.mark.parametrize(("profile_id", "endpoint_variant", "compatible"), [
+    ("wp-ai.image-editing", "image_generations", False),
+    ("wp-ai.image-editing", "image_edits", True),
+    ("wp-ai.image-generation", "image_edits", False),
+    ("wp-ai.image-generation", "image_generations", True),
+])
 def test_image_profile_projection_and_save_require_compatible_endpoint(
-    tmp_path: Path,
-    profile_id: str,
-    endpoint_variant: str,
-    compatible: bool,
+    tmp_path: Path, profile_id: str, endpoint_variant: str, compatible: bool,
 ) -> None:
     database_url, client, provider = _build_client(tmp_path)
     instance_id = "openai-wp-ai-image-test"
@@ -4156,12 +3973,10 @@ def test_image_profile_projection_and_save_require_compatible_endpoint(
         instance = session.get(CatalogInstance, instance_id)
         assert instance is not None
         instance.endpoint_variant = endpoint_variant
-        evidence = session.scalar(
-            select(CatalogCapabilityEvidence).where(
-                CatalogCapabilityEvidence.instance_id == instance_id,
-                CatalogCapabilityEvidence.capability == "image_generation",
-            )
-        )
+        evidence = session.scalar(select(CatalogCapabilityEvidence).where(
+            CatalogCapabilityEvidence.instance_id == instance_id,
+            CatalogCapabilityEvidence.capability == "image_generation",
+        ))
         assert evidence is not None
         evidence.route_fingerprint = image_generation_probe_fingerprint(
             provider_connection_id=provider.connection_route.identity_for(
@@ -4176,8 +3991,7 @@ def test_image_profile_projection_and_save_require_compatible_endpoint(
         session.commit()
 
     projection = client.get(
-        "/internal/admin/v1/runtime-profiles",
-        headers=build_internal_headers(),
+        "/internal/admin/v1/runtime-profiles", headers=build_internal_headers(),
     ).json()["data"]
     profile = next(item for item in projection["profiles"] if item["profile_id"] == profile_id)
     assert profile["candidate_instance_ids"] == ([instance_id] if compatible else [])
@@ -4228,18 +4042,11 @@ def test_probe_requires_exact_adapter_before_dispatch(tmp_path: Path, capability
     if fault == "duplicate":
         with get_session(url) as session:
             row = session.get_one(ProviderConnection, "openai")
-            session.add(
-                ProviderConnection(
-                    connection_id="other",
-                    provider_type=row.provider_type,
-                    config_json=row.config_json,
-                    source_role=row.source_role,
-                    display_name="duplicate",
-                    enabled=True,
-                    base_url=row.base_url,
-                    status="ready",
-                )
-            )
+            session.add(ProviderConnection(
+                connection_id="other", provider_type=row.provider_type, config_json=row.config_json,
+                source_role=row.source_role, display_name="duplicate", enabled=True,
+                base_url=row.base_url, status="ready",
+            ))
             session.commit()
     else:
         setattr(provider, fault, "other")
@@ -4255,25 +4062,18 @@ def test_probe_requires_exact_adapter_before_dispatch(tmp_path: Path, capability
 
 
 def test_aliased_connection_probe_and_runtime_share_route_identity(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database_url, client, provider = _build_client(tmp_path)
     with get_session(database_url) as session:
         connection = session.get(ProviderConnection, "openai")
         assert connection is not None
         connection.connection_id = "openai_local"
-        session.add(
-            ProviderConnection(
-                connection_id="aaa_diagnostic",
-                provider_type=connection.provider_type,
-                config_json=connection.config_json,
-                source_role="diagnostic_source",
-                display_name="Diagnostic",
-                enabled=True,
-                base_url="https://diagnostic.invalid",
-            )
-        )
+        session.add(ProviderConnection(
+            connection_id="aaa_diagnostic", provider_type=connection.provider_type,
+            config_json=connection.config_json, source_role="diagnostic_source",
+            display_name="Diagnostic", enabled=True, base_url="https://diagnostic.invalid",
+        ))
         session.commit()
 
     provider.provider_connection_id = "openai_local"
@@ -4304,33 +4104,23 @@ def test_aliased_connection_probe_and_runtime_share_route_identity(
     seed_verified_text_model_evidence(database_url, capability="vision")
     assert first["cache_hit"] is False
     assert len(calls) == 1
-    assert (
-        routing.resolve(
-            profile_id=VISION_RUNTIME_PROFILE_ID, execution_kind="vision"
-        ).selected_candidate.instance_id
-        == "openai-wp-ai-vision-test"
-    )
+    assert routing.resolve(
+        profile_id=VISION_RUNTIME_PROFILE_ID, execution_kind="vision"
+    ).selected_candidate.instance_id == "openai-wp-ai-vision-test"
     # Catalog facts and a sibling's protocol do not change this model's request.
     with get_session(database_url) as session:
         connection = session.get(ProviderConnection, "openai_local")
         assert connection is not None
-        connection.config_json = {
-            **connection.config_json,
-            "model_metadata_overrides": {
-                "gpt-wp-ai-connector-test": {
-                    "source": "operator",
-                    "revision": "rates-v2",
-                    "price_input": 0.15,
-                    "endpoint_variant": "responses",
-                },
-                "gpt-wp-ai-connector-fallback-test": {
-                    "source": "operator",
-                    "revision": "v2",
-                    "price_output": 0.5,
-                    "endpoint_variant": "chat_completions",
-                },
+        connection.config_json = {**connection.config_json, "model_metadata_overrides": {
+            "gpt-wp-ai-connector-test": {
+                "source": "operator", "revision": "rates-v2", "price_input": 0.15,
+                "endpoint_variant": "responses",
             },
-        }
+            "gpt-wp-ai-connector-fallback-test": {
+                "source": "operator", "revision": "v2", "price_output": 0.5,
+                "endpoint_variant": "chat_completions",
+            },
+        }}
         session.commit()
     bind_fixture_provider_route(database_url, provider, connection_id="openai_local")
     assert routing.resolve(profile_id=VISION_RUNTIME_PROFILE_ID, execution_kind="vision").candidates
@@ -4341,13 +4131,13 @@ def test_aliased_connection_probe_and_runtime_share_route_identity(
         "/internal/admin/v1/runtime-profiles", headers=build_internal_headers()
     ).json()["data"]
     instance = next(
-        item
-        for item in projection["available_instances"]["text"]
+        item for item in projection["available_instances"]["text"]
         if item["instance_id"] == "openai-wp-ai-connector-test"
     )
     assert instance["capability_evidence"].get("text")["state"] == "verified"
     profile = next(
-        p for p in projection["profiles"] if p["profile_id"] == TEXT_MODEL_SOURCE_PROFILE_ID
+        p for p in projection["profiles"]
+        if p["profile_id"] == TEXT_MODEL_SOURCE_PROFILE_ID
     )
     payload = _runtime_profile_replacement_from_projection([profile])
     response = _patch_runtime_profiles(client, "aliased-save", payload)
@@ -4364,8 +4154,7 @@ def test_aliased_connection_probe_and_runtime_share_route_identity(
         "/internal/admin/v1/runtime-profiles", headers=build_internal_headers()
     ).json()["data"]
     instance = next(
-        item
-        for item in changed["available_instances"]["text"]
+        item for item in changed["available_instances"]["text"]
         if item["instance_id"] == "openai-wp-ai-connector-test"
     )
     assert instance["capability_evidence"].get("text") is None
@@ -4383,20 +4172,14 @@ def test_text_protocol_change_blocks_stale_catalog_before_probe(tmp_path: Path) 
     with get_session(database_url) as session:
         connection = session.get(ProviderConnection, "openai")
         assert connection is not None
-        connection.config_json = {
-            **connection.config_json,
-            "model_metadata_overrides": {
-                "gpt-wp-ai-connector-test": {
-                    "source": "operator",
-                    "revision": "v2",
-                    "endpoint_variant": "chat_completions",
-                },
+        connection.config_json = {**connection.config_json, "model_metadata_overrides": {
+            "gpt-wp-ai-connector-test": {
+                "source": "operator", "revision": "v2", "endpoint_variant": "chat_completions",
             },
-        }
+        }}
         session.commit()
     decision = RoutingService(database_url).resolve(
-        profile_id=TEXT_RUNTIME_PROFILE_ID,
-        execution_kind="text",
+        profile_id=TEXT_RUNTIME_PROFILE_ID, execution_kind="text",
     )
     assert [c.instance_id for c in decision.candidates] == [
         "zz-openai-wp-ai-connector-fallback-test",
@@ -4405,8 +4188,7 @@ def test_text_protocol_change_blocks_stale_catalog_before_probe(tmp_path: Path) 
         "/internal/admin/v1/runtime-profiles", headers=build_internal_headers()
     ).json()["data"]
     instance = next(
-        item
-        for item in projection["available_instances"]["text"]
+        item for item in projection["available_instances"]["text"]
         if item["instance_id"] == "openai-wp-ai-connector-test"
     )
     assert instance["capability_evidence"].get("text") is None
@@ -4420,8 +4202,7 @@ def test_text_protocol_change_blocks_stale_catalog_before_probe(tmp_path: Path) 
 
 
 def test_text_protocol_change_during_probe_discards_result(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database_url, client, _ = _build_client(tmp_path, qualify_text=False)
 
@@ -4429,16 +4210,11 @@ def test_text_protocol_change_during_probe_discards_result(
         with get_session(database_url) as session:
             connection = session.get(ProviderConnection, "openai")
             assert connection is not None
-            connection.config_json = {
-                **connection.config_json,
-                "model_metadata_overrides": {
-                    kwargs["model_id"]: {
-                        "source": "operator",
-                        "revision": "v2",
-                        "endpoint_variant": "chat_completions",
-                    },
+            connection.config_json = {**connection.config_json, "model_metadata_overrides": {
+                kwargs["model_id"]: {
+                    "source": "operator", "revision": "v2", "endpoint_variant": "chat_completions",
                 },
-            }
+            }}
             session.commit()
         return CapabilityProbeResult(state="verified")
 
@@ -4451,14 +4227,9 @@ def test_text_protocol_change_during_probe_discards_result(
     assert response.status_code == 409
     assert response.json()["error_code"] == "runtime_profiles.capability_probe_stale"
     with get_session(database_url) as session:
-        assert (
-            session.scalar(
-                select(CatalogCapabilityEvidence).where(
-                    CatalogCapabilityEvidence.capability == "text",
-                )
-            )
-            is None
-        )
+        assert session.scalar(select(CatalogCapabilityEvidence).where(
+            CatalogCapabilityEvidence.capability == "text",
+        )) is None
 
 
 def test_capability_probe_summary_aggregates_metadata_only_events(tmp_path: Path) -> None:
@@ -4817,9 +4588,7 @@ def test_admin_runtime_profiles_matches_routing_readiness_for_projection_and_put
 
     profiles_by_id = {profile["profile_id"]: profile for profile in data["profiles"]}
     assert profiles_by_id[TEXT_MODEL_SOURCE_PROFILE_ID]["candidate_instance_ids"] == []
-    assert profiles_by_id[VISION_RUNTIME_PROFILE_ID]["candidate_instance_ids"] == [
-        "openai-wp-ai-vision-test"
-    ]
+    assert profiles_by_id[VISION_RUNTIME_PROFILE_ID]["candidate_instance_ids"] == ["openai-wp-ai-vision-test"]
     assert profiles_by_id[WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID][
         "candidate_instance_ids"
     ] == ["openai-wp-ai-image-test"]
@@ -4879,18 +4648,11 @@ def test_admin_runtime_profiles_matches_routing_readiness_for_projection_and_put
         assert "may only use routing-eligible" in payload["message"]
 
 
-@pytest.mark.parametrize(
-    "block_reason",
-    [
-        "unhealthy",
-        "not_in_runtime_catalog",
-        "not_enabled_for_execution",
-        "incompatible_use",
-    ],
-)
+@pytest.mark.parametrize("block_reason", [
+    "unhealthy", "not_in_runtime_catalog", "not_enabled_for_execution", "incompatible_use",
+])
 def test_admin_runtime_profiles_displays_but_rejects_resaving_blocked_text_slot(
-    tmp_path: Path,
-    block_reason: str,
+    tmp_path: Path, block_reason: str,
 ) -> None:
     database_url, client, _ = _build_client(tmp_path)
     profile_id = TEXT_MODEL_SOURCE_PROFILE_ID
@@ -4941,20 +4703,11 @@ def test_admin_runtime_profiles_displays_but_rejects_resaving_blocked_text_slot(
         )
 
     def patch(candidate_ids, key):
-        return _patch_runtime_profiles(
-            client,
-            key,
-            [
-                {
-                    "profile_id": profile_id,
-                    "candidate_instance_ids": candidate_ids,
-                    "timeout_ms": 45000,
-                    "allow_fallback": True,
-                    "max_retries": 0,
-                    "note": "Changed note only",
-                }
-            ],
-        )
+        return _patch_runtime_profiles(client, key, [{
+            "profile_id": profile_id, "candidate_instance_ids": candidate_ids,
+            "timeout_ms": 45000, "allow_fallback": True, "max_retries": 0,
+            "note": "Changed note only",
+        }])
 
     response = patch([primary_id, fallback_id], "retain-blocked-slot")
     assert response.status_code == 400, response.json()
@@ -4976,25 +4729,18 @@ def test_admin_runtime_profiles_distinguishes_health_from_recovery_evidence(tmp_
 
     def add_snapshot(reason: str, measured_at: datetime) -> None:
         with get_session(database_url) as session:
-            session.add(
-                HealthSnapshot(
-                    provider_id="openai",
-                    instance_id=instance_id,
-                    status="healthy",
-                    reason=reason,
-                    measured_at=measured_at,
-                )
-            )
+            session.add(HealthSnapshot(
+                provider_id="openai", instance_id=instance_id,
+                status="healthy", reason=reason, measured_at=measured_at,
+            ))
             session.commit()
 
     def read_instance():
         projection = client.get(
-            "/internal/admin/v1/runtime-profiles",
-            headers=build_internal_headers(),
+            "/internal/admin/v1/runtime-profiles", headers=build_internal_headers(),
         ).json()["data"]
         return next(
-            row
-            for row in projection["available_instances"]["text"]
+            row for row in projection["available_instances"]["text"]
             if row["instance_id"] == instance_id
         )
 
@@ -5096,27 +4842,17 @@ def test_admin_runtime_profiles_requires_enabled_provider_model(
 
 
 def test_single_text_primary_survives_refresh_and_fails_without_fallback(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database_url, client, provider = _build_client(tmp_path)
     source = TEXT_MODEL_SOURCE_PROFILE_ID
     primary = "openai-wp-ai-connector-test"
     backup = "zz-openai-wp-ai-connector-fallback-test"
     for key, ids in (("dual-slot", [primary, backup]), ("single-primary", [primary])):
-        saved = _patch_runtime_profiles(
-            client,
-            key,
-            [
-                {
-                    "profile_id": source,
-                    "candidate_instance_ids": ids,
-                    "allow_fallback": len(ids) == 2,
-                    "max_retries": 0,
-                    "timeout_ms": 45000,
-                }
-            ],
-        )
+        saved = _patch_runtime_profiles(client, key, [{
+            "profile_id": source, "candidate_instance_ids": ids,
+            "allow_fallback": len(ids) == 2, "max_retries": 0, "timeout_ms": 45000,
+        }])
         assert saved.status_code == 200, saved.text
 
     CatalogService(database_url, providers={"openai": provider}).refresh_catalog()
@@ -5135,9 +4871,7 @@ def test_single_text_primary_survives_refresh_and_fails_without_fallback(
     def unavailable(request: ProviderExecutionRequest) -> ProviderExecutionResult:
         provider.requests.append(request)
         raise ProviderExecutionError(
-            "provider.upstream_unavailable",
-            "busy",
-            retryable=True,
+            "provider.upstream_unavailable", "busy", retryable=True,
             usage_context={"upstream_http_status": 503},
         )
 
@@ -5145,16 +4879,14 @@ def test_single_text_primary_survives_refresh_and_fails_without_fallback(
     payload = _payload()
     payload["policy"]["allow_fallback"] = True
     result = _execute(client, payload, idempotency_key="single-primary-503").json()["data"]
-    (request,) = provider.requests
+    request, = provider.requests
     assert request.instance_id == primary and request.retry_count == 0
     with get_session(database_url) as session:
         run = session.get(RunRecord, result["run_id"])
         assert run is not None and run.status == "failed" and not run.fallback_used
-        call = session.scalars(
-            select(ProviderCallRecord).where(
-                ProviderCallRecord.run_id == run.run_id,
-            )
-        ).one()
+        call = session.scalars(select(ProviderCallRecord).where(
+            ProviderCallRecord.run_id == run.run_id,
+        )).one()
         assert call.instance_id == primary and call.retry_count == 0
         assert call.error_code == "provider.upstream_unavailable"
 
@@ -5171,7 +4903,9 @@ def test_admin_runtime_profile_patch_preserves_unrelated_failed_media(tmp_path: 
         "/internal/admin/v1/runtime-profiles", headers=build_internal_headers()
     ).json()["data"]
     profiles = _runtime_profile_replacement_from_projection(before["profiles"])
-    selected = next(item for item in profiles if item["profile_id"] == TEXT_RUNTIME_PROFILE_ID)
+    selected = next(
+        item for item in profiles if item["profile_id"] == TEXT_RUNTIME_PROFILE_ID
+    )
     selected["note"] = "text change only"
     selected["max_retries"] = 0
     response = _patch_runtime_profiles(client, "isolated-text-patch", [selected])
@@ -5191,7 +4925,9 @@ def test_admin_runtime_profile_patch_preserves_unrelated_failed_media(tmp_path: 
         if profile["profile_id"] != TEXT_RUNTIME_PROFILE_ID:
             assert current == profile
     assert (
-        next(item for item in after if item["profile_id"] == TEXT_RUNTIME_PROFILE_ID)["note"]
+        next(item for item in after if item["profile_id"] == TEXT_RUNTIME_PROFILE_ID)[
+            "note"
+        ]
         == "text change only"
     )
 
@@ -5210,11 +4946,9 @@ def test_text_only_evidence_allows_text_but_blocks_vision(
     short_text["candidate_instance_ids"] = ["openai-wp-ai-vision-test"]
     # Saving a text slot never grants it image access.
     with get_session(database_url) as session:
-        for evidence in session.scalars(
-            select(CatalogCapabilityEvidence).where(
-                CatalogCapabilityEvidence.capability == "vision"
-            )
-        ):
+        for evidence in session.scalars(select(CatalogCapabilityEvidence).where(
+            CatalogCapabilityEvidence.capability == "vision"
+        )):
             session.delete(evidence)
         session.commit()
     response = _patch_runtime_profiles(client, "vision-model-text-use", [short_text])
@@ -5232,14 +4966,9 @@ def test_text_only_evidence_allows_text_but_blocks_vision(
             profile_id=VISION_RUNTIME_PROFILE_ID, execution_kind="vision"
         )
     with get_session(database_url) as session:
-        assert (
-            session.scalars(
-                select(CatalogCapabilityEvidence).where(
-                    CatalogCapabilityEvidence.capability == "vision"
-                )
-            ).all()
-            == []
-        )
+        assert session.scalars(select(CatalogCapabilityEvidence).where(
+            CatalogCapabilityEvidence.capability == "vision"
+        )).all() == []
 
 
 @pytest.mark.parametrize("queued", [False, True], ids=["inline", "queued"])
@@ -5258,9 +4987,7 @@ def test_connector_backup_requires_its_own_cny_quote_and_claim(
     with get_session(database_url) as session:
         profile = session.get_one(RoutingProfile, TEXT_MODEL_SOURCE_PROFILE_ID)
         profile.default_policy_json = {
-            **(profile.default_policy_json or {}),
-            "allow_fallback": True,
-            "max_retries": 0,
+            **(profile.default_policy_json or {}), "allow_fallback": True, "max_retries": 0,
         }
         session.get_one(RoutingBinding, profile.profile_id).candidate_instance_ids = [
             primary,
@@ -5282,25 +5009,14 @@ def test_connector_backup_requires_its_own_cny_quote_and_claim(
     def reject(sent: httpx.Request) -> httpx.Response:
         upstream_calls.append(sent.url.path)
         assert sent.url.host == "fixture.invalid"
-        return httpx.Response(
-            503,
-            json={
-                "error": {"message": "synthetic rejection"},
-                "usage": {
-                    "input_tokens": 1000,
-                    "output_tokens": 100,
-                    "prompt_tokens": 1000,
-                    "completion_tokens": 100,
-                    "cost": 9876,
-                },
-            },
-        )
+        return httpx.Response(503, json={
+            "error": {"message": "synthetic rejection"},
+            "usage": {"input_tokens": 1000, "output_tokens": 100,
+                      "prompt_tokens": 1000, "completion_tokens": 100, "cost": 9876},
+        })
 
-    adapter = OpenAIProviderAdapter(
-        base_url="https://fixture.invalid/v1",
-        api_key="fixture",
-        transport=httpx.MockTransport(reject),
-    )
+    adapter = OpenAIProviderAdapter(base_url="https://fixture.invalid/v1", api_key="fixture",
+                                    transport=httpx.MockTransport(reject))
 
     def execute_fixture(request: ProviderExecutionRequest) -> ProviderExecutionResult:
         if request.instance_id == primary:
@@ -5311,15 +5027,10 @@ def test_connector_backup_requires_its_own_cny_quote_and_claim(
     monkeypatch.setattr(provider, "execute", execute_fixture)
     payload = _payload({"request": {"source_text": "A fixture prompt.", "max_tokens": 1024}})
     if queued:
-        payload.update(
-            execution_pattern="whole_run_offload",
-            task_backend={
-                "enabled": True,
-                "mode": "queue",
-                "callback_mode": "polling_preferred",
-                "polling_interval_sec": 1,
-            },
-        )
+        payload.update(execution_pattern="whole_run_offload", task_backend={
+            "enabled": True, "mode": "queue", "callback_mode": "polling_preferred",
+            "polling_interval_sec": 1,
+        })
     response = _execute(client, payload, idempotency_key="backup-budget")
     if same_model:
         # One catalog quote is bound to one exact route, not every alias of a model.
@@ -5332,11 +5043,8 @@ def test_connector_backup_requires_its_own_cny_quote_and_claim(
     data = response.json()["data"]
     if queued:
         assert data["status"] == "queued"
-        worker = RuntimeService(
-            database_url,
-            settings=client.app.state.services.settings,
-            providers={"openai": provider},
-        )
+        worker = RuntimeService(database_url, settings=client.app.state.services.settings,
+                                providers={"openai": provider})
         assert len(worker.process_queued_runs(max_runs=1, timeout_seconds=0)) == 1
 
     assert len(upstream_calls) == 1
@@ -5349,28 +5057,17 @@ def test_connector_backup_requires_its_own_cny_quote_and_claim(
         run = session.get_one(RunRecord, data["run_id"])
         assert run.status == ("succeeded" if allowed else "failed")
         assert run.error_code == (None if allowed else "provider.budget_exceeded")
-        calls = list(
-            session.scalars(
-                select(ProviderCallRecord).where(
-                    ProviderCallRecord.run_id == run.run_id,
-                )
-            )
-        )
+        calls = list(session.scalars(select(ProviderCallRecord).where(
+            ProviderCallRecord.run_id == run.run_id,
+        )))
         assert {call.instance_id for call in calls} == set(expected) and len(calls) == len(expected)
         failed = next(call for call in calls if call.instance_id == primary)
         assert (failed.error_code, failed.tokens_in, failed.tokens_out, failed.cost) == (
-            "provider.upstream_unavailable",
-            1000,
-            100,
-            0,
+            "provider.upstream_unavailable", 1000, 100, 0,
         )
-        fees = list(
-            session.scalars(
-                select(UsageMeterEvent).where(
-                    UsageMeterEvent.meter_key.in_(("cost", "cost_cny")),
-                )
-            )
-        )
+        fees = list(session.scalars(select(UsageMeterEvent).where(
+            UsageMeterEvent.meter_key.in_(("cost", "cost_cny")),
+        )))
         assert len(fees) == len(expected)
         assert {
             (fee.provider_call_id, fee.quantity, fee.currency, fee.meter_key) for fee in fees
@@ -5378,13 +5075,9 @@ def test_connector_backup_requires_its_own_cny_quote_and_claim(
             (call.id, 0.0088 if call.id == failed.id else 0.000256, "CNY", "cost_cny")
             for call in calls
         }
-        claims = list(
-            session.scalars(
-                select(ProviderBudgetClaim).where(
-                    ProviderBudgetClaim.run_id == run.run_id,
-                )
-            )
-        )
+        claims = list(session.scalars(select(ProviderBudgetClaim).where(
+            ProviderBudgetClaim.run_id == run.run_id,
+        )))
         assert len(claims) == 2 * len(expected)
         assert {row.period_kind for row in claims} == {"day", "month"}
         assert all(row.unit == "CNY" and row.status == "reconciled" for row in claims)
@@ -5393,61 +5086,36 @@ def test_connector_backup_requires_its_own_cny_quote_and_claim(
         )
 
 
+
 def _grounded_payload():
-    return _payload(
-        {
-            "task": "site_answer",
-            "request": {
-                "prompt": "蓝鲸计划何时启动？",
-                "system_instruction": "根据站点资料回答并提供引用。",
-                "site_knowledge_reference": {"enabled": True, "mode": "site_factual_evidence"},
-                "task_contract": {
-                    "contract_version": "ai_task_contract.v1",
-                    "ability_name": "example/site-answer",
-                    "task": "site_answer",
-                    "task_family": "analysis",
-                    "context_requirements": ["site_knowledge_evidence"],
-                    "constraints": ["json_object", "source_grounded"],
-                    "output_schema": {
-                        "type": "object",
-                        "required": ["answer", "citations"],
+    return _payload({"task": "site_answer", "request": {
+        "prompt": "蓝鲸计划何时启动？", "system_instruction": "根据站点资料回答并提供引用。",
+        "site_knowledge_reference": {"enabled": True, "mode": "site_factual_evidence"},
+        "task_contract": {
+            "contract_version": "ai_task_contract.v1", "ability_name": "example/site-answer",
+            "task": "site_answer", "task_family": "analysis",
+            "context_requirements": ["site_knowledge_evidence"],
+            "constraints": ["json_object", "source_grounded"],
+            "output_schema": {"type": "object", "required": ["answer", "citations"],
+                "additionalProperties": False, "properties": {
+                    "answer": {"type": "string"}, "citations": {"type": "array", "items": {
+                        "type": "object", "required": ["id", "quote"],
                         "additionalProperties": False,
-                        "properties": {
-                            "answer": {"type": "string"},
-                            "citations": {
-                                "type": "array",
-                                "items": {
-                                    "type": "object",
-                                    "required": ["id", "quote"],
-                                    "additionalProperties": False,
-                                    "properties": {
-                                        "id": {"type": "string"},
-                                        "quote": {"type": "string"},
-                                    },
-                                },
-                            },
-                        },
-                    },
-                    "write_posture": "suggestion_only",
-                },
-            },
-        }
-    )
+                        "properties": {"id": {"type": "string"}, "quote": {"type": "string"}},
+                    }},
+                }},
+            "write_posture": "suggestion_only",
+        },
+    }})
 
 
-@pytest.mark.parametrize(
-    "failure,code",
-    [
-        ("no_hit", "grounded_answer.no_evidence"),
-        ("not_ready", "grounded_answer.retrieval_unavailable"),
-        ("exception", "grounded_answer.retrieval_failed"),
-    ],
-)
+@pytest.mark.parametrize("failure,code", [
+    ("no_hit", "grounded_answer.no_evidence"),
+    ("not_ready", "grounded_answer.retrieval_unavailable"),
+    ("exception", "grounded_answer.retrieval_failed"),
+])
 def test_grounded_answer_fails_before_text_provider_and_retains_run(
-    tmp_path,
-    monkeypatch,
-    failure,
-    code,
+    tmp_path, monkeypatch, failure, code,
 ):
     database_url, client, provider = _build_client(tmp_path, price_text=True)
 
@@ -5459,11 +5127,8 @@ def test_grounded_answer_fails_before_text_provider_and_retains_run(
         assert self.budget_run.run_id == kwargs["run_id"]
         if failure == "exception":
             raise RuntimeError("private provider diagnostic must not reach customer")
-        return {
-            "status": "not_ready" if failure == "not_ready" else "ready",
-            "evidence_gate": {"status": "insufficient_evidence"},
-            "results": [],
-        }
+        return {"status": "not_ready" if failure == "not_ready" else "ready",
+                "evidence_gate": {"status": "insufficient_evidence"}, "results": []}
 
     monkeypatch.setattr(SiteKnowledgeService, "search", search)
     response = _execute(client, _grounded_payload(), idempotency_key="grounded-" + failure)
@@ -5477,49 +5142,26 @@ def test_grounded_answer_fails_before_text_provider_and_retains_run(
         assert "private provider" not in str(run.error_message)
 
 
-@pytest.mark.parametrize(
-    "fault",
-    [
-        "private_chunk",
-        "wrong_chunk",
-        "wrong_document",
-        "wrong_hit",
-        "withdrawn",
-        "stale",
-    ],
-)
+@pytest.mark.parametrize("fault", [
+    "private_chunk", "wrong_chunk", "wrong_document", "wrong_hit", "withdrawn", "stale",
+])
 def test_grounded_answer_rechecks_source_before_model(tmp_path, monkeypatch, fault):
     from app.core.models import SiteKnowledgeChunk, SiteKnowledgeDocument
 
     url, client, provider = _build_client(tmp_path, price_text=True)
     with get_session(url) as db:
-        settings = Settings(
-            _env_file=None,
-            environment="test",
-            database_url=url,
-            site_knowledge_embedding_provider="deterministic",
-            site_knowledge_embedding_dimensions=32,
-        )
-        document = {
-            "post_id": 42,
-            "post_type": "post",
-            "post_status": "publish",
-            "title": "蓝鲸计划",
-            "url": "https://alpha.example.test/42",
-            "content_excerpt": "蓝鲸计划将在明年启动。",
-        }
+        settings = Settings(_env_file=None, environment="test", database_url=url,
+                            site_knowledge_embedding_provider="deterministic",
+                            site_knowledge_embedding_dimensions=32)
+        document = {"post_id": 42, "post_type": "post", "post_status": "publish",
+                    "title": "蓝鲸计划", "url": "https://alpha.example.test/42",
+                    "content_excerpt": "蓝鲸计划将在明年启动。"}
         seed_historical(SiteKnowledgeService(db, settings=settings), "site_alpha", [document])
         db.flush()
         chunk = db.query(SiteKnowledgeChunk).one()
         doc = db.query(SiteKnowledgeDocument).one()
-        hit = {
-            "post_id": 42,
-            "source_type": "post",
-            "source_id": 42,
-            "chunk_index": 0,
-            "chunk": chunk.chunk_text,
-            "score": 0.9,
-        }
+        hit = {"post_id": 42, "source_type": "post", "source_id": 42, "chunk_index": 0,
+               "chunk": chunk.chunk_text, "score": 0.9}
         if fault == "private_chunk":
             chunk.post_status = "private"
         elif fault == "wrong_chunk":
@@ -5546,58 +5188,32 @@ def test_grounded_answer_rechecks_source_before_model(tmp_path, monkeypatch, fau
         assert db.get(RunRecord, data["run_id"]).error_code == "grounded_answer.no_evidence"
 
 
-@pytest.mark.parametrize(
-    "complete,forged,kind",
-    [
-        (True, False, "post"),
-        (False, False, "post"),
-        (True, True, "post"),
-        (True, False, "page"),
-    ],
-)
+@pytest.mark.parametrize("complete,forged,kind", [
+    (True, False, "post"), (False, False, "post"), (True, True, "post"), (True, False, "page"),
+])
 @pytest.mark.parametrize("storage_mode", ["result_only", "no_store"])
 def test_grounded_answer_uses_current_public_chunks_and_validates_quotes(
-    tmp_path,
-    monkeypatch,
-    complete,
-    forged,
-    storage_mode,
-    kind,
+    tmp_path, monkeypatch, complete, forged, storage_mode, kind,
 ):
     database_url, client, provider = _build_client(tmp_path, price_text=True)
     passage = "蓝鲸计划将在明年启动，首批覆盖三个城市。"
     with get_session(database_url) as session:
-        settings = Settings(
-            _env_file=None,
-            environment="test",
-            database_url=database_url,
-            site_knowledge_vector_backend="postgres_json",  # SQL seed only
-            site_knowledge_embedding_provider="deterministic",
-            site_knowledge_embedding_dimensions=32,
-        )
-        document = {
-            "post_id": 42,
-            "post_type": kind,
-            "post_status": "publish",
-            "title": "蓝鲸计划",
-            "url": "https://alpha.example.test/42",
-            "content_excerpt": passage,
-        }
+        settings = Settings(_env_file=None, environment="test", database_url=database_url,
+                            site_knowledge_vector_backend="postgres_json",  # SQL seed only
+                            site_knowledge_embedding_provider="deterministic",
+                            site_knowledge_embedding_dimensions=32)
+        document = {"post_id": 42, "post_type": kind, "post_status": "publish",
+            "title": "蓝鲸计划", "url": "https://alpha.example.test/42", "content_excerpt": passage}
         if complete:
             writer = SiteKnowledgeService(session, settings=settings, article_index="site_alpha")
-            writer.sync(
-                site_id="site_alpha",
-                input_payload=article_change(document),
-                run_id="seed-grounding",
-            )
+            writer.sync(site_id="site_alpha", input_payload=article_change(document),
+                        run_id="seed-grounding")
         else:
-            seed_historical(
-                SiteKnowledgeService(session, settings=settings), "site_alpha", [document]
-            )
+            seed_historical(SiteKnowledgeService(session, settings=settings),
+                            "site_alpha", [document])
         session.commit()
         metadata = SiteKnowledgeRepository(session).grounding_metadata_for_post_ids(
-            site_id="site_alpha",
-            post_ids=[42],
+            site_id="site_alpha", post_ids=[42],
         )
         chunk = metadata[42]["chunks"][0]
 
@@ -5607,29 +5223,18 @@ def test_grounded_answer_uses_current_public_chunks_and_validates_quotes(
 
     def search(self, **kwargs):
         search_repositories.append(self.repository)
-        return {
-            "status": "ready",
-            "evidence_gate": {"status": "passed"},
-            "results": [
-                {"post_id": 42, "source_type": kind, "chunk_index": 0, "chunk": chunk, "score": 0.9}
-            ],
-        }
+        return {"status": "ready", "evidence_gate": {"status": "passed"}, "results": [{
+            "post_id": 42, "source_type": kind, "chunk_index": 0, "chunk": chunk, "score": 0.9}]}
 
     def execute(request):
         provider.requests.append(request)
         assert "_grounded_context" not in request.input_payload
         assert passage in request.input_payload["input"]
-        source_id = re.search(rf"sk:{kind}:42:0:[0-9a-f]+", request.input_payload["input"]).group()
-        text = json.dumps(
-            {
-                "answer": "蓝鲸计划明年启动。",
-                "citations": [{"id": "forged" if forged else source_id, "quote": passage}],
-            },
-            ensure_ascii=False,
-        )
-        return ProviderExecutionResult(
-            output={"output_text": text}, latency_ms=1, tokens_in=10, tokens_out=10, cost=0
-        )
+        source_id = re.search(rf'sk:{kind}:42:0:[0-9a-f]+', request.input_payload["input"]).group()
+        text = json.dumps({"answer": "蓝鲸计划明年启动。", "citations": [{
+            "id": "forged" if forged else source_id, "quote": passage}]}, ensure_ascii=False)
+        return ProviderExecutionResult(output={"output_text": text}, latency_ms=1,
+            tokens_in=10, tokens_out=10, cost=0)
 
     def observed_metadata(self, **kwargs):
         metadata_repositories.append(self)
@@ -5685,19 +5290,15 @@ def test_grounded_queued_failure_has_same_evidence_semantics(tmp_path, monkeypat
     payload = _grounded_payload()
     payload["execution_pattern"] = "whole_run_offload"
     payload["task_backend"] = {
-        "enabled": True,
-        "mode": "queue",
-        "callback_mode": "polling_preferred",
+        "enabled": True, "mode": "queue", "callback_mode": "polling_preferred",
         "polling_interval_sec": 1,
     }
-
     def execute(self, **kwargs):
         assert self.budget_guard is not None
         assert self.budget_run is not None
         assert self.budget_run.run_id == kwargs["run_id"]
         return {
-            "status": "ready",
-            "evidence_gate": {"status": "insufficient_evidence"},
+            "status": "ready", "evidence_gate": {"status": "insufficient_evidence"},
             "results": [],
         }
 
@@ -5706,13 +5307,8 @@ def test_grounded_queued_failure_has_same_evidence_semantics(tmp_path, monkeypat
     assert response.status_code == 200
     data = response.json()["data"]
     assert data["status"] == "queued"
-    settings = Settings(
-        _env_file=None,
-        environment="test",
-        database_url=database_url,
-        admin_session_secret=TEST_ADMIN_SESSION_SECRET,
-        portal_jwt_secret=TEST_PORTAL_JWT_SECRET,
-    )
+    settings = Settings(_env_file=None, environment="test", database_url=database_url,
+        admin_session_secret=TEST_ADMIN_SESSION_SECRET, portal_jwt_secret=TEST_PORTAL_JWT_SECRET)
     worker = RuntimeService(database_url, settings=settings, providers={"openai": provider})
     processed = worker.process_queued_runs(max_runs=1, timeout_seconds=0)
     assert processed[0]["status"] == "failed"
@@ -5733,15 +5329,9 @@ def test_reference_image_edit_rejects_new_runs_without_removing_saved_binding(
         assert instance is not None
         instance.endpoint_variant = "image_edits"
         session.commit()
-    payload = _payload(
-        {
-            "task": "image_editing",
-            "request": {
-                "source_artifact_id": ALT_TEXT_SOURCE_ARTIFACT_ID,
-                "prompt": "Retain the background.",
-            },
-        }
-    )
+    payload = _payload({"task": "image_editing", "request": {
+        "source_artifact_id": ALT_TEXT_SOURCE_ARTIFACT_ID, "prompt": "Retain the background.",
+    }})
     for response in (
         _execute(client, payload, idempotency_key="wp-ai-reference-edit-paused"),
         client.post(
@@ -5754,8 +5344,7 @@ def test_reference_image_edit_rejects_new_runs_without_removing_saved_binding(
         assert response.json()["error_code"] == "runtime.feature_paused"
     assert not provider.requests
     response = client.get(
-        "/internal/admin/v1/runtime-profiles",
-        headers=build_internal_headers(),
+        "/internal/admin/v1/runtime-profiles", headers=build_internal_headers(),
     )
     profiles = {item["profile_id"]: item for item in response.json()["data"]["profiles"]}
     editing = profiles["wp-ai.image-editing"]
@@ -5765,13 +5354,11 @@ def test_reference_image_edit_rejects_new_runs_without_removing_saved_binding(
 
 
 def test_reference_image_edit_executes_signed_runtime_and_delivers_artifact(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Preserve the underlying contract and fake-provider regression for unpause.
     monkeypatch.setattr(
-        availability,
-        "PAUSED_RUNTIME_FEATURES",
+        availability, "PAUSED_RUNTIME_FEATURES",
         availability.PAUSED_RUNTIME_FEATURES - {"wordpress_image_editing"},
     )
     database_url, client, provider = _build_client(tmp_path)
@@ -5780,16 +5367,13 @@ def test_reference_image_edit_executes_signed_runtime_and_delivers_artifact(
         instance = session.get(CatalogInstance, "openai-wp-ai-image-test")
         assert instance is not None
         instance.endpoint_variant = "image_edits"
-        evidence = session.scalar(
-            select(CatalogCapabilityEvidence).where(
-                CatalogCapabilityEvidence.instance_id == instance.instance_id,
-                CatalogCapabilityEvidence.capability == "image_generation",
-            )
-        )
+        evidence = session.scalar(select(CatalogCapabilityEvidence).where(
+            CatalogCapabilityEvidence.instance_id == instance.instance_id,
+            CatalogCapabilityEvidence.capability == "image_generation",
+        ))
         assert evidence is not None
         evidence.route_fingerprint = image_generation_probe_fingerprint(
-            provider_connection_id="openai",
-            model_id=instance.model_id,
+            provider_connection_id="openai", model_id=instance.model_id,
             endpoint_variant="image_edits",
         )
         binding = session.get(RoutingBinding, "wp-ai.image-editing")
@@ -5797,15 +5381,10 @@ def test_reference_image_edit_executes_signed_runtime_and_delivers_artifact(
         binding.candidate_instance_ids = [instance.instance_id]
         session.commit()
 
-    payload = _payload(
-        {
-            "task": "image_editing",
-            "request": {
-                "source_artifact_id": ALT_TEXT_SOURCE_ARTIFACT_ID,
-                "prompt": "Change the blue rectangle to green; preserve the white background.",
-            },
-        }
-    )
+    payload = _payload({"task": "image_editing", "request": {
+        "source_artifact_id": ALT_TEXT_SOURCE_ARTIFACT_ID,
+        "prompt": "Change the blue rectangle to green; preserve the white background.",
+    }})
     # The validated task must select image execution even if the caller sends a
     # stale text hint; the public endpoint is part of the regression surface.
     response = _execute(client, payload, idempotency_key="wp-ai-reference-edit")
@@ -5823,9 +5402,8 @@ def test_reference_image_edit_executes_signed_runtime_and_delivers_artifact(
     assert dispatched.execution_kind == "image_generation"
     assert dispatched.endpoint_variant == "image_edits"
     assert dispatched.input_payload["image_bytes"] == _generated_png_bytes()
-    assert (
-        dispatched.input_payload["prompt"]
-        == (payload["input"]["operation_contract"]["request"]["prompt"])
+    assert dispatched.input_payload["prompt"] == (
+        payload["input"]["operation_contract"]["request"]["prompt"]
     )
     assert dispatched.policy["max_retries"] == 0
     assert dispatched.policy["allow_fallback"] is False
@@ -5845,46 +5423,26 @@ def test_reference_image_edit_executes_signed_runtime_and_delivers_artifact(
         assert len(calls) == 1
     artifact_id = output["artifacts"][0]["artifact_id"]
     download_path = f"/v1/runtime/media/artifacts/{artifact_id}/download"
-    download = client.get(
-        download_path,
-        headers=build_auth_headers(
-            "GET",
-            download_path,
-            site_id="site_alpha",
-            nonce="reference-edit-download",
-        ),
-    )
+    download = client.get(download_path, headers=build_auth_headers(
+        "GET", download_path, site_id="site_alpha", nonce="reference-edit-download",
+    ))
     assert download.status_code == 200
     assert hashlib.sha256(download.content).hexdigest() == output["artifacts"][0]["checksum"][7:]
     ack_path = f"/v1/runtime/media/artifacts/{artifact_id}/delivery-ack"
-    ack_body = json.dumps(
-        {
-            "contract_version": "media_artifact_delivery_ack.v1",
-            "delivery_id": download.headers["x-npcink-delivery-id"],
-            "received_byte_size": len(download.content),
-            "received_checksum": output["artifacts"][0]["checksum"],
-        }
-    ).encode()
-    ack = client.post(
-        ack_path,
-        content=ack_body,
-        headers=merge_json_headers(
-            build_auth_headers(
-                "POST",
-                ack_path,
-                body=ack_body,
-                site_id="site_alpha",
-                nonce="reference-edit-ack",
-                idempotency_key="reference-edit-ack",
-            )
-        ),
-    )
+    ack_body = json.dumps({
+        "contract_version": "media_artifact_delivery_ack.v1",
+        "delivery_id": download.headers["x-npcink-delivery-id"],
+        "received_byte_size": len(download.content),
+        "received_checksum": output["artifacts"][0]["checksum"],
+    }).encode()
+    ack = client.post(ack_path, content=ack_body, headers=merge_json_headers(build_auth_headers(
+        "POST", ack_path, body=ack_body, site_id="site_alpha",
+        nonce="reference-edit-ack", idempotency_key="reference-edit-ack",
+    )))
     assert ack.status_code == 200, ack.text
     assert ack.json()["data"]["acknowledgement_scope"] == "verified_transfer_only"
     replay = _execute(
-        client,
-        payload,
-        idempotency_key="wp-ai-reference-edit",
+        client, payload, idempotency_key="wp-ai-reference-edit",
         trace_id="tracewpaiimagerefineretry00000001",
     )
     assert replay.status_code == 200
@@ -5894,9 +5452,7 @@ def test_reference_image_edit_executes_signed_runtime_and_delivers_artifact(
 
 @pytest.mark.parametrize("remove_whole_supplier", [False, True])
 def test_admin_supplier_save_confirms_before_interrupting_active_usage(
-    tmp_path: Path,
-    remove_whole_supplier: bool,
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, remove_whole_supplier: bool, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.domain.provider_connections.admission import _DIRECT
 
@@ -5907,8 +5463,7 @@ def test_admin_supplier_save_confirms_before_interrupting_active_usage(
         for binding in session.scalars(select(RoutingBinding)):
             if binding.profile_id == short:
                 binding.candidate_instance_ids = [
-                    "openai-wp-ai-connector-test",
-                    "openai-wp-ai-connector-fallback-test",
+                    "openai-wp-ai-connector-test", "openai-wp-ai-connector-fallback-test",
                 ]
             elif binding.profile_id == "wp-ai.image-editing":
                 binding.candidate_instance_ids = ["openai-wp-ai-image-test"]
@@ -5917,10 +5472,8 @@ def test_admin_supplier_save_confirms_before_interrupting_active_usage(
         connection = session.get(ProviderConnection, "openai")
         assert connection is not None
         payload = {
-            "provider_id": "openai",
-            "kind": "openai_compatible",
-            "base_url": connection.base_url,
-            "enabled": True,
+            "provider_id": "openai", "kind": "openai_compatible",
+            "base_url": connection.base_url, "enabled": True,
             "config": {"model_ids": ["gpt-wp-ai-connector-test"]},
         }
         session.commit()
@@ -5928,21 +5481,17 @@ def test_admin_supplier_save_confirms_before_interrupting_active_usage(
     def save(body: dict[str, Any], key: str):
         return client.patch(
             "/internal/admin/v1/provider-connections/openai",
-            headers=build_internal_headers(idempotency_key=key),
-            json=body,
+            headers=build_internal_headers(idempotency_key=key), json=body,
         )
 
     # Merely removing a redundant candidate does not block saving.
     partial = save(payload, "safe-remove-fallback")
     assert partial.status_code == 200, partial.text
-    interrupted = {
-        **payload,
-        **({"enabled": False} if remove_whole_supplier else {"config": {"model_ids": []}}),
-    }
+    interrupted = {**payload, **({"enabled": False} if remove_whole_supplier
+                                else {"config": {"model_ids": []}})}
     for ids in ([], ["cloud.text-runtime"]):
         rejected = save(
-            {**interrupted, "confirm_interrupted_profile_ids": ids},
-            f"reject-{len(ids)}",
+            {**interrupted, "confirm_interrupted_profile_ids": ids}, f"reject-{len(ids)}",
         )
         assert rejected.status_code == 409, rejected.text
         assert rejected.json()["error_code"] == "provider_connection.last_runtime_candidate"
@@ -5951,8 +5500,7 @@ def test_admin_supplier_save_confirms_before_interrupting_active_usage(
         connection = session.get(ProviderConnection, "openai")
         assert connection and connection.enabled and connection.config_json["model_ids"]
     acknowledged = save(
-        {**interrupted, "confirm_interrupted_profile_ids": [short]},
-        "confirmed-interruption",
+        {**interrupted, "confirm_interrupted_profile_ids": [short]}, "confirmed-interruption",
     )
     assert acknowledged.status_code == 200, acknowledged.text
     assert not provider.requests
@@ -5960,8 +5508,7 @@ def test_admin_supplier_save_confirms_before_interrupting_active_usage(
 
 @pytest.mark.parametrize("same_second", [False, True])
 def test_admin_usage_run_evidence_is_limited_to_current_exact_binding(
-    tmp_path: Path,
-    same_second: bool,
+    tmp_path: Path, same_second: bool,
 ) -> None:
     database_url, client, _ = _build_client(tmp_path)
     short = TEXT_MODEL_SOURCE_PROFILE_ID
@@ -5975,8 +5522,7 @@ def test_admin_usage_run_evidence_is_limited_to_current_exact_binding(
             assert binding is not None
             binding.updated_at = saved
             binding.candidate_instance_ids = [
-                "openai-wp-ai-connector-test",
-                "openai-wp-ai-connector-fallback-test",
+                "openai-wp-ai-connector-test", "openai-wp-ai-connector-fallback-test",
             ]
         for run_id, profile, started_at, status in (
             ("old-binding", short, saved - timedelta(minutes=1), "succeeded"),
@@ -5984,41 +5530,27 @@ def test_admin_usage_run_evidence_is_limited_to_current_exact_binding(
             ("still-running", short, now - timedelta(hours=1), "running"),
             ("another-route", "cloud.text-runtime", now - timedelta(minutes=1), "succeeded"),
         ):
-            session.add(
-                RunRecord(
-                    run_id=run_id,
-                    site_id="site_alpha",
-                    ability_name="text-evidence-test",
-                    profile_id=profile,
-                    channel="test",
-                    execution_kind="text",
-                    status=status,
-                    trace_id=run_id,
-                    # SQLite's server clock stores whole seconds without a fractional suffix.
-                    started_at=func.datetime(started_at.isoformat())
-                    if same_second and run_id == "use-fallback"
-                    else started_at,
-                    finished_at=started_at + timedelta(minutes=2) if status != "running" else None,
-                    selected_model_id="planned-but-not-proof",
-                    selected_instance_id="openai-wp-ai-connector-test",
-                    input_json={"test_marker": "not-for-admin-projection"},
-                )
-            )
+            session.add(RunRecord(
+                run_id=run_id, site_id="site_alpha", ability_name="text-evidence-test",
+                profile_id=profile, channel="test", execution_kind="text", status=status,
+                trace_id=run_id,
+                # SQLite's server clock stores whole seconds without a fractional suffix.
+                started_at=func.datetime(started_at.isoformat())
+                if same_second and run_id == "use-fallback" else started_at,
+                finished_at=started_at + timedelta(minutes=2) if status != "running" else None,
+                selected_model_id="planned-but-not-proof",
+                selected_instance_id="openai-wp-ai-connector-test",
+                input_json={"test_marker": "not-for-admin-projection"},
+            ))
         session.flush()
-        session.add(
-            ProviderCallRecord(
-                run_id="use-fallback",
-                provider_id="openai",
-                model_id="gpt-wp-ai-connector-fallback-test",
-                instance_id="openai-wp-ai-connector-fallback-test",
-                region="global",
-                latency_ms=12,
-            )
-        )
+        session.add(ProviderCallRecord(
+            run_id="use-fallback", provider_id="openai",
+            model_id="gpt-wp-ai-connector-fallback-test",
+            instance_id="openai-wp-ai-connector-fallback-test", region="global", latency_ms=12,
+        ))
         session.commit()
     response = client.get(
-        "/internal/admin/v1/runtime-profiles",
-        headers=build_internal_headers(),
+        "/internal/admin/v1/runtime-profiles", headers=build_internal_headers(),
     )
     assert response.status_code == 200, response.text
     profiles = {item["profile_id"]: item for item in response.json()["data"]["profiles"]}
@@ -6032,8 +5564,7 @@ def test_admin_usage_run_evidence_is_limited_to_current_exact_binding(
 
 
 def test_commercial_override_cannot_reopen_connector_slot_retries(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.domain.commercial.service import CommercialService
 
@@ -6042,9 +5573,7 @@ def test_commercial_override_cannot_reopen_connector_slot_retries(
         profile = session.get(RoutingProfile, TEXT_RUNTIME_PROFILE_ID)
         assert profile is not None
         profile.default_policy_json = {
-            **profile.default_policy_json,
-            "max_retries": 1,
-            "timeout_ms": 12_001,
+            **profile.default_policy_json, "max_retries": 1, "timeout_ms": 12_001,
         }
         session.commit()
 
@@ -6078,23 +5607,17 @@ def test_first_image_quote_requires_one_generation_instance(tmp_path, case):
     url, client, provider = _build_client(tmp_path)
     with get_session(url) as session:
         instance = session.get_one(CatalogInstance, "openai-wp-ai-image-test")
-        evidence = session.scalars(
-            select(CatalogCapabilityEvidence).where(
-                CatalogCapabilityEvidence.instance_id == instance.instance_id,
-                CatalogCapabilityEvidence.capability == "image_generation",
-            )
-        ).one()
+        evidence = session.scalars(select(CatalogCapabilityEvidence).where(
+            CatalogCapabilityEvidence.instance_id == instance.instance_id,
+            CatalogCapabilityEvidence.capability == "image_generation",
+        )).one()
         session.delete(evidence)
         if case == "second-instance":
-            session.add(
-                CatalogInstance(
-                    instance_id="second-image",
-                    model_id=instance.model_id,
-                    provider_id=instance.provider_id,
-                    endpoint_variant="image_edits",
-                    region=instance.region,
-                )
-            )
+            session.add(CatalogInstance(
+                instance_id="second-image", model_id=instance.model_id,
+                provider_id=instance.provider_id, endpoint_variant="image_edits",
+                region=instance.region,
+            ))
         else:
             instance.endpoint_variant = "image_edits"
         session.commit()
@@ -6104,49 +5627,34 @@ def test_first_image_quote_requires_one_generation_instance(tmp_path, case):
 
 def _assert_image_probe_claims(url, run_id, status, actual):
     with get_session(url) as session:
-        claims = session.scalars(
-            select(ProviderBudgetClaim).where(
-                ProviderBudgetClaim.run_id == run_id,
-            )
-        ).all()
+        claims = session.scalars(select(ProviderBudgetClaim).where(
+            ProviderBudgetClaim.run_id == run_id,
+        )).all()
         assert len(claims) == 2
-        assert {
-            (c.period_kind, c.unit, c.reserved_cost, c.status, c.actual_cost) for c in claims
-        } == {(period, "CNY", 0.125, status, actual) for period in ("day", "month")}
+        assert {(c.period_kind, c.unit, c.reserved_cost, c.status, c.actual_cost)
+                for c in claims} == {
+            (period, "CNY", 0.125, status, actual) for period in ("day", "month")
+        }
         for table in (RunRecord, ProviderCallRecord, UsageMeterEvent):
             assert not session.scalar(select(table))
 
 
-@pytest.mark.parametrize(
-    "case",
-    [
-        "valid",
-        "no-price",
-        "stale-price",
-        "daily_cny",
-        "monthly_cny",
-        "base_url",
-        "image_output_hosts",
-        "changed-host",
-        "model_namespace_prefix",
-        "connection_route",
-    ],
-)
+@pytest.mark.parametrize("case", [
+    "valid", "no-price", "stale-price", "daily_cny", "monthly_cny", "base_url",
+    "image_output_hosts", "changed-host", "model_namespace_prefix", "connection_route",
+])
 def test_image_quote_uses_current_capability_probe_not_provider_name(tmp_path: Path, case) -> None:
     database_url, client, provider = _build_client(tmp_path)
     instance_id = "openai-wp-ai-image-test"
     provider.image_output_hosts = ()
     with get_session(database_url) as session:
         instance = session.get_one(CatalogInstance, instance_id)
-        evidence = session.scalars(
-            select(CatalogCapabilityEvidence).where(
-                CatalogCapabilityEvidence.instance_id == instance_id,
-                CatalogCapabilityEvidence.capability == "image_generation",
-            )
-        ).one()
+        evidence = session.scalars(select(CatalogCapabilityEvidence).where(
+            CatalogCapabilityEvidence.instance_id == instance_id,
+            CatalogCapabilityEvidence.capability == "image_generation",
+        )).one()
         evidence.route_fingerprint = image_generation_probe_fingerprint(
-            provider_connection_id="openai",
-            model_id=instance.model_id,
+            provider_connection_id="openai", model_id=instance.model_id,
             endpoint_variant=instance.endpoint_variant,
         )
         session.commit()
@@ -6154,15 +5662,11 @@ def test_image_quote_uses_current_capability_probe_not_provider_name(tmp_path: P
         _price_image(database_url, client, price=0.125)
     else:
         with get_session(database_url) as session:
-            session.add(
-                ServiceSetting(
-                    setting_id="provider_account_spend_budget",
-                    setting_kind="runtime",
-                    enabled=True,
-                    status="ready",
-                    config_json={"providers": {"openai": {"daily_cny": 1, "monthly_cny": 5}}},
-                )
-            )
+            session.add(ServiceSetting(
+                setting_id="provider_account_spend_budget", setting_kind="runtime",
+                enabled=True, status="ready",
+                config_json={"providers": {"openai": {"daily_cny": 1, "monthly_cny": 5}}},
+            ))
             session.commit()
     if case == "stale-price":
         with get_session(database_url) as session:
@@ -6208,7 +5712,7 @@ def test_image_quote_uses_current_capability_probe_not_provider_name(tmp_path: P
         return
     assert probe.status_code == 200, probe.text
     assert probe.json()["data"]["routing_eligible"] is True
-    (request,) = provider.requests
+    request, = provider.requests
     assert request.input_payload == {"prompt": "A simple solid blue square.", "n": 1}
     _assert_image_probe_claims(database_url, request.run_id, "reconciled", 0.125)
 
@@ -6265,10 +5769,10 @@ def test_signed_hosted_image_one_post_and_one_native_settlement(
         assert body["n"] == 1 and body["model"] == "grok-imagine-wp-ai-test"
         assert "price_per_image" not in body
         with get_session(url) as session:
-            assert {
-                (c.period_kind, c.reserved_cost, c.unit, c.status)
-                for c in session.scalars(select(ProviderBudgetClaim))
-            } == {(period, price, "CNY", "claimed") for period in ("day", "month")}
+            assert {(c.period_kind, c.reserved_cost, c.unit, c.status)
+                    for c in session.scalars(select(ProviderBudgetClaim))} == {
+                (period, price, "CNY", "claimed") for period in ("day", "month")
+            }
         if case == "timeout":
             raise httpx.ReadTimeout("mock")
         response = {"data": [{"b64_json": base64.b64encode(_generated_png_bytes()).decode()}]}
@@ -6330,7 +5834,7 @@ def test_signed_hosted_image_one_post_and_one_native_settlement(
         )
 
 
-@pytest.mark.parametrize("change", ["reprice", "adapter", "missing-snapshot"])
+@pytest.mark.parametrize('change', ['reprice', 'adapter', 'missing-snapshot'])
 def test_queued_image_stops_before_dispatch_on_drift(tmp_path, change):
     url, client, provider = _build_client(tmp_path)
     _price_image(url, client, price=0.125)
@@ -6345,10 +5849,10 @@ def test_queued_image_stops_before_dispatch_on_drift(tmp_path, change):
         },
     )
     assert _execute(client, payload, idempotency_key="queued-image").status_code == 200
-    if change == "reprice":
+    if change == 'reprice':
         _price_image(url, client, price=0.2, budget=False)
-    elif change == "adapter":
-        provider.base_url += "/other"
+    elif change == 'adapter':
+        provider.base_url += '/other'
     else:
         with get_session(url) as session:
             run = session.scalars(select(RunRecord)).one()
@@ -6362,14 +5866,14 @@ def test_queued_image_stops_before_dispatch_on_drift(tmp_path, change):
     assert len(worker.process_queued_runs(max_runs=1, timeout_seconds=0)) == 1
     assert not provider.requests
     with get_session(url) as session:
-        assert session.scalars(select(RunRecord)).one().status == "failed"
+        assert session.scalars(select(RunRecord)).one().status == 'failed'
         assert not session.scalar(select(ProviderCallRecord))
         assert not session.scalar(select(ProviderBudgetClaim))
 
 
 @pytest.mark.parametrize(
     "case",
-    ["free", "mirror", "different", "paid", "gateway", "conflict", "bad-media", "bad-host", "two"],
+    ["free", "mirror", "different", "paid", "gateway", "conflict", "bad-media", "bad-host", "two"]
 )
 def test_signed_kolors_no_model_echo_requires_direct_free_verified_image(
     tmp_path, monkeypatch, case
@@ -6384,23 +5888,21 @@ def test_signed_kolors_no_model_echo_requires_direct_free_verified_image(
     def no_network(*args, **kwargs):
         pytest.fail("live network disabled in image fixture")
 
-    monkeypatch.setattr(socket.socket, "connect", no_network)
-    monkeypatch.setattr(socket, "getaddrinfo", no_network)
-    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", no_network)
+    monkeypatch.setattr(socket.socket, 'connect', no_network)
+    monkeypatch.setattr(socket, 'getaddrinfo', no_network)
+    monkeypatch.setattr(httpx.HTTPTransport, 'handle_request', no_network)
     url, client, _ = _build_client(tmp_path)
-    model_id = "siliconflow/Kwai-Kolors/Kolors"
-    instance_id = "openai-wp-ai-image-test"
-    price = 0.125 if case == "paid" else 0
+    model_id = 'siliconflow/Kwai-Kolors/Kolors'
+    instance_id = 'openai-wp-ai-image-test'
+    price = 0.125 if case == 'paid' else 0
     sent = []
     fetched = []
-    host = "images.example.org"
+    host = 'images.example.org'
     with get_session(url) as session:
         # Saved provider ID deliberately differs from the protocol namespace.
-        row = session.get_one(ProviderConnection, "openai")
-        row.provider_type = "siliconflow"
-        row.base_url = (
-            "https://gateway.invalid/v1" if case == "gateway" else "https://api.siliconflow.cn/v1"
-        )
+        row = session.get_one(ProviderConnection, 'openai')
+        row.provider_type = 'siliconflow'
+        row.base_url = 'https://gateway.invalid/v1' if case == 'gateway' else 'https://api.siliconflow.cn/v1'
         row.config_json = {
             **row.config_json,
             "kind": "siliconflow",
@@ -6409,13 +5911,8 @@ def test_signed_kolors_no_model_echo_requires_direct_free_verified_image(
         }
         # Inject the adapter explicitly to exercise the independent settlement guard.
         adapter = _instantiate_connection_adapter(
-            client.app.state.services.settings,
-            provider_id="openai",
-            display_name="test",
-            kind="siliconflow",
-            base_url=row.base_url,
-            credential="mock",
-            secretless=False,
+            client.app.state.services.settings, provider_id="openai", display_name="test",
+            kind="siliconflow", base_url=row.base_url, credential="mock", secretless=False,
             config=row.config_json,
         )
         assert adapter is not None
@@ -6454,44 +5951,40 @@ def test_signed_kolors_no_model_echo_requires_direct_free_verified_image(
 
     def generate(request):
         sent.append(request.method)
-        assert request.url.path == "/v1/images/generations"
+        assert request.url.path == '/v1/images/generations'
         assert json.loads(request.content) == {
             "model": "Kwai-Kolors/Kolors",
             "prompt": _image_payload()["input"]["prompt"],
             "image_size": "1536x864",
         }
-        target = "other.example.org" if case == "bad-host" else host
-        body = {"images": [{"url": f"https://{target}/image.png"}], "timings": {}, "seed": 9}
-        if case == "mirror":
-            body["data"] = body["images"]
-        if case == "different":
-            body["data"] = [{"url": f"https://{target}/different.png"}]
-        if case == "conflict":
-            body["model"] = "another"
+        target = 'other.example.org' if case == 'bad-host' else host
+        body = {'images': [{'url': f'https://{target}/image.png'}], 'timings': {}, 'seed': 9}
+        if case == 'mirror':
+            body['data'] = body['images']
+        if case == 'different':
+            body['data'] = [{'url': f'https://{target}/different.png'}]
+        if case == 'conflict':
+            body['model'] = 'another'
         return httpx.Response(200, json=body)
 
     def download(request):
-        assert request.headers["Host"] == host and request.url.host == "8.8.8.8"
+        assert request.headers['Host'] == host and request.url.host == '8.8.8.8'
         fetched.append(request.method)
-        data = b"not-image" if case == "bad-media" else _generated_png_bytes()
-        return httpx.Response(200, content=data, headers={"Content-Type": "image/png"})
+        data = b'not-image' if case == 'bad-media' else _generated_png_bytes()
+        return httpx.Response(200, content=data, headers={'Content-Type': 'image/png'})
 
     def fetch(source_url, **kwargs):
-        return fetch_provider_image_url(
-            source_url,
-            **kwargs,
-            resolver=lambda *_: ["8.8.8.8"],
-            transport=httpx.MockTransport(download),
-        )
+        return fetch_provider_image_url(source_url, **kwargs, resolver=lambda *_: ['8.8.8.8'],
+                                        transport=httpx.MockTransport(download))
 
     monkeypatch.setattr(
         "app.domain.image_generation.materialization.fetch_provider_image_url", fetch
     )
     adapter.transport = httpx.MockTransport(generate)
-    monkeypatch.setitem(client.app.state.services.providers, "openai", adapter)
-    payload = _image_payload({"resolution": "high", "n": 2 if case == "two" else 1})
-    response = _execute(client, payload, idempotency_key="kolors-mock")
-    if case == "two":
+    monkeypatch.setitem(client.app.state.services.providers, 'openai', adapter)
+    payload = _image_payload({'resolution': 'high', 'n': 2 if case == 'two' else 1})
+    response = _execute(client, payload, idempotency_key='kolors-mock')
+    if case == 'two':
         assert response.status_code == 503 and not sent and not fetched
         with get_session(url) as session:
             assert not session.scalar(select(RunRecord)) and not session.scalar(
@@ -6499,11 +5992,11 @@ def test_signed_kolors_no_model_echo_requires_direct_free_verified_image(
             )
         return
     assert response.status_code == 200, response.text
-    success = case in ("free", "mirror")
-    assert sent == ["POST"] and fetched == (["GET"] if success or case == "bad-media" else [])
+    success = case in ('free', 'mirror')
+    assert sent == ['POST'] and fetched == (['GET'] if success or case == 'bad-media' else [])
     with get_session(url) as session:
         run = session.scalars(select(RunRecord)).one()
-        assert run.status == ("succeeded" if success else "failed"), run.error_code
+        assert run.status == ('succeeded' if success else 'failed'), run.error_code
         assert bool(session.scalar(select(MediaArtifact))) is success
         assert [c.actual_cost for c in session.scalars(select(ProviderBudgetClaim))] == [
             0 if success else None
@@ -6511,9 +6004,11 @@ def test_signed_kolors_no_model_echo_requires_direct_free_verified_image(
         costs = session.scalars(
             select(UsageMeterEvent).where(UsageMeterEvent.meter_key.in_(["cost", "cost_cny"]))
         ).all()
-        assert [(e.meter_key, e.quantity) for e in costs] == ([("cost_cny", 0)] if success else [])
+        assert [(e.meter_key, e.quantity) for e in costs] == (
+            [("cost_cny", 0)] if success else []
+        )
         if costs:
-            assert costs[0].payload_json["image_model_evidence"] == "direct_request"
+            assert costs[0].payload_json['image_model_evidence'] == 'direct_request'
 
 
 @pytest.mark.parametrize("case", ["paid", "free", "unpriced", "timeout", "changed", "stale"])
@@ -6555,15 +6050,9 @@ def test_signed_image_translation_uses_separate_frozen_text_receipt(tmp_path, mo
                 },
             )
         assert body["prompt"] == "A calm office scene"
-        return httpx.Response(
-            200,
-            json={
-                "model": body["model"],
-                "data": [
-                    {"b64_json": base64.b64encode(_generated_png_bytes()).decode()},
-                ],
-            },
-        )
+        return httpx.Response(200, json={"model": body["model"], "data": [
+            {"b64_json": base64.b64encode(_generated_png_bytes()).decode()},
+        ]})
 
     adapter = OpenAIProviderAdapter(
         base_url=provider.base_url, api_key="fixture", transport=httpx.MockTransport(send)
@@ -6571,15 +6060,9 @@ def test_signed_image_translation_uses_separate_frozen_text_receipt(tmp_path, mo
     bind_fixture_provider_route(url, adapter)
     adapter.provider_connection_id = "openai"
     monkeypatch.setitem(client.app.state.services.providers, "openai", adapter)
-    payload = _image_payload(
-        {
-            "prompt": "办公室插图",
-            "review": {
-                "source_prompt_reviewed_by_operator": True,
-                "prompt_translation_mode": "required",
-            },
-        }
-    )
+    payload = _image_payload({"prompt": "办公室插图", "review": {
+        "source_prompt_reviewed_by_operator": True, "prompt_translation_mode": "required",
+    }})
     if case in ("changed", "stale"):
         payload.update(
             execution_pattern="whole_run_offload",
@@ -6608,13 +6091,8 @@ def test_signed_image_translation_uses_separate_frozen_text_receipt(tmp_path, mo
         client, payload, idempotency_key="translate", trace_id="image-replay-002"
     ).json()["data"]["idempotent_replay"]
     success = case in ("changed", "free", "paid")
-    assert sent == (
-        ["/v1/responses", "/v1/images/generations"]
-        if success
-        else ["/v1/responses"]
-        if case == "timeout"
-        else []
-    )
+    assert sent == (["/v1/responses", "/v1/images/generations"] if success else
+                    ["/v1/responses"] if case == "timeout" else [])
     with get_session(url) as session:
         run = session.scalars(select(RunRecord)).one()
         assert run.status == ("succeeded" if success else "failed"), run.error_code
@@ -6643,8 +6121,7 @@ def test_text_price_on_vision_model_does_not_authorize_image_input(tmp_path: Pat
     url, client, provider = _build_client(tmp_path, qualify_text=False)
     with get_session(url) as session:
         session.query(CatalogCapabilityEvidence).filter_by(
-            instance_id="openai-wp-ai-vision-test",
-            capability="vision",
+            instance_id="openai-wp-ai-vision-test", capability="vision",
         ).delete()
         session.commit()
     _price_first_probe(url, client, provider, feature="vision")
@@ -6658,8 +6135,6 @@ def test_text_price_on_vision_model_does_not_authorize_image_input(tmp_path: Pat
     assert response.status_code == 400, response.text
     assert response.json()["error_code"] == "provider.budget_configuration_missing"
     assert response.json()["data"]["routing_eligible"] is False
-
-
 def test_signed_workspace_readonly_round_trip_projects_one_declared_call(tmp_path: Path) -> None:
     database_url, client, provider = _build_client(tmp_path, price_text=True)
 
@@ -6731,66 +6206,40 @@ def test_signed_workspace_readonly_round_trip_projects_one_declared_call(tmp_pat
         assert "fixture-link" in request.input_payload["input"][-1]["content"]
         return ProviderExecutionResult(
             output={"response_status": "completed", "output_text": "See fixture-link"},
-            latency_ms=10,
-            tokens_in=24,
-            tokens_out=5,
-            cost=0,
+            latency_ms=10, tokens_in=24, tokens_out=5, cost=0,
         )
 
     provider.execute = finish  # type: ignore[method-assign]
     scene = payload["input"]["operation_contract"]["request"]
     scene["final_answer"] = True
     call = output["function_calls"][0]
-    scene["messages"].extend(
-        [
-            {"role": "model", "parts": [{"type": "function_call", **call}]},
-            {
-                "role": "user",
-                "parts": [
-                    {
-                        "type": "function_response",
-                        "name": call["name"],
-                        "id": call["id"],
-                        "response": {"link": "fixture-link"},
-                    }
-                ],
-            },
-        ]
-    )
+    scene["messages"].extend([
+        {"role": "model", "parts": [{"type": "function_call", **call}]},
+        {"role": "user", "parts": [{
+            "type": "function_response", "name": call["name"], "id": call["id"],
+            "response": {"link": "fixture-link"},
+        }]},
+    ])
     runtime = WordPressOperationRuntime()
     final_input = runtime.build_provider_input(payload["input"])
     unexpected = runtime.prepare_provider_output(
         input_payload=final_input,
-        provider_output={
-            "tool_calls": [
-                {
-                    "id": "new-call",
-                    "type": "function",
-                    "function": {"name": call["name"], "arguments": "{}"},
-                }
-            ]
-        },
+        provider_output={"tool_calls": [{
+            "id": "new-call", "type": "function",
+            "function": {"name": call["name"], "arguments": "{}"},
+        }]},
     )
     assert not unexpected.accepted and unexpected.output == {}
     assert unexpected.error_code == "provider.workspace_tool_undeclared"
 
     body_bytes = json.dumps(payload).encode("utf-8")
-    final = client.post(
-        "/v1/runtime/execute",
-        content=body_bytes,
-        headers=merge_json_headers(
-            build_auth_headers(
-                "POST",
-                "/v1/runtime/execute",
-                body=body_bytes,
-                site_id="site_alpha",
-                key_id=TEST_KEY_ID,
-                secret=TEST_SECRET,
-                nonce="nonce-workspace-final",
-                idempotency_key="workspace-final",
-            )
-        ),
-    )
+    final = client.post("/v1/runtime/execute", content=body_bytes, headers=merge_json_headers(
+        build_auth_headers(
+            "POST", "/v1/runtime/execute", body=body_bytes, site_id="site_alpha",
+            key_id=TEST_KEY_ID, secret=TEST_SECRET, nonce="nonce-workspace-final",
+            idempotency_key="workspace-final",
+        )
+    ))
     assert final.status_code == 200, final.text
     assert final.json()["data"]["result"]["output"] == {"output_text": "See fixture-link"}
 
@@ -6823,7 +6272,6 @@ def test_workspace_readonly_rejects_unknown_tool_before_provider(tmp_path: Path)
     assert response.json()["error_code"] == "wordpress_operation.workspace_tool_invalid"
     assert not provider.requests
 
-
 def test_workspace_readonly_rejects_missing_response_name_and_unresolved_call(
     tmp_path: Path,
 ) -> None:
@@ -6850,20 +6298,18 @@ def test_workspace_readonly_rejects_missing_response_name_and_unresolved_call(
 
     response = _execute(
         client,
-        payload(
-            [
-                {
-                    "role": "user",
-                    "parts": [
-                        {
-                            "type": "function_response",
-                            "id": "unknown",
-                            "response": {"name": "demo"},
-                        }
-                    ],
-                }
-            ]
-        ),
+        payload([
+            {
+                "role": "user",
+                "parts": [
+                    {
+                        "type": "function_response",
+                        "id": "unknown",
+                        "response": {"name": "demo"},
+                    }
+                ],
+            }
+        ]),
         idempotency_key="workspace-missing-response-name",
     )
     assert response.status_code == 400
@@ -6874,21 +6320,19 @@ def test_workspace_readonly_rejects_missing_response_name_and_unresolved_call(
     _, second_client, second_provider = _build_client(second_dir, price_text=True)
     response = _execute(
         second_client,
-        payload(
-            [
-                {
-                    "role": "model",
-                    "parts": [
-                        {
-                            "type": "function_call",
-                            "id": "open",
-                            "name": "wpab__ai__get-site-info",
-                            "arguments": {},
-                        }
-                    ],
-                }
-            ]
-        ),
+        payload([
+            {
+                "role": "model",
+                "parts": [
+                    {
+                        "type": "function_call",
+                        "id": "open",
+                        "name": "wpab__ai__get-site-info",
+                        "arguments": {},
+                    }
+                ],
+            }
+        ]),
         idempotency_key="workspace-unresolved-call",
     )
     assert response.status_code == 400
@@ -7050,7 +6494,6 @@ def test_workspace_readonly_rejects_unresolved_call_overflow_and_model_response(
             "name": "wpab__ai__get-site-info",
             "arguments": {},
         }
-
     with pytest.raises(WordPressOperationContractViolation) as overflow:
         validate_wordpress_operation_contract(
             contract(
@@ -7084,7 +6527,9 @@ def test_workspace_readonly_rejects_unresolved_call_overflow_and_model_response(
     assert response.value.error_code == "wordpress_operation.workspace_response_invalid"
 
     with pytest.raises(WordPressOperationContractViolation) as whitespace:
-        validate_wordpress_operation_contract(contract([{"role": "model", "parts": [call(" ")]}]))
+        validate_wordpress_operation_contract(
+            contract([{"role": "model", "parts": [call(" ")]}])
+        )
     assert whitespace.value.error_code == "wordpress_operation.workspace_call_invalid"
 
 
@@ -7109,21 +6554,15 @@ def test_workspace_readonly_rejects_tool_calls_finish_without_calls() -> None:
     assert decision.error_code == "provider.workspace_tool_call_invalid"
 
 
-@pytest.mark.parametrize(
-    ("count", "name", "args", "reason"),
-    [
-        (3, "read", "{}", "count_invalid"),
-        (1, "other", "{}", "undeclared"),
-        (1, "read", "{", "arguments_json"),
-        (1, "read", "[]", "arguments_shape"),
-        (2, "read", "{}", "identity_invalid"),
-    ],
-)
+@pytest.mark.parametrize(("count", "name", "args", "reason"), [
+    (3, "read", "{}", "count_invalid"),
+    (1, "other", "{}", "undeclared"),
+    (1, "read", "{", "arguments_json"),
+    (1, "read", "[]", "arguments_shape"),
+    (2, "read", "{}", "identity_invalid"),
+])
 def test_workspace_readonly_rejects_invalid_batch_without_payload(
-    count: int,
-    name: str,
-    args: str,
-    reason: str,
+    count: int, name: str, args: str, reason: str,
 ) -> None:
     call = {"type": "function", "id": "opaque", "function": {"name": name, "arguments": args}}
     decision = WordPressOperationRuntime().prepare_provider_output(
@@ -7186,20 +6625,13 @@ def test_workspace_identifier_family_is_bounded_and_not_an_ability_dispatcher() 
         )
         assert payload["tools"][0]["function"]["parameters"] == schema
     first = {
-        "type": "function",
-        "id": "b",
+        "type": "function", "id": "b",
         "function": {"name": name, "arguments": json.dumps({"selection": choices[0]})},
     }
-    for arguments in [
-        call["arguments"],
-        {},
-        {"selection": "other:scope=public"},
-        {"selection": choices[0], "raw": True},
-        {"selection": []},
-    ]:
+    for arguments in [call["arguments"], {}, {"selection": "other:scope=public"},
+                      {"selection": choices[0], "raw": True}, {"selection": []}]:
         second = {
-            "type": "function",
-            "id": "c",
+            "type": "function", "id": "c",
             "function": {"name": name, "arguments": json.dumps(arguments)},
         }
         decision = WordPressOperationRuntime().prepare_provider_output(

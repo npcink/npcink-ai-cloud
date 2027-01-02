@@ -19,7 +19,7 @@ from app.core.models import (
 )
 from app.domain.catalog.service import CatalogService
 from app.domain.model_capabilities.probes import vision_probe_fingerprint
-from app.domain.routing.errors import RoutingNoCandidatesError
+from app.domain.routing.errors import RoutingNoCandidatesError, RoutingProfileNotFoundError
 from app.domain.routing.service import RoutingService
 from tests.conftest import (
     seed_provider_model_allowlist,
@@ -296,10 +296,7 @@ def test_routing_service_accepts_allowlisted_model_with_saved_execution_credenti
     init_schema(database_url)
     CatalogService(database_url).refresh_catalog()
     seed_provider_model_allowlist(
-        database_url,
-        provider_id="openai",
-        kind="openai_compatible",
-        model_ids=["gpt-4.1-mini"],
+        database_url, provider_id="openai", kind="openai_compatible", model_ids=["gpt-4.1-mini"],
     )
 
     with pytest.raises(RoutingNoCandidatesError):
@@ -436,7 +433,8 @@ def test_routing_service_requires_current_verified_capability_evidence(
     with get_session(database_url) as session:
         evidence = session.scalar(
             select(CatalogCapabilityEvidence).where(
-                CatalogCapabilityEvidence.instance_id == "openai-us-east-vision-default",
+                CatalogCapabilityEvidence.instance_id
+                == "openai-us-east-vision-default",
                 CatalogCapabilityEvidence.capability == "vision",
                 CatalogCapabilityEvidence.route_fingerprint == fingerprint,
             )

@@ -27,6 +27,7 @@ from app.domain.catalog.service import CatalogService
 from app.domain.runtime import provider_budget, provider_execution
 from app.domain.runtime.models import RuntimeRequest
 from app.domain.runtime.service import RuntimeService
+from app.domain.hosted_model_defaults import TEXT_RUNTIME_PROFILE_ID
 from app.domain.wordpress_ai_connector.routing_profiles import TEXT_MODEL_SOURCE_PROFILE_ID
 from tests.conftest import (
     bind_fixture_provider_route,
@@ -115,9 +116,7 @@ class RecordingProviderAdapter:
                 error_code,
                 str(outcome.get("error_message") or error_code),
                 retryable=(bool(outcome["retryable"]) if "retryable" in outcome else None),
-                tokens_in=inputs,
-                tokens_out=outputs,
-                reported_usage=usage,
+                tokens_in=inputs, tokens_out=outputs, reported_usage=usage,
                 cost=float(outcome.get("cost") or 0.0),
             )
 
@@ -127,9 +126,7 @@ class RecordingProviderAdapter:
         return ProviderExecutionResult(
             output=dict(output),
             latency_ms=int(outcome.get("latency_ms") or 0),
-            tokens_in=inputs,
-            tokens_out=outputs,
-            reported_usage=usage,
+            tokens_in=inputs, tokens_out=outputs, reported_usage=usage,
             cost=float(outcome.get("cost") or 0.0),
         )
 
@@ -144,8 +141,7 @@ class RuntimeHarness:
 def runtime_harness(
     tmp_path: Path,
     adapters: list[RecordingProviderAdapter],
-    *,
-    configured: bool = True,
+    *, configured: bool = True,
 ) -> Iterator[RuntimeHarness]:
     database_url = f"sqlite+pysqlite:///{tmp_path / 'provider-execution.sqlite3'}"
     settings = Settings(
@@ -171,9 +167,7 @@ def runtime_harness(
                 model_ids=[adapter.model_id],
             )
             bind_fixture_provider_route(
-                database_url,
-                adapter,
-                connection_id=adapter.provider_id,
+                database_url, adapter, connection_id=adapter.provider_id,
             )
         seed_verified_text_model_evidence(database_url)
         with get_session(database_url) as session:
@@ -320,11 +314,8 @@ def test_retryable_candidate_recovers_on_same_instance_with_complete_evidence(
                 "tokens_in": 11,
                 "tokens_out": 0,
                 "provider_cost_cny": {
-                    "amount": 0.000022,
-                    "status": "complete",
-                    "known_count": 1,
-                    "unknown_count": 0,
-                    "legacy_missing_snapshot_count": 0,
+                    "amount": 0.000022, "status": "complete", "known_count": 1,
+                    "unknown_count": 0, "legacy_missing_snapshot_count": 0,
                 },
                 "retry_count": 0,
                 "fallback_used": False,
@@ -341,11 +332,8 @@ def test_retryable_candidate_recovers_on_same_instance_with_complete_evidence(
                 "tokens_in": 8,
                 "tokens_out": 5,
                 "provider_cost_cny": {
-                    "amount": 0.000056,
-                    "status": "complete",
-                    "known_count": 1,
-                    "unknown_count": 0,
-                    "legacy_missing_snapshot_count": 0,
+                    "amount": 0.000056, "status": "complete", "known_count": 1,
+                    "unknown_count": 0, "legacy_missing_snapshot_count": 0,
                 },
                 "retry_count": 1,
                 "fallback_used": False,
@@ -454,11 +442,8 @@ def test_fallback_eligible_error_moves_to_next_candidate_without_losing_result(
             ("provider_fallback", None, "", False, True),
         ]
         assert result["provider_calls"][0]["provider_cost_cny"] == {
-            "amount": 0.000008,
-            "status": "complete",
-            "known_count": 1,
-            "unknown_count": 0,
-            "legacy_missing_snapshot_count": 0,
+            "amount": 0.000008, "status": "complete", "known_count": 1,
+            "unknown_count": 0, "legacy_missing_snapshot_count": 0,
         }
         assert result["provider_calls"][1] == {
             "provider_id": "provider_fallback",
@@ -469,11 +454,8 @@ def test_fallback_eligible_error_moves_to_next_candidate_without_losing_result(
             "tokens_in": 7,
             "tokens_out": 6,
             "provider_cost_cny": {
-                "amount": 0.000062,
-                "status": "complete",
-                "known_count": 1,
-                "unknown_count": 0,
-                "legacy_missing_snapshot_count": 0,
+                "amount": 0.000062, "status": "complete", "known_count": 1,
+                "unknown_count": 0, "legacy_missing_snapshot_count": 0,
             },
             "retry_count": 0,
             "fallback_used": True,
@@ -533,8 +515,7 @@ def test_site_qa_candidates_share_the_provider_time_budget(
 
     answer: dict[str, object] = {"output": {"output_text": "site answer"}}
     primary_error = (
-        "provider.invalid_request"
-        if expected == "provider.invalid_request"
+        "provider.invalid_request" if expected == "provider.invalid_request"
         else "provider.upstream_unavailable"
     )
     primary = TimedAdapter(
@@ -742,18 +723,13 @@ def test_retryable_error_marks_exhaustion_after_the_configured_last_attempt(
 
 @pytest.mark.parametrize("preferred", ["backup", "not-bound", ""])
 def test_resolve_and_execute_share_profile_preference_without_adding_candidates(
-    tmp_path: Path,
-    preferred: str,
+    tmp_path: Path, preferred: str,
 ) -> None:
     ledger: list[dict[str, object]] = []
     adapters = [
         RecordingProviderAdapter(
-            provider_id=name,
-            model_id=name,
-            instance_id=name,
-            tier=tier,
-            outcomes=[{"output": {"output_text": "ok"}}],
-            attempt_ledger=ledger,
+            provider_id=name, model_id=name, instance_id=name, tier=tier,
+            outcomes=[{"output": {"output_text": "ok"}}], attempt_ledger=ledger,
         )
         for name, tier in (("primary", "balanced"), ("backup", "economy"))
     ]
@@ -763,8 +739,7 @@ def test_resolve_and_execute_share_profile_preference_without_adding_candidates(
             profile = CatalogRepository(session).get_routing_profile(request.profile_id)
             assert profile is not None
             profile.default_policy_json = {
-                **profile.default_policy_json,
-                "preferred_instance_id": preferred,
+                **profile.default_policy_json, "preferred_instance_id": preferred,
             }
             session.commit()
         plan = harness.service.resolve(request)
