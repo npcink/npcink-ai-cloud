@@ -30,9 +30,6 @@ from app.adapters.providers.base import (
 )
 from app.adapters.providers.compatibility import NormalizedProviderUsage
 from app.adapters.providers.openai import OpenAIProviderAdapter
-from app.adapters.repositories.catalog_repository import (
-    CatalogRepository,
-)
 from app.api.main import create_app
 from app.core.config import Settings
 from app.core.db import get_engine, get_session, init_schema
@@ -57,7 +54,7 @@ from app.core.models import (
 from app.core.services import CloudServices
 from app.domain.catalog.service import CatalogService
 from app.domain.health.scoring import NO_RECENT_PROVIDER_CALLS_REASON
-from app.domain.hosted_model_defaults import VISION_RUNTIME_PROFILE_ID
+from app.domain.hosted_model_defaults import TEXT_RUNTIME_PROFILE_ID, VISION_RUNTIME_PROFILE_ID
 from app.domain.image_generation.provider_fetch import ProviderFetchedImage, _validate_provider_url
 from app.domain.media_artifacts.input_loading import VISION_IMAGE_MAX_BYTES
 from app.domain.media_artifacts.store import LocalVolumeArtifactStore
@@ -79,11 +76,9 @@ from app.domain.wordpress_ai_connector.contracts import (
 )
 from app.domain.wordpress_ai_connector.routing_profiles import (
     TEXT_MODEL_PROFILE_IDS,
-    TEXT_RUNTIME_PROFILE_ID,
-    TEXT_RUNTIME_PROFILE_ID,
+    TEXT_MODEL_SOURCE_PROFILE_ID,
     WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
     WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID,
-    TEXT_MODEL_SOURCE_PROFILE_ID,
 )
 from app.domain.wordpress_ai_connector.runtime import WordPressOperationRuntime
 from tests.conftest import (
@@ -3165,7 +3160,9 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
     assert short_text["tasks"] == []
     assert short_text["routing_intent"] == "content.text_model_source"
     alt_text_vision = next(
-        profile for profile in data["profiles"] if profile["profile_id"] == VISION_RUNTIME_PROFILE_ID
+        profile
+        for profile in data["profiles"]
+        if profile["profile_id"] == VISION_RUNTIME_PROFILE_ID
     )
     assert alt_text_vision["execution_kind"] == "vision"
     assert alt_text_vision["routing_intent"] == "media.alt_text_vision"
@@ -4588,7 +4585,10 @@ def test_admin_runtime_profiles_matches_routing_readiness_for_projection_and_put
 
     profiles_by_id = {profile["profile_id"]: profile for profile in data["profiles"]}
     assert profiles_by_id[TEXT_MODEL_SOURCE_PROFILE_ID]["candidate_instance_ids"] == []
-    assert profiles_by_id[VISION_RUNTIME_PROFILE_ID]["candidate_instance_ids"] == ["openai-wp-ai-vision-test"]
+    assert (
+        profiles_by_id[VISION_RUNTIME_PROFILE_ID]["candidate_instance_ids"]
+        == ["openai-wp-ai-vision-test"]
+    )
     assert profiles_by_id[WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID][
         "candidate_instance_ids"
     ] == ["openai-wp-ai-image-test"]

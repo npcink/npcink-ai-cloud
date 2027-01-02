@@ -306,7 +306,9 @@ def test_responses_quote_does_not_qualify_shared_text_runtime_or_admin_trial(
     with get_session(url) as session:
         session.get_one(CatalogModel, "beta/flash").feature = feature
         session.get_one(Site, "site_alpha").site_url = CONNECTOR_SITE_URL
-        session.get_one(RoutingBinding, "cloud.text-model-source").candidate_instance_ids = ["beta_text"]
+        session.get_one(
+            RoutingBinding, "cloud.text-model-source"
+        ).candidate_instance_ids = ["beta_text"]
         session.add(ServiceSetting(
             setting_id="provider_account_spend_budget", setting_kind="runtime", enabled=True,
             status="ready", config_json={"providers": {"beta": {"daily_cny": 1, "monthly_cny": 5}}},
@@ -360,7 +362,9 @@ def test_responses_quote_does_not_qualify_shared_text_runtime_or_admin_trial(
     assert stored_proofs() == before
     # With real route evidence the same binding and quote become selectable, without repricing.
     _prepare_quote(url)
-    selected = RoutingService(url).resolve(profile_id="cloud.text-model-source", execution_kind="text")
+    selected = RoutingService(url).resolve(
+        profile_id="cloud.text-model-source", execution_kind="text"
+    )
     candidate, = selected.candidates
     assert candidate.instance_id == "beta_text" and candidate.text_price_cny == quote
 

@@ -9,8 +9,8 @@ from app.domain.hosted_model_defaults import VISION_RUNTIME_PROFILE_ID
 from app.domain.routing.errors import RoutingError
 from app.domain.routing.service import RoutingService
 from app.domain.wordpress_ai_connector.routing_profiles import (
-    WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
     TEXT_MODEL_SOURCE_PROFILE_ID,
+    WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
 )
 
 CONTRACT_VERSION = "wordpress-ai-capabilities-v1"

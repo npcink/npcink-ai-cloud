@@ -161,10 +161,10 @@ from app.domain.wordpress_ai_connector.routing_profiles import (
     HOSTED_PROFILE_CONTRACT,
     TEXT_MODEL_CONSUMER_PROFILE_IDS,
     TEXT_MODEL_PROFILE_IDS,
+    TEXT_MODEL_SOURCE_PROFILE_ID,
     WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID,
     WP_AI_CONNECTOR_PROFILE_SPECS,
     WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID,
-    TEXT_MODEL_SOURCE_PROFILE_ID,
     runtime_candidate_source_profile_id,
     wordpress_ai_profile_supports_endpoint,
 )

@@ -27,7 +27,6 @@ from app.domain.catalog.service import CatalogService
 from app.domain.runtime import provider_budget, provider_execution
 from app.domain.runtime.models import RuntimeRequest
 from app.domain.runtime.service import RuntimeService
-from app.domain.hosted_model_defaults import TEXT_RUNTIME_PROFILE_ID
 from app.domain.wordpress_ai_connector.routing_profiles import TEXT_MODEL_SOURCE_PROFILE_ID
 from tests.conftest import (
     bind_fixture_provider_route,

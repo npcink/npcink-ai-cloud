@@ -19,7 +19,7 @@ from app.core.models import (
 )
 from app.domain.catalog.service import CatalogService
 from app.domain.model_capabilities.probes import vision_probe_fingerprint
-from app.domain.routing.errors import RoutingNoCandidatesError, RoutingProfileNotFoundError
+from app.domain.routing.errors import RoutingNoCandidatesError
 from app.domain.routing.service import RoutingService
 from tests.conftest import (
     seed_provider_model_allowlist,

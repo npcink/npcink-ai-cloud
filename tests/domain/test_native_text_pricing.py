@@ -334,8 +334,6 @@ def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_pat
     shared = {
         "cloud.text-model-source": "text",
         "cloud.text-runtime": "text",
-        "cloud.text-runtime": "text",
-        "cloud.text-runtime": "text",
     }
     independent = {
         "vision.default": ("vision", adapter.instance_id),
@@ -425,7 +423,9 @@ def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_pat
 
         # Neither shared nor independent vision is authorized by text evidence.
         with pytest.raises(RoutingNoCandidatesError):
-            service.routing_service.resolve(profile_id="cloud.vision-runtime", execution_kind="vision")
+            service.routing_service.resolve(
+                profile_id="cloud.vision-runtime", execution_kind="vision"
+            )
         with pytest.raises(RoutingNoCandidatesError):
             service.routing_service.resolve(profile_id="vision.default", execution_kind="vision")
         with get_session(harness.database_url) as session:
@@ -447,7 +447,9 @@ def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_pat
                 )
             session.commit()
         # Both proofs now exist. A text quote still cannot authorize visual input.
-        vision = service.routing_service.resolve(profile_id="cloud.vision-runtime", execution_kind="vision")
+        vision = service.routing_service.resolve(
+            profile_id="cloud.vision-runtime", execution_kind="vision"
+        )
         # Vision owns an independent candidate chain; text pricing evidence
         # must not authorize or leak into visual execution.
         assert vision.selected_candidate.text_price_cny is None

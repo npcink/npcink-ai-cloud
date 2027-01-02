@@ -134,7 +134,10 @@ def test_0082_moves_legacy_vision_configuration_to_canonical_profile() -> None:
         "vision.fallback",
     ]
     assert canonical_binding["selection_policy_json"]["operator_note"] == "keep this note"
-    assert provider["config_json"]["runtime_profile_ids"] == ["cloud.vision-runtime", "cloud.text-runtime"]
+    assert provider["config_json"]["runtime_profile_ids"] == [
+        "cloud.vision-runtime",
+        "cloud.text-runtime",
+    ]
 
 
 def test_0082_preserves_an_explicitly_empty_legacy_admin_chain() -> None:

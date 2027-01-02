@@ -23,7 +23,6 @@ from app.core.config import Settings
 from app.core.db import get_session, init_schema
 from app.core.models import (
     CatalogModel,
-    CreditLedgerEntry,
     MediaArtifact,
     ProviderBudgetClaim,
     ProviderCallRecord,

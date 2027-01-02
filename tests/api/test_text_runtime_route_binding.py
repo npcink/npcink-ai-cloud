@@ -38,7 +38,6 @@ from app.domain.runtime.service import RuntimeService
 from app.workers.runtime_queue import _build_runtime_service
 from tests.api.test_article_review_runtime import review_payload
 from tests.api.test_wordpress_ai_connector_runtime import (
-    TEXT_RUNTIME_PROFILE_ID,
     TEXT_MODEL_SOURCE_PROFILE_ID,
     _build_client,
     _editorial_notes_payload,

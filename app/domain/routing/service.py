@@ -20,6 +20,13 @@ from app.domain.catalog.pricing import (
     read_image_price_cny,
     read_text_price_cny,
 )
+from app.domain.hosted_model_defaults import (
+    LEGACY_IMAGE_GENERATION_PROFILE_ID,
+    TEXT_MODEL_SOURCE_PROFILE_ID,
+    TEXT_RUNTIME_PROFILE_ID,
+    VISION_RUNTIME_PROFILE_ID,
+    WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
+)
 from app.domain.model_capabilities.contracts import model_supports_execution_kind
 from app.domain.model_capabilities.evidence import (
     text_dispatch_fingerprint,
@@ -37,13 +44,6 @@ from app.domain.routing.errors import (
     RoutingProfileNotFoundError,
 )
 from app.domain.routing.models import FROZEN_TEXT_ROUTES, RoutingCandidate, RoutingResolution
-from app.domain.hosted_model_defaults import (
-    LEGACY_IMAGE_GENERATION_PROFILE_ID,
-    TEXT_MODEL_SOURCE_PROFILE_ID,
-    TEXT_RUNTIME_PROFILE_ID,
-    VISION_RUNTIME_PROFILE_ID,
-    WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
-)
 from app.domain.wordpress_ai_connector.routing_profiles import (
     TEXT_MODEL_PROFILE_IDS,
     WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID,

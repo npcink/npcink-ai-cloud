@@ -16,7 +16,13 @@ from app.adapters.providers.base import (
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.core.db import dispose_engine, get_engine, get_session, init_schema
-from app.core.models import CatalogInstance, CatalogModel, CatalogRevision, ProviderConnection, RoutingBinding
+from app.core.models import (
+    CatalogInstance,
+    CatalogModel,
+    CatalogRevision,
+    ProviderConnection,
+    RoutingBinding,
+)
 from app.domain.catalog.service import CatalogService
 from app.domain.hosted_model_defaults import (
     CATALOG_IMAGE_GENERATION_MODEL_ID,
@@ -429,7 +435,10 @@ def test_text_ai_recommendations_follow_text_model_without_free_model_tags(
 
     models = service.list_models(recommended_for=TEXT_RUNTIME_PROFILE_ID)
 
-    assert models["recommended_sets"][TEXT_RUNTIME_PROFILE_ID]["model_ids"] == ["gpt-hosted-free-next"]
+    assert (
+        models["recommended_sets"][TEXT_RUNTIME_PROFILE_ID]["model_ids"]
+        == ["gpt-hosted-free-next"]
+    )
     assert models["recommended_sets"][TEXT_RUNTIME_PROFILE_ID]["instance_ids"] == [
         "openai-global-hosted-free-next"
     ]
@@ -811,7 +820,10 @@ def test_refresh_catalog_replaces_stale_provider_models_and_bindings(
         "deepseek-us-east-text-quality",
         "deepseek-us-east-text-balanced",
     ]
-    assert "gpt-4.1-mini" not in text_models["recommended_sets"][TEXT_RUNTIME_PROFILE_ID]["model_ids"]
+    assert (
+        "gpt-4.1-mini"
+        not in text_models["recommended_sets"][TEXT_RUNTIME_PROFILE_ID]["model_ids"]
+    )
 
     dispose_engine(database_url)
 
