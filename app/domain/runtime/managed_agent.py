@@ -90,9 +90,23 @@ class RecentResult(Strict):
     posts: list[PostChecks] = Field(max_length=5)
 
 
+class Directory(Strict):
+    taxonomy: Literal["category", "post_tag"]
+
+
+class Term(Strict):
+    name: str = Field(min_length=1, max_length=200)
+    count: int = Field(ge=0, le=2**53 - 1)
+
+
+class DirectoryResult(Directory):
+    total: int = Field(ge=0, le=2**53 - 1)
+    terms: list[Term] = Field(max_length=10)
+
+
 class Result(Strict):
     id: EventID
-    data: SearchResult | ReadResult | RecentResult
+    data: SearchResult | ReadResult | RecentResult | DirectoryResult
     search_run_id: str | None = Field(default=None, max_length=191)
 
 
@@ -138,8 +152,8 @@ class Recent(Strict):
 
 class Call(Strict):
     id: EventID
-    name: Literal["search_articles", "get_article", "list_recent_posts"]
-    input: Search | ReadPage | Read | Recent
+    name: Literal["search_articles", "get_article", "list_recent_posts", "list_taxonomy_terms"]
+    input: Search | ReadPage | Read | Recent | Directory
 
 
 CALLS: TypeAdapter[list[Call]] = TypeAdapter(
@@ -156,7 +170,12 @@ def _reject(status: int = 409) -> RuntimeErrorBase:
 
 
 def _pending(
-    state: dict[str, Any], raw: object, *, recent: bool = False, reader: bool = False
+    state: dict[str, Any],
+    raw: object,
+    *,
+    terms: bool = False,
+    recent: bool = False,
+    reader: bool = False,
 ) -> list[dict[str, Any]]:
     calls = CALLS.validate_python(raw, strict=True)
     seen = set(state["seen"])
@@ -166,7 +185,19 @@ def _pending(
         seen.add(call.id)
         if "recent_count" in state:
             raise ValueError("Recent list already submitted")
-        if call.name == "list_recent_posts" and isinstance(call.input, Recent):
+        directories = state.get("directories", {})
+        if call.name == "list_taxonomy_terms" and isinstance(call.input, Directory):
+            if (
+                not terms
+                or len(calls) != 1
+                or state["queries"]
+                or len(seen) != len(directories) + 1
+                or call.input.taxonomy in directories
+            ):
+                raise ValueError("Invalid directory scope")
+        elif directories:
+            raise ValueError("Unexpected tool after directory")
+        elif call.name == "list_recent_posts" and isinstance(call.input, Recent):
             if not recent or state["queries"] or state["seen"] or len(calls) != 1:
                 raise ValueError("Invalid recent list scope")
         elif call.name == "search_articles" and isinstance(call.input, Search):
@@ -330,6 +361,16 @@ def _validate_results(
             raise _reject()
         if call["name"] == "search_articles" and isinstance(result.data, SearchResult):
             state["hits"].extend(m.id for m in result.data.matches)
+        elif call["name"] == "list_taxonomy_terms" and isinstance(result.data, DirectoryResult):
+            data = result.data
+            counts = [term.count for term in data.terms]
+            if (
+                data.taxonomy != call["input"]["taxonomy"]
+                or len(counts) != min(10, data.total)
+                or counts != sorted(counts, reverse=True)
+            ):
+                raise _reject()
+            state.setdefault("directories", {})[data.taxonomy] = data.total
         elif call["name"] == "list_recent_posts" and isinstance(result.data, RecentResult):
             posts = result.data.posts
             if len(posts) > call["input"]["limit"] or len({p.id for p in posts}) != len(posts):
@@ -365,6 +406,12 @@ def _validate_results(
 
 def _scoped_answer(state: dict[str, Any], answer: str) -> str:
     # Only signed tool receipts, never IDs inferred from the model's prose.
+    if state.get("directories"):
+        labels = {"category": "分类", "post_tag": "标签"}
+        scope = "、".join(
+            f"{labels[k]} {min(n, 10)}/{n} 项" for k, n in state["directories"].items()
+        )
+        return f"本次范围：{scope}，按关联数降序，未读取正文。\n\n{answer}"
     if "recent_count" in state:
         return f"本次范围：最近 {state['recent_count']} 篇公开文章的字段，未读取正文。\n\n{answer}"
     if not state["queries"]:
@@ -415,6 +462,7 @@ def advance(
         raise _reject()
     if step.reader and not (reader or (formal and settings.managed_binding is not None)):
         raise _reject()
+    terms = type(client) is ZhipuReplay and grant is None and client.terms
     recent = type(client) is ZhipuReplay and grant is None and client.recent_posts
     now = datetime.now(UTC)
     with get_session(settings.database_url) as db:
@@ -608,6 +656,7 @@ def advance(
             if (
                 run.status == "running"
                 and state.get("seen")
+                and not (terms and state.get("directories") and not state["queries"])
                 and not (recent and "recent_count" in state and not state["queries"])
                 and not (run.policy_json or {}).get("managed_search")
             ):
@@ -667,7 +716,9 @@ def advance(
                 if event["status"] == "waiting":
                     state.update(
                         status="waiting",
-                        calls=_pending(state, event["calls"], recent=recent, reader=reader),
+                        calls=_pending(
+                            state, event["calls"], terms=terms, recent=recent, reader=reader
+                        ),
                     )
                     for call in state["calls"]:
                         if call["name"] == "search_articles":
@@ -679,7 +730,7 @@ def advance(
                     answer = event["answer"]
                     if not isinstance(answer, str) or not answer.strip() or len(answer) > 4000:
                         raise ValueError("Invalid answer")
-                    if scoped or reader or "recent_count" in state:
+                    if scoped or reader or "recent_count" in state or state.get("directories"):
                         answer = _scoped_answer(state, answer)
                         if len(answer) > 4000:
                             raise ValueError("Exceeded delivery limit")

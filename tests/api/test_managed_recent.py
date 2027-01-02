@@ -9,7 +9,7 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from app.adapters.providers.zhipu_managed import _RECENT, _TOOLS, ZhipuReplay
+from app.adapters.providers.zhipu_managed import _RECENT, _TERMS, _TOOLS, ZhipuReplay
 from app.core.db import get_session
 from app.core.models import CreditLedgerEntry, ProviderBudgetClaim, RunRecord
 from tests.api.test_managed_agent import PATH, configured, send
@@ -20,16 +20,20 @@ from tests.conftest import seed_site_auth
 TASK = "最近三篇文章哪些缺手动摘要、特色图或分类？"
 
 
-def recent_client(tmp_path):
+DIRECTORY_TASK = "分类和标签的关联数分别是多少？"
+
+
+def recent_client(tmp_path, *, terms=False):
     url, _, _, client = _build_client(tmp_path)
     wire = ZhipuWire()
-    wire.snapshot["agent"]["tools"] = [*_TOOLS, _RECENT]
+    wire.snapshot["agent"]["tools"] = [*_TOOLS, _TERMS, _RECENT] if terms else [*_TOOLS, _RECENT]
     adapter = ZhipuReplay(
         api_key="offline",
         agent_id="agt_pilot",
         environment_id="env_pilot",
         transport=httpx.MockTransport(wire.handle),
-        approved_task=TASK,
+        approved_task=DIRECTORY_TASK if terms else TASK,
+        terms=terms,
         recent_posts=True,
     )
     client = configured(client, adapter)
@@ -75,6 +79,10 @@ def test_recent_scope(tmp_path):
     "case",
     [
         "recent",
+        "recent-terms",
+        "recent-terms-empty",
+        "recent-terms-error",
+        "recent-terms-revoke",
         "recent-empty",
         "recent-revoke",
         "recent-error",
@@ -134,7 +142,7 @@ def test_recent_cross_repo(tmp_path, case, monkeypatch, request):
         request.addfinalizer(host.close)
         client = host.enter_context(TestClient(create_app(client.app.state.services)))
     else:
-        url, client, wire = recent_client(tmp_path)
+        url, client, wire = recent_client(tmp_path, terms=case.startswith("recent-terms"))
     seed_site_auth(
         url,
         site_id="site_test",
@@ -194,7 +202,8 @@ def test_recent_cross_repo(tmp_path, case, monkeypatch, request):
                 packet = reply.json()
             pytest.fail("excess calls")
 
-        start = step(action="start", task=TASK)
+        directories = case.startswith("recent-terms")
+        start = step(action="start", task=DIRECTORY_TASK if directories else TASK)
         if case.endswith("-mismatch"):
             assert start["result"]["status"] == "failed" and not start["reads"]
             assert wire.created == 1 and not wire.posts
@@ -205,13 +214,31 @@ def test_recent_cross_repo(tmp_path, case, monkeypatch, request):
             return
         assert start.get("result", {}).get("status") == "running", start
         assert wire.created == 1
-        request_recent(wire)
+        if directories:
+            wire.events[1].update(name="list_taxonomy_terms", input={"taxonomy": "category"})
+        else:
+            request_recent(wire)
         result = step()
         if case.endswith(("-revoke", "-error")):
             assert result["error"] == "managed_agent_tool_unavailable", result
             again = step()
             assert again == dict(error="managed_agent_call_rejected", reads=result["reads"])
             assert wire.posts == ["user.message"]
+        elif directories:
+            wire.events[4].update(name="list_taxonomy_terms", input={"taxonomy": "post_tag"})
+            result = step()
+            for index, taxonomy, count in [(3, "category", 3), (6, "post_tag", 0)]:
+                data = json.loads(wire.events[index]["content"][0]["text"])
+                assert "使用历史" in data.pop("evidence_scope")
+                items = [] if case.endswith("-empty") else [dict(name="Garden", count=count)]
+                assert data == dict(taxonomy=taxonomy, terms=items, total=len(items))
+            final = step()
+            assert "未读取正文" in final["result"]["answer"] and step() == final
+            assert wire.posts == [
+                "user.message",
+                "user.custom_tool_result",
+                "user.custom_tool_result",
+            ]
         else:
             assert wire.posts == ["user.message", "user.custom_tool_result"], result
             posts = json.loads(wire.events[3]["content"][0]["text"])["posts"]
@@ -230,9 +257,14 @@ def test_recent_cross_repo(tmp_path, case, monkeypatch, request):
             assert "未读取正文" in final["result"]["answer"]
             assert step() == final
             assert len(wire.posts) == 2
-        assert result["reads"] == (
-            ["list"] if case.endswith(("-empty", "-error")) else ["list", "batch"]
-        )
+        if directories:
+            assert result["reads"] == (
+                ["category"] if case.endswith(("-error", "-revoke")) else ["category", "post_tag"]
+            )
+        else:
+            assert result["reads"] == (
+                ["list"] if case.endswith(("-empty", "-error")) else ["list", "batch"]
+            )
         php.stdin.close()
         assert php.wait(timeout=5) == 0
     with get_session(url) as db:
@@ -257,3 +289,38 @@ def test_recent_and_topic_are_exclusive():
             state["recent_count"] = 0
         with pytest.raises(ValueError):
             _pending(state, [second], recent=True, reader=True)
+
+
+def test_directory_receipts(tmp_path):
+    _, client, wire = recent_client(tmp_path, terms=True)
+    assert send(client, action="start", task=DIRECTORY_TASK).status_code == 200
+    wire.events[1].update(name="list_taxonomy_terms", input={"taxonomy": "category"}, id="evt_read")
+    wire.events[2]["stop_reason"]["event_ids"] = ["evt_read"]
+    assert send(client).json()["data"]["calls"][0]["name"] == "list_taxonomy_terms"
+    rows = [dict(name=str(i), count=i) for i in range(10, 0, -1)]
+
+    def submit(**changes):
+        data = dict(taxonomy="category", terms=rows, total=12) | changes
+        return send(client, action="submit", results=[dict(id="evt_read", data=data)])
+
+    assert submit(taxonomy="post_tag").status_code == 409
+    assert submit(terms=rows[:2]).status_code == 409
+    assert submit(terms=rows[::-1]).status_code == 409
+    assert submit(terms=[dict(rows[0], id=1), *rows[1:]]).status_code == 400
+    assert wire.posts == ["user.message"]
+    assert submit().status_code == submit().status_code == 200
+    assert "分类 10/12 项" in send(client).json()["data"]["answer"]
+    assert wire.posts == ["user.message", "user.custom_tool_result"]
+
+
+def test_directory_profile_and_repeated_call():
+    from app.domain.runtime.managed_agent import _pending
+
+    state = dict(seen=[], queries=[], hits=[])
+    call = dict(id="category1", name="list_taxonomy_terms", input={"taxonomy": "category"})
+    with pytest.raises(ValueError):
+        _pending(state, [call], recent=True, reader=True)
+    assert _pending(state, [call], terms=True)
+    state.update(seen=["category1"], directories={"category": 0})
+    with pytest.raises(ValueError):
+        _pending(state, [dict(call, id="category2")], terms=True)

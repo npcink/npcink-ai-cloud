@@ -95,6 +95,13 @@ _READER = {
     },
 }
 
+_TERMS = _tool(
+    "list_taxonomy_terms",
+    "分类或标签的名称及 WordPress 关联计数，降序前十。每类限一次，不与文章读取混用。",
+    "taxonomy",
+    {"type": "string", "enum": ["category", "post_tag"]},
+)
+
 _RECENT = _tool(
     "list_recent_posts",
     "按发布时间倒序列出最近公开文章及手动摘要、特色图片、分类的有无。与主题检索二选一。",
@@ -117,7 +124,9 @@ def _call(event: dict) -> dict:
     _require(event["type"] == "agent.custom_tool_use")
     name, args = event["name"], event["input"]
     _require(isinstance(args, dict))
-    if name == "list_recent_posts":
+    if name == "list_taxonomy_terms":
+        _require(set(args) == {"taxonomy"} and args["taxonomy"] in ("category", "post_tag"))
+    elif name == "list_recent_posts":
         _require(set(args) == {"limit"} and type(args["limit"]) is int and 1 <= args["limit"] <= 5)
     elif name == "search_articles":
         query = args["query"]
@@ -324,6 +333,8 @@ class _ZhipuSession:
         try:
             ref = {"type": "agent", "id": self._agent, "version": 1}
             tools = [_TOOLS[0], _READER] if self.reader else _TOOLS
+            if type(self) is ZhipuReplay and self.terms:
+                tools = [*tools, _TERMS]
             if self.recent_posts:
                 tools = [*tools, _RECENT]
             if self.reader:
@@ -379,6 +390,8 @@ class _ZhipuSession:
                 "next_offset 非零可续读，0 表示已到末段；truncated 表示本段不是全文。"
                 "未提供不等于原文不存在。"
             )
+        if "terms" in data:
+            scope = "关联计数可能重叠，不是近期公开文章数或使用历史。仅列前十，total 为目录总项数。"
         if "posts" in data:
             scope = "按发布时间倒序。manual_excerpt 指手动摘要，unknown 表示未知而非缺失。"
         check = "回答前按编号核对依据和截断，区分事实与建议，不虚构功能或承诺未执行的操作。"
@@ -414,10 +427,12 @@ class ZhipuReplay(_ZhipuSession):
         environment_id: str,
         transport: httpx.BaseTransport,
         approved_task: str,
+        terms: bool = False,
         recent_posts: bool = False,
         reader: bool = False,
     ) -> None:
         _require(not (reader and recent_posts))
+        self.terms = terms
         self.reader = reader
         self.recent_posts = recent_posts
         _require(type(transport) is httpx.MockTransport and api_key == "offline")
