@@ -25,6 +25,42 @@ Authority: self（简化流程与停止条件）；产品范围见 [Phase 1](pha
 
 **配置入口与编辑器收尾（2026-12-18）。** 密钥从「AI 资源」维护，Search / Fetch 报价在「搜索与图片」，知乎 Access Secret 也在该页；每日和每月上限在「服务设置 → 供应商预算」。核查顺序：账户凭据 → 服务开关和分项价格 → 共享预算 → 对应能力的实际回执。见[后台落实台账](../admin-information-hierarchy-implementation-ledger.md)。Toolbox #490 去掉多张选择，合并树在中文合成编辑器经 Addon 签名、Cloud 真实适配器和模拟上游，仅请求一张、显示预览、无直接写入。没有用真实站点或真实供应商重跑。
 
+## C3｜WordPress 原生能力复用（2027-01-02）
+
+本次只查已有调用，不重开 Cloud 全仓轮扫。依据 [Toolbox 总纲第 3、12 条](https://github.com/npcink/npcink-workflow-toolbox/blob/master/docs/development-workflow.md#ai-产品核心开发原则)。WordPress 提供站点事实和最终保存；Toolkit 补足跨对象查询与受限输出，入口独立授权。Cloud 不接管站点凭据、对象操作或审批。目标是让同一任务少一次重复开发、查询或付费，不按删除数验收。
+
+**起点。** 119 常驻 WordPress 7.2、AI 1.6.0、MCP Adapter 0.7.4。此前只读快照共 235 个注册项：Core 6、实验 15、官方 AI 31、MCP 3、Toolkit 166、Toolbox 11、Workspace 3。注册不等于当前用户可见或可执行。现场缺少主线的 `Native_Article_Search.php`、`Article_Search_Workspace.php`；不能把主线迁移当作部署结果。
+
+**执行顺序（计划，不是移除授权）：**
+
+1. P0：以 Toolkit 166 项为范围，先对照站点、环境、用户、文章和页面、分类和标签、媒体六组。检查 Core、官方 AI、REST 的实际参数、返回和调用方；实验能力不作唯一依赖。
+2. P1：内部诊断先用 WP-CLI 与只读 Cloud Admin CLI 取证。用同一任务核对结果，不给普通安装增加命令行依赖。
+3. P2：外部客户端复用官方 Abilities、MCP 与现有配对；应用程序密码仅作兼容选项，不为现场测试打开开关。
+4. P3：最后查写入。原生对象操作与提案、确认、撤权、回执、恢复分别核实。替代未证明等价时保留旧路径；确认移除前由所属仓库独立提交归档。
+
+### P0｜六组读取的处置
+
+主线依据：Cloud `8de95880`、Toolkit `1647de2`、Toolbox `7e0c3490`、Addon `97a8b4a`、Adapter `8fa453b`、Governance Core `f4008fa`。只读复查 `wp_get_abilities()` 与 `rest_get_server()->get_routes()`，按 ID 对照五个插件的 `includes/`。Toolkit 的 166 个 ID 均有源码引用，125 项标为只读（其中 `list-post-image-references` 不在 REST 公开），41 项为非只读（含 8 项破坏性）。这是注册与引用核对，不是 166 项执行验收。跨仓没搜到字面量不能排除动态发现或外部客户端。
+
+| 任务 | 已有原生入口 | 处置与剩余依赖 |
+| --- | --- | --- |
+| 站点名称、语言、版本 | `core/get-site-info`，按字段取值 | 新的简单读取不再封装。保留 `site-info`：另含主题、时区，Smart Ask 的 `profile` 分支仍使用；不把管理员邮箱带入新入口。 |
+| 环境与诊断 | `core/get-environment-info` 提供环境、PHP、数据库服务及 WP 版本 | `get-environment-snapshot` 按需选取插件、缓存、负载等；`Environment_Performance_Insight_Builder` 与 Smart Ask 仍依赖，保留。 |
+| 用户与作者 | `core/users-query`、REST `users` | `list-users` 已用 `WP_User_Query`，另含作者资料与文章计数。无明确跨仓直接调用证据；不为简单名单加载作者统计，也不以管理员权限替代 `list_users` 校验。 |
+| 文章、页面与类型 | `core/content-query`、`ai/search-content`、REST `posts/pages/types` | `list-posts` 公开标题模式排除密码保护、忽略置顶、同日按 ID 排序。Smart Ask、Workspace 与 Addon 有调用或结果依赖。`list-pages` 的 `has_more`、`list-post-types` 的可见性筛选不同。展示摘要不能证明手填摘要；原始字段不可读时记未知。 |
+| 分类与标签 | REST `categories/tags/taxonomies` | `list-taxonomy-terms` 支持文章抽样，Workspace 还要求当轮引用。`get-term` 已用 `get_term/get_term_by`；再经 HTTP 不减少业务实现。此回调把 `WP_Error` 和查无结果都映为 404，不可据此认定确实未命中。未模拟数据库故障。 |
+| 媒体 | REST `media`；实验 `media-query` 仅观察 | `list-media` 支持空 ALT、空说明和限定证据范围，Smart Ask 仍有投影。原生列表无法证明无引用，不替代清理预检。 |
+
+复查入口：[基础查询](https://github.com/npcink/npcink-abilities-toolkit/blob/1647de2/includes/Packages/Core_Read_Package.php)、[公开标题模式](https://github.com/npcink/npcink-abilities-toolkit/blob/1647de2/includes/Packages/Read_Traits/Post_Primitives_Read_Methods.php#L375)、[Workspace 映射](https://github.com/npcink/npcink-abilities-toolkit/blob/1647de2/includes/Integration/Workspace_Readonly.php#L129)、[Smart Ask 证据](https://github.com/npcink/npcink-workflow-toolbox/blob/7e0c3490/includes/Smart_Ask_Evidence.php#L1093)。主线 Toolkit #342、Addon #481–483、Toolbox #585–588 已分担本地搜索、原生列表和知识证据读取，不另起搜索或采集任务。
+
+### P1–P3｜执行证据与限制
+
+- **P1 内部取证。** 119 的 76 篇置顶曾影响默认列表。本轮复核“最近发布三篇”：匿名 `GET /wp-json/wp/v2/posts?per_page=3&_fields=id&orderby=date&order=desc&ignore_sticky=true` 一次，`wp119 post list --post_type=post --post_status=publish --posts_per_page=3 --ignore_sticky_posts=1 --orderby=date --order=DESC --field=ID` 一次，三项 ID 顺序相同。两次独立核对，不要求产品双读。未核对同秒并列、受保护内容、身份等价或底层 SQL 次数。Cloud 用 Python 3.12 运行 `PYTHONPATH=cli python3.12 -m npcink_cli capabilities`，11 个命令均声明 GET；仅本地发现，未访问账户、运行或账单。
+- **P2 外部接入。** 此前 119 检查应用程序密码不可用，不能据此推断其他站点。Adapter 本地 `4fcf03b` 将 `/health` 中旧的管理员密码推荐改为与 `/help` 共用的密钥配对建议，保留 Basic 的 `type/header` 和备用方式。原推荐字符串在仓内没有其他直接引用；未证实外部客户端兼容。没有创建密码、扩大 `manage_options`、改变配对、MCP、Addon 签名或实际认证。`composer test:all`、`composer analyse:php`、`composer lint:standards` 均通过；PHPStan 存量桩常量重复定义警告仍在。已补真实路由 smoke 断言，未部署执行。需要回退时仅反向撤销该提交，无数据迁移。
+- **P3 受控写入。** 抽查 Toolkit `create-draft/update-post/publish-post/trash-post` 已使用 `wp_insert_post/wp_update_post/wp_trash_post`。发布与回收站入口仍检查预演及提交许可；Adapter 走 Core 审批、预检与允许的执行配置。原生 REST 写入不自动经过这套流程。Adapter 本地执行器、回执恢复测试通过，覆盖读取失败、迟到、待定和不一致；不因状态未知重放。未在现场执行写入、撤权、恢复或计费核销。
+
+**停止点。** 本轮移除 0 项、未新增接口或调度，现场内容写入、模型请求、索引重建均为 0。仅在真实任务出现重复读取、授权差异、错误误判或外部客户端兼容失败时重开对应项。CLI 只作开发对照；未验证普通客户连接正式 Cloud 后的端到端操作、CI、生产或人工验收。
+
 ## 第七轨道：六项开发工作的清理候选（2026-12-30，待审）
 
 **本节是候选快照，不是移除授权、已提交的移除归档或上线记录。** 2026-12-30 复核 GitHub Cloud `master`（`b94855ca`）与相关 PR；下列为当时的源码及评审记录，不代表部署、生产使用或人工验收。执行前重新核对合并版本、交付包及实际消费者。后续决策回填原专项记录，不恢复全仓轮扫。
