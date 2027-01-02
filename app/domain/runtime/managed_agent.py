@@ -100,7 +100,7 @@ class Step(Strict):
     task_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     actor: str = Field(pattern=r"^[0-9a-f]{64}$")
     action: Literal["start", "poll", "submit", "delivered"]
-    reader: Literal["markdown.v1"] | None = None
+    reader: Literal["markdown.v1", "markdown.v2"] | None = None
     answer_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     task: str | None = Field(default=None, min_length=1, max_length=1000)
     results: list[Result] | None = Field(default=None, min_length=1, max_length=3)
@@ -411,6 +411,8 @@ def advance(
         raise _reject()
     scoped = grant is not None or formal
     reader = type(client) is ZhipuReplay and grant is None and client.reader
+    if step.reader == "markdown.v2" and not formal:
+        raise _reject()
     if step.reader and not (reader or (formal and settings.managed_binding is not None)):
         raise _reject()
     recent = type(client) is ZhipuReplay and grant is None and client.recent_posts
@@ -437,6 +439,8 @@ def advance(
             if formal and step.reader:
                 reader = True
                 client.reader = True
+                recent = step.reader == "markdown.v2"
+                client.recent_posts = recent
             admission = (
                 authorize_delivery_fee(settings, db, auth, delivery_credits)
                 if formal and delivery_credits is not None
@@ -445,6 +449,7 @@ def advance(
             state: dict[str, Any] = dict(
                 owner=owner,
                 reader=reader,
+                recent=recent,
                 binding=binding(),
                 status="running",
                 seen=[],
@@ -526,6 +531,8 @@ def advance(
             if formal and callable(resume):
                 reader = state.get("reader") is True
                 client.reader = reader
+                recent = state.get("recent") is True
+                client.recent_posts = recent
                 resume(run, state)
             if step.action == "delivered":
                 if state.get("delivered") and state["delivered"] == step.answer_sha256:
@@ -558,6 +565,7 @@ def advance(
             if step.action == "start" and (
                 run.request_fingerprint != _digest(step.task)
                 or (formal and bool(step.reader) != reader)
+                or (formal and (step.reader == "markdown.v2") != recent)
             ):
                 raise _reject()
             # Never disclose pending calls or send data to a replacement provider.
@@ -632,6 +640,11 @@ def advance(
                     for result in step.results or []:
                         if isinstance(result.data, SearchResult):
                             state["degraded"] = result.data.degraded
+                        elif formal and recent and isinstance(result.data, RecentResult):
+                            state["complete_inputs"] = bool(result.data.posts) and all(
+                                "unknown" not in (p.manual_excerpt, p.featured_media, p.categories)
+                                for p in result.data.posts
+                            )
                         elif isinstance(result.data, ReadResult) and not reader:
                             state["article_scope"] = [a.scope_label() for a in result.data.articles]
                 if (formal or (grant and grant.rehearsal_credits is not None)) and state["read"]:
@@ -723,6 +736,7 @@ def advance(
                     "answer",
                     "code",
                     "reader",
+                    "recent",
                     "complete_inputs",
                     "binding",
                     "receipt_required",

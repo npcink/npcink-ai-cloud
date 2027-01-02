@@ -27,6 +27,7 @@ class ManagedAgentClient(Protocol):
     """Common host-only contract for replay and the protected Zhipu adapter."""
 
     reader: bool
+    recent_posts: bool
 
     provider_id: str
     model_id: str
@@ -322,10 +323,11 @@ class _ZhipuSession:
     def _start_approved(self, task: str) -> str:
         try:
             ref = {"type": "agent", "id": self._agent, "version": 1}
-            tools = [*_TOOLS, _RECENT] if self.recent_posts else _TOOLS
+            tools = [_TOOLS[0], _READER] if self.reader else _TOOLS
+            if self.recent_posts:
+                tools = [*tools, _RECENT]
             if self.reader:
                 _require(not isinstance(self, ZhipuReplay) or self.grant is None)
-                tools = [_TOOLS[0], _READER]
                 ref.update(type="agent_with_overrides", tools=tools, system=_READER_SYSTEM)
             session = self._request("sessions", {"agent": ref, "environment_id": self._environment})
             sid = _id(session["id"], self.session_prefix)
