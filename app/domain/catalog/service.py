@@ -762,6 +762,7 @@ class CatalogService:
                     instance.provider_id, set(),
                 ):
                     continue
+                tier_rank: int | None
                 if profile_id in {TEXT_MODEL_SOURCE_PROFILE_ID, VISION_RUNTIME_PROFILE_ID}:
                     # Runtime policy no longer exposes economy/balanced/quality
                     # tiers. Text and vision chains are ranked by catalog weight;
