@@ -68,6 +68,9 @@ def _loopback(app, request, sock):
         for z in (True, False)
     ]
     + [
+        ("markdown", True),
+        ("markdown-change", True),
+        ("markdown-revoke", True),
         ("signed_delivery", True),
         ("dispatch", True),
         ("dispatch_http", True),
@@ -133,7 +136,34 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
                 3: dict(title="图片优化：格式选择", text="建议使用同一张原图对比 WebP 和 AVIF。"),
             }
         )
-    if zhipu:
+    reader = case.startswith("markdown")
+    if reader:
+        if not os.getenv("WP_REPLAY_ROOT"):
+            pytest.skip("Requires trusted WordPress and AI sources")
+        import httpx
+
+        from app.adapters.providers.zhipu_managed import _READER, _TOOLS, ZhipuReplay
+        from tests.api.test_zhipu_managed import ZhipuWire
+
+        offline = ZhipuWire()
+        offline.reader = True
+        offline.snapshot["agent"]["tools"] = [_TOOLS[0], _READER]
+        adapter = ZhipuReplay(
+            api_key="offline",
+            agent_id="agt_pilot",
+            environment_id="env_pilot",
+            approved_task=task,
+            transport=httpx.MockTransport(offline.handle),
+            reader=True,
+        )
+        client = configured(client, adapter)
+        articles[1]["html"] = (
+            "<h2>示例</h2><div hidden>PRIVATE<b>PRIVATE</b>PRIVATE</div><script>PRIVATE</script>"
+            '<p><a href="https://PRIVATE/">详情</a><img src="PRIVATE"></p>'
+            "<pre><code>start();</code></pre>"
+            "<p>" + "中文🙂 " * 620 + "</p><p>末段证据</p>"
+        )
+    elif zhipu:
         if dispatch:
             from contextlib import ExitStack
 
@@ -341,6 +371,44 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
         if not dispatch or unready:
             assert step(action="start", task=task)["result"]["status"] == "running"
             search = step()
+        if reader:
+            assert search["reads"] == [] and search["result"]["status"] == "running"
+            offline.events[-2].update(id="evt_first", input={"ids": [1], "offset": 0})
+            offline.events[-1]["stop_reason"]["event_ids"] = ["evt_first"]
+            first = step()
+            assert first["reads"] == [1] and first.get("result", {}).get("status") == "running", (
+                first
+            )
+            payload = json.loads(offline.events[-3]["content"][0]["text"])
+            assert "未提供不等于" in payload["evidence_scope"]
+            page = payload["articles"][0]
+            assert page["links"] == page["images"] == 1 and page["truncated"]
+            assert page["next_offset"] == len(page["text"].encode()) > 2000
+            assert all(
+                token in page["text"]
+                for token in ("## 示例", "〔链接1〕详情", "〔图片1〕", "```", "start();")
+            ), page["text"][:130]
+            assert (
+                "PRIVATE" not in str(payload)
+                and "version" not in page
+                and "末段证据" not in page["text"]
+            )
+            offline.events[-2]["input"]["offset"] = page["next_offset"]
+            last = step()
+            if case == "markdown":
+                assert last["reads"] == [1, 1] and last["result"]["status"] == "running", last
+                tail = json.loads(offline.events[-3]["content"][0]["text"])["articles"][0]
+                assert tail["truncated"] and tail["next_offset"] == 0 and "末段证据" in tail["text"]
+                assert (page["text"] + tail["text"]).replace("\n", "").count("中文🙂") == 620
+                assert "已读至末段" in step()["result"]["answer"]
+            else:
+                assert "error" in last and last["reads"] == (
+                    [1, 1] if case == "markdown-change" else [1]
+                ), last
+                assert len(offline.posts) == 3
+            php.stdin.close()
+            assert php.wait(timeout=5) == 0
+            return
         if unready:
             assert search == {"error": "managed_agent_tool_unavailable", "reads": []}, search
             assert offline.posts == ["user.message"]

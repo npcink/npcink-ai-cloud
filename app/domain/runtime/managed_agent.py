@@ -67,8 +67,17 @@ class Article(Strict):
         return f"#{self.id} 正文节选" if self.truncated else f"#{self.id} 正文"
 
 
+class Page(Article):
+    # Offset refers to exact UTF-8 bytes, including leading and trailing whitespace.
+    model_config = ConfigDict(str_strip_whitespace=False)
+    offset: int = Field(ge=0, le=16000)
+    next_offset: int = Field(ge=0, le=24000)
+    links: int = Field(ge=0, le=1000000)
+    images: int = Field(ge=0, le=1000000)
+
+
 class ReadResult(Strict):
-    articles: list[Article] = Field(max_length=3)
+    articles: list[Page | Article] = Field(max_length=3)
 
 
 class PostChecks(Match):
@@ -118,6 +127,10 @@ class Read(Strict):
     ids: list[ArticleID] = Field(min_length=1, max_length=3)
 
 
+class ReadPage(Read):
+    offset: int = Field(ge=0, le=16000)
+
+
 class Recent(Strict):
     limit: int = Field(ge=1, le=5)
 
@@ -125,7 +138,7 @@ class Recent(Strict):
 class Call(Strict):
     id: EventID
     name: Literal["search_articles", "get_article", "list_recent_posts"]
-    input: Search | Read | Recent
+    input: Search | ReadPage | Read | Recent
 
 
 CALLS: TypeAdapter[list[Call]] = TypeAdapter(
@@ -141,7 +154,9 @@ def _reject(status: int = 409) -> RuntimeErrorBase:
     return RuntimeErrorBase(status, "managed_agent.invalid_step", "Task step unavailable")
 
 
-def _pending(state: dict[str, Any], raw: object, *, recent: bool = False) -> list[dict[str, Any]]:
+def _pending(
+    state: dict[str, Any], raw: object, *, recent: bool = False, reader: bool = False
+) -> list[dict[str, Any]]:
     calls = CALLS.validate_python(raw, strict=True)
     seen = set(state["seen"])
     for call in calls:
@@ -159,8 +174,20 @@ def _pending(state: dict[str, Any], raw: object, *, recent: bool = False) -> lis
             state["queries"].append(call.input.query)
         elif call.name == "get_article" and isinstance(call.input, Read):
             ids = call.input.ids
-            if not set(ids) <= set(state["hits"]) or len(set(ids)) != len(ids) or state["read"]:
+            if not set(ids) <= set(state["hits"]) or len(set(ids)) != len(ids):
                 raise ValueError("Read outside search results")
+            if reader != isinstance(call.input, ReadPage) or len(calls) != 1:
+                raise ValueError("Invalid reader profile")
+            if isinstance(call.input, ReadPage) and call.input.offset:
+                if (
+                    len(ids) != 1
+                    or state.get("next_offsets", {}).get(str(ids[0])) != call.input.offset
+                    or state.get("continuations", 0) >= 2
+                ):
+                    raise ValueError("Invalid continuation")
+                state["continuations"] = state.get("continuations", 0) + 1
+            elif state["read"]:
+                raise ValueError("Repeated read")
             state["read"] = True
         else:
             raise ValueError("Invalid arguments")
@@ -311,6 +338,26 @@ def _validate_results(
             ids = [a.id for a in result.data.articles]
             if len(ids) != len(set(ids)) or set(ids) != set(call["input"]["ids"]):
                 raise _reject()
+            for article in result.data.articles:
+                if isinstance(article, Page) != ("offset" in call["input"]):
+                    raise _reject()
+                if isinstance(article, Page):
+                    end = article.offset + len(article.text.encode())
+                    if (
+                        article.offset != call["input"]["offset"]
+                        or not article.text
+                        or article.truncated != bool(article.offset or article.next_offset)
+                        or (
+                            article.next_offset
+                            and (article.next_offset != end or len(article.text) != 2000)
+                        )
+                    ):
+                        raise _reject()
+                    state.setdefault("next_offsets", {})[str(article.id)] = article.next_offset
+                    state["article_scope"] = [
+                        f"#{key} 正文" + ("节选" if val else "投影已读至末段")
+                        for key, val in state["next_offsets"].items()
+                    ]
         else:
             raise _reject()
 
@@ -362,6 +409,7 @@ def advance(
     if formal and (not callable(check_dispatch) or delivery_credits is None or grant is not None):
         raise _reject()
     scoped = grant is not None or formal
+    reader = type(client) is ZhipuReplay and grant is None and client.reader
     recent = type(client) is ZhipuReplay and grant is None and client.recent_posts
     now = datetime.now(UTC)
     with get_session(settings.database_url) as db:
@@ -586,7 +634,8 @@ def advance(
                 event = client.poll(state["session"], submitted=tuple(state["seen"]))
                 if event["status"] == "waiting":
                     state.update(
-                        status="waiting", calls=_pending(state, event["calls"], recent=recent)
+                        status="waiting",
+                        calls=_pending(state, event["calls"], recent=recent, reader=reader),
                     )
                     for call in state["calls"]:
                         if call["name"] == "search_articles":
@@ -598,7 +647,7 @@ def advance(
                     answer = event["answer"]
                     if not isinstance(answer, str) or not answer.strip() or len(answer) > 4000:
                         raise ValueError("Invalid answer")
-                    if scoped or "recent_count" in state:
+                    if scoped or reader or "recent_count" in state:
                         answer = _scoped_answer(state, answer)
                         if len(answer) > 4000:
                             raise ValueError("Exceeded delivery limit")

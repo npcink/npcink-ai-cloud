@@ -74,6 +74,19 @@ _TOOLS = [
 ]
 
 
+_READER = {
+    **_TOOLS[1],
+    "description": "命中文章 Markdown。首批 offset=0；单篇按 next_offset 续读，共限两次。",
+    "input_schema": {
+        **_TOOLS[1]["input_schema"],
+        "properties": {
+            **_TOOLS[1]["input_schema"]["properties"],
+            "offset": {"type": "integer", "minimum": 0, "maximum": 16000},
+        },
+        "required": ["ids", "offset"],
+    },
+}
+
 _RECENT = _tool(
     "list_recent_posts",
     "按发布时间倒序列出最近公开文章及手动摘要、特色图片、分类的有无。与主题检索二选一。",
@@ -107,7 +120,9 @@ def _call(event: dict) -> dict:
             and bool(re.fullmatch(r"[\w ，、。+（）()/.\-]{1,80}", query))
         )
     else:
-        _require(name == "get_article" and set(args) == {"ids"})
+        _require(name == "get_article" and set(args) in ({"ids"}, {"ids", "offset"}))
+        if "offset" in args:
+            _require(type(args["offset"]) is int and 0 <= args["offset"] <= 16000)
         ids = args["ids"]
         _require(
             isinstance(ids, list)
@@ -182,6 +197,7 @@ class _ZhipuSession:
     model_id = "glm-5.3-flash"
     session_prefix = "sess_"
     recent_posts = False
+    reader = False
 
     def _init_session(
         self, agent_id: str, environment_id: str, approved_task: str, transport: httpx.BaseTransport
@@ -227,7 +243,7 @@ class _ZhipuSession:
             else:
                 _require(sid == self._sid and events[0]["type"] == _RESULT)
                 cid = events[0]["custom_tool_use_id"]
-                _require(cid not in self._sent and len(self._sent) < 2)
+                _require(cid not in self._sent and len(self._sent) < (4 if self.reader else 2))
                 self._sent.add(cid)
             self._post_events(sid, events)
 
@@ -299,11 +315,15 @@ class _ZhipuSession:
     def _start_approved(self, task: str) -> str:
         try:
             ref = {"type": "agent", "id": self._agent, "version": 1}
+            tools = [*_TOOLS, _RECENT] if self.recent_posts else _TOOLS
+            if self.reader:
+                _require(type(self) is ZhipuReplay and self.grant is None)
+                tools = [_TOOLS[0], _READER]
+                ref.update(type="agent_with_overrides", tools=tools)
             session = self._request("sessions", {"agent": ref, "environment_id": self._environment})
             sid = _id(session["id"], self.session_prefix)
             snapshot = self._request(f"sessions/{sid}")
             agent = snapshot["agent"]
-            tools = [*_TOOLS, _RECENT] if self.recent_posts else _TOOLS
             _require(
                 snapshot["id"] == sid
                 and snapshot["status"] == "idle"
@@ -341,6 +361,13 @@ class _ZhipuSession:
             if "matches" in data
             else "仅依据返回的正文，truncated=true 表示节选；未返回正文的候选仍只有标题。"
         )
+        if self.reader and "articles" in data:
+            scope = (
+                "公开正文投影，格式可能简化。"
+                "links/images 是整篇投影的链接和图片数，编号不是地址，不代表链接有效。"
+                "next_offset 非零可续读，0 表示已到末段；truncated 表示本段不是全文。"
+                "未提供不等于原文不存在。"
+            )
         if "posts" in data:
             scope = "按发布时间倒序。manual_excerpt 指手动摘要，unknown 表示未知而非缺失。"
         check = "回答前按编号核对依据和截断，区分事实与建议，不虚构功能或承诺未执行的操作。"
@@ -377,7 +404,10 @@ class ZhipuReplay(_ZhipuSession):
         transport: httpx.BaseTransport,
         approved_task: str,
         recent_posts: bool = False,
+        reader: bool = False,
     ) -> None:
+        _require(not (reader and recent_posts))
+        self.reader = reader
         self.recent_posts = recent_posts
         _require(type(transport) is httpx.MockTransport and api_key == "offline")
         self._init_session(agent_id, environment_id, approved_task, transport)
