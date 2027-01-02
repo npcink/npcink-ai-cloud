@@ -23,7 +23,6 @@ from app.core.config import Settings
 from app.core.db import get_session, init_schema
 from app.core.models import (
     CatalogModel,
-    CreditLedgerEntry,
     MediaArtifact,
     ProviderBudgetClaim,
     ProviderCallRecord,
@@ -399,9 +398,14 @@ def test_background_media_capacity_blocks_provider_call_and_usage(tmp_path: Path
         run = session.get(RunRecord, run_id)
         assert run is not None
         assert run.error_code == "media_recognition.media_capacity_exhausted"
-        assert list(
-            session.scalars(select(ProviderCallRecord).where(ProviderCallRecord.run_id == run_id))
-        ) == []
+        assert (
+            list(
+                session.scalars(
+                    select(ProviderCallRecord).where(ProviderCallRecord.run_id == run_id)
+                )
+            )
+            == []
+        )
         usage_events = list(
             session.scalars(select(UsageMeterEvent).where(UsageMeterEvent.run_id == run_id))
         )
@@ -432,29 +436,36 @@ def media_vector_store(monkeypatch):
 def test_background_media_requires_projection_before_vision(tmp_path: Path) -> None:
     url, client, provider = _build_client(tmp_path)
     _set_media_recognition_policy(
-        url, enabled=True, window_start=_clock_offset(-1), window_end=_clock_offset(1),
+        url,
+        enabled=True,
+        window_start=_clock_offset(-1),
+        window_end=_clock_offset(1),
         daily_limit=100,
     )
     response = _execute(
-        client, _payload({"dispatch_mode": "background_completion"}),
+        client,
+        _payload({"dispatch_mode": "background_completion"}),
         idempotency_key="no-media-store",
     )
     run_id = response.json()["data"]["run_id"]
     worker = RuntimeService(
-        url, settings=_settings(tmp_path, url), providers={provider.provider_id: provider},
+        url,
+        settings=_settings(tmp_path, url),
+        providers={provider.provider_id: provider},
     )
     assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "failed"
     assert not provider.requests
     with get_session(url) as db:
         assert db.get(RunRecord, run_id).error_code in {
-            "site_knowledge.zilliz_config_missing", "site_knowledge.zilliz_sdk_missing",
+            "site_knowledge.zilliz_config_missing",
+            "site_knowledge.zilliz_sdk_missing",
         }
         for model in (ProviderCallRecord, ProviderBudgetClaim):
             assert not db.scalar(select(model).where(model.run_id == run_id))
         assert not db.scalar(select(SiteKnowledgeDocument))
-        assert list(db.scalars(select(UsageMeterEvent.meter_key).where(
-            UsageMeterEvent.run_id == run_id
-        ))) == ["runs"]
+        assert list(
+            db.scalars(select(UsageMeterEvent.meter_key).where(UsageMeterEvent.run_id == run_id))
+        ) == ["runs"]
 
 
 @pytest.mark.usefixtures("background_clock", "media_vector_store")
@@ -486,13 +497,16 @@ def test_background_media_capacity_allows_existing_image_refresh(tmp_path: Path)
     assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
     assert len(provider.requests) == 1
     with get_session(database_url) as session:
-        assert session.scalar(
-            select(SiteKnowledgeDocument).where(
-                SiteKnowledgeDocument.site_id == "site_alpha",
-                SiteKnowledgeDocument.source_type == "media",
-                SiteKnowledgeDocument.source_id == 101,
-            )
-        ).last_sync_run_id == run_id
+        assert (
+            session.scalar(
+                select(SiteKnowledgeDocument).where(
+                    SiteKnowledgeDocument.site_id == "site_alpha",
+                    SiteKnowledgeDocument.source_type == "media",
+                    SiteKnowledgeDocument.source_id == 101,
+                )
+            ).last_sync_run_id
+            == run_id
+        )
 
 
 @pytest.mark.usefixtures("background_clock", "media_vector_store")
@@ -603,21 +617,36 @@ def _mark_image_context_price(session) -> None:
 @pytest.mark.usefixtures("background_clock")
 @pytest.mark.parametrize("dispatch", ["inline", "background"])
 def test_image_context_text_quote_rejects_new_admission_before_retention(
-    tmp_path: Path, dispatch: str,
+    tmp_path: Path,
+    dispatch: str,
 ) -> None:
     url, client, provider = _build_client(tmp_path)
     _seed_image_artifact(tmp_path, url)
     if dispatch == "background":
-        _set_media_recognition_policy(url, enabled=True, window_start=_clock_offset(-3),
-                                      window_end=_clock_offset(3), daily_limit=100)
+        _set_media_recognition_policy(
+            url,
+            enabled=True,
+            window_start=_clock_offset(-3),
+            window_end=_clock_offset(3),
+            daily_limit=100,
+        )
     with get_session(url) as session:
         expires_at = session.get_one(MediaArtifact, SOURCE_ARTIFACT_ID).expires_at
         _mark_image_context_price(session)
         session.commit()
-    payload = _payload({"items": [{
-        "attachment_id": "101", "source_artifact_id": SOURCE_ARTIFACT_ID, "mime_type": "image/png",
-        "attachment_url": "https://example.com/notebook.png", "media_fingerprint": "fixture",
-    }]})
+    payload = _payload(
+        {
+            "items": [
+                {
+                    "attachment_id": "101",
+                    "source_artifact_id": SOURCE_ARTIFACT_ID,
+                    "mime_type": "image/png",
+                    "attachment_url": "https://example.com/notebook.png",
+                    "media_fingerprint": "fixture",
+                }
+            ]
+        }
+    )
     payload["data_classification"] = "internal"
     if dispatch == "background":
         payload["input"]["dispatch_mode"] = "background_completion"
@@ -674,8 +703,13 @@ def test_image_context_worker_refuses_native_quote_before_dispatch(
     snapshot: str,
 ) -> None:
     url, client, provider = _build_client(tmp_path)
-    _set_media_recognition_policy(url, enabled=True, window_start=_clock_offset(-3),
-                                  window_end=_clock_offset(3), daily_limit=100)
+    _set_media_recognition_policy(
+        url,
+        enabled=True,
+        window_start=_clock_offset(-3),
+        window_end=_clock_offset(3),
+        daily_limit=100,
+    )
     queued = _execute(client, _payload({"dispatch_mode": "background_completion"}))
     assert queued.status_code == 200 and queued.json()["data"]["status"] == "queued"
     run_id = queued.json()["data"]["run_id"]
@@ -705,14 +739,20 @@ def test_image_context_worker_refuses_native_quote_before_dispatch(
         assert session.get_one(RunRecord, run_id).error_code
         assert not list(session.scalars(select(ProviderCallRecord)))
         assert not list(session.scalars(select(ProviderBudgetClaim)))
-        assert not list(session.scalars(select(UsageMeterEvent).where(
-            UsageMeterEvent.meter_key.in_(("cost", "cost_cny")),
-        )))
+        assert not list(
+            session.scalars(
+                select(UsageMeterEvent).where(
+                    UsageMeterEvent.meter_key.in_(("cost", "cost_cny")),
+                )
+            )
+        )
 
 
 @pytest.mark.parametrize("disabled_flag", ["allow_sample_execution", "_http_enabled"])
 def test_image_context_evidence_blocks_external_dispatch_without_native_cny(
-    tmp_path: Path, disabled_flag: str, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    disabled_flag: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     provider = FakeVisionProvider()
     monkeypatch.delattr(FakeVisionProvider, disabled_flag)
@@ -732,16 +772,22 @@ def test_image_context_evidence_blocks_external_dispatch_without_native_cny(
     with get_session(database_url) as session:
         run = session.get(RunRecord, payload["data"]["run_id"])
         assert run is not None
-        assert list(
-            session.scalars(
-                select(ProviderCallRecord).where(ProviderCallRecord.run_id == run.run_id)
+        assert (
+            list(
+                session.scalars(
+                    select(ProviderCallRecord).where(ProviderCallRecord.run_id == run.run_id)
+                )
             )
-        ) == []
-        assert list(
-            session.scalars(
-                select(ProviderBudgetClaim).where(ProviderBudgetClaim.run_id == run.run_id)
+            == []
+        )
+        assert (
+            list(
+                session.scalars(
+                    select(ProviderBudgetClaim).where(ProviderBudgetClaim.run_id == run.run_id)
+                )
             )
-        ) == []
+            == []
+        )
 
 
 def test_image_context_evidence_local_adapter_needs_no_claim(tmp_path: Path) -> None:
@@ -768,11 +814,14 @@ def test_background_media_recognition_requires_enabled_policy(tmp_path: Path) ->
     assert response.json()["error_code"] == "media_recognition.background_disabled"
     assert provider.requests == []
     with get_session(database_url) as session:
-        assert session.scalar(
-            select(RunRecord).where(
-                RunRecord.idempotency_key == "image-context-background-disabled"
+        assert (
+            session.scalar(
+                select(RunRecord).where(
+                    RunRecord.idempotency_key == "image-context-background-disabled"
+                )
             )
-        ) is None
+            is None
+        )
 
 
 @pytest.mark.usefixtures("background_clock", "media_vector_store")
@@ -821,9 +870,7 @@ def test_background_media_recognition_enforces_window_model_and_daily_item_limit
         assert completed_run.execution_input_ciphertext is None
         assert completed_run.result_json["progress"]["status"] == "completed"
         assert completed_run.result_json["progress"]["processed_items"] == 1
-        assert completed_run.result_json["site_knowledge_projection"]["status"] == (
-            "completed"
-        )
+        assert completed_run.result_json["site_knowledge_projection"]["status"] == ("completed")
         media_document = session.scalar(
             select(SiteKnowledgeDocument).where(
                 SiteKnowledgeDocument.site_id == "site_alpha",
@@ -833,9 +880,7 @@ def test_background_media_recognition_enforces_window_model_and_daily_item_limit
         )
         assert media_document is not None
         assert media_document.url == "https://example.com/uploads/notebook.jpg"
-        assert media_document.metadata_json["media_fingerprint"] == (
-            "sha256:notebook-fixture"
-        )
+        assert media_document.metadata_json["media_fingerprint"] == ("sha256:notebook-fixture")
 
     second = _execute(
         client,
@@ -857,14 +902,10 @@ def test_background_media_recognition_enforces_window_model_and_daily_item_limit
 
     with get_session(database_url) as session:
         background_run = session.scalar(
-            select(RunRecord).where(
-                RunRecord.idempotency_key == "image-context-background-first"
-            )
+            select(RunRecord).where(RunRecord.idempotency_key == "image-context-background-first")
         )
         deferred_run = session.scalar(
-            select(RunRecord).where(
-                RunRecord.idempotency_key == "image-context-background-second"
-            )
+            select(RunRecord).where(RunRecord.idempotency_key == "image-context-background-second")
         )
     assert background_run is not None
     recognition_policy = background_run.policy_json["media_recognition_policy"]
@@ -879,9 +920,9 @@ def test_background_media_recognition_enforces_window_model_and_daily_item_limit
     assert deferred_run is not None
     assert deferred_run.status == "queued"
     assert deferred_run.worker_eligible_at is not None
-    assert worker.run_projector.normalize_timestamp(
-        deferred_run.worker_eligible_at
-    ) > datetime.now(UTC)
+    assert worker.run_projector.normalize_timestamp(deferred_run.worker_eligible_at) > datetime.now(
+        UTC
+    )
     assert deferred_run.execution_input_ciphertext
     assert worker.process_next_queued_run(timeout_seconds=0) is None
 
@@ -1080,8 +1121,7 @@ def test_image_context_evidence_counts_repeated_artifacts_toward_aggregate_limit
     assert response.json()["error_code"] == "image_context_evidence.source_artifacts_too_large"
     with get_session(database_url) as session:
         statement = select(RunRecord).where(
-            RunRecord.idempotency_key
-            == "image-context-evidence-artifact-aggregate-limit"
+            RunRecord.idempotency_key == "image-context-evidence-artifact-aggregate-limit"
         )
         assert session.scalar(statement) is None
 

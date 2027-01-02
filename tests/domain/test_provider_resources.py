@@ -122,7 +122,9 @@ def test_text_resources_follow_only_the_shared_primary(tmp_path: Path, scenario:
     assert text["status"] == "missing_provider"  # Saved metadata is not a live adapter.
     assert "audio.summary.default" not in profiles
     resolution = next(
-        row for row in data["runtime_resolution"] if row["selected_profile_id"] == "cloud.text-runtime"
+        row
+        for row in data["runtime_resolution"]
+        if row["selected_profile_id"] == "cloud.text-runtime"
     )
     assert resolution["selected_model_id"] == model
     assert resolution["selected_connection_ids"] == ([connection] if connection else [])

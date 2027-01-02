@@ -16,7 +16,13 @@ from app.adapters.providers.base import (
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.core.db import dispose_engine, get_engine, get_session, init_schema
-from app.core.models import CatalogInstance, CatalogModel, CatalogRevision, ProviderConnection, RoutingBinding
+from app.core.models import (
+    CatalogInstance,
+    CatalogModel,
+    CatalogRevision,
+    ProviderConnection,
+    RoutingBinding,
+)
 from app.domain.catalog.service import CatalogService
 from app.domain.hosted_model_defaults import (
     CATALOG_IMAGE_GENERATION_MODEL_ID,
@@ -68,7 +74,8 @@ def test_refresh_catalog_creates_revision_and_models(tmp_path: Path) -> None:
 
 
 def test_refresh_catalog_uses_one_unique_revision_for_multi_provider_batch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
@@ -131,7 +138,9 @@ def test_refresh_catalog_uses_one_unique_revision_for_multi_provider_batch(
     load = CatalogRepository.list_provider_connections
 
     def count_reads(
-        repository: CatalogRepository, *, enabled_only: bool,
+        repository: CatalogRepository,
+        *,
+        enabled_only: bool,
     ) -> list[ProviderConnection]:
         nonlocal reads
         reads += 1
@@ -154,18 +163,25 @@ def test_refresh_catalog_uses_one_unique_revision_for_multi_provider_batch(
 
 
 def test_batch_rolls_back_models_and_revision_on_second_write_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
-    service = CatalogService(database_url, providers={
-        "openai": OpenAIProviderAdapter(),
-        "other": SequenceCatalogProvider([ProviderCatalogSnapshot("other", "Other", "tei", [])]),
-    })
+    service = CatalogService(
+        database_url,
+        providers={
+            "openai": OpenAIProviderAdapter(),
+            "other": SequenceCatalogProvider(
+                [ProviderCatalogSnapshot("other", "Other", "tei", [])]
+            ),
+        },
+    )
     write = CatalogRepository.upsert_provider_snapshot
 
-    def fail_second(repository: CatalogRepository, snapshot: ProviderCatalogSnapshot,
-                    revision: str) -> None:
+    def fail_second(
+        repository: CatalogRepository, snapshot: ProviderCatalogSnapshot, revision: str
+    ) -> None:
         if snapshot.provider_id == "other":
             assert repository.session.scalar(select(CatalogModel)) is not None
             raise RuntimeError("second write failed")
@@ -224,8 +240,9 @@ def test_list_models_returns_recommended_sets_and_profile_filter(tmp_path: Path)
             assert repository.get_routing_binding(consumer) is None
             assert repository.get_runtime_routing_binding(consumer) is source
         assert source.selection_policy_json["ordered_tiers"] == []
-        assert source.candidate_instance_ids == (
-            all_models["recommended_sets"][TEXT_RUNTIME_PROFILE_ID]["instance_ids"]
+        assert (
+            source.candidate_instance_ids
+            == (all_models["recommended_sets"][TEXT_RUNTIME_PROFILE_ID]["instance_ids"])
         )
         for retired in ("text.balanced", "text.economy", "text.quality", "text.free-gpt55"):
             assert retired not in all_models["recommended_sets"]
@@ -429,7 +446,9 @@ def test_text_ai_recommendations_follow_text_model_without_free_model_tags(
 
     models = service.list_models(recommended_for=TEXT_RUNTIME_PROFILE_ID)
 
-    assert models["recommended_sets"][TEXT_RUNTIME_PROFILE_ID]["model_ids"] == ["gpt-hosted-free-next"]
+    assert models["recommended_sets"][TEXT_RUNTIME_PROFILE_ID]["model_ids"] == [
+        "gpt-hosted-free-next"
+    ]
     assert models["recommended_sets"][TEXT_RUNTIME_PROFILE_ID]["instance_ids"] == [
         "openai-global-hosted-free-next"
     ]
@@ -519,19 +538,33 @@ def test_hosted_image_prefers_exact_model_before_endpoint_filter(tmp_path: Path)
     db = _sqlite_url(tmp_path)
     init_schema(db)
     exact = CatalogModelSeed(
-        model_id=CATALOG_IMAGE_GENERATION_MODEL_ID, family="image", feature="image_generation",
-        status="available", instances=[
+        model_id=CATALOG_IMAGE_GENERATION_MODEL_ID,
+        family="image",
+        feature="image_generation",
+        status="available",
+        instances=[
             CatalogInstanceSeed(
-                f"edit-{n}", "image_edits", "global", ["image_generation", "quality"],
+                f"edit-{n}",
+                "image_edits",
+                "global",
+                ["image_generation", "quality"],
             )
             for n in range(2)
         ],
     )
     other = CatalogModelSeed(
-        model_id="other", family="image", feature="image_generation", status="available",
-        instances=[CatalogInstanceSeed(
-            "other-gen", "image_generations", "global", ["image_generation", "quality"],
-        )],
+        model_id="other",
+        family="image",
+        feature="image_generation",
+        status="available",
+        instances=[
+            CatalogInstanceSeed(
+                "other-gen",
+                "image_generations",
+                "global",
+                ["image_generation", "quality"],
+            )
+        ],
     )
     snapshot = ProviderCatalogSnapshot("openai", "Fixture", "openai", [exact, other])
     service = CatalogService(db, providers={"openai": SequenceCatalogProvider([snapshot])})
@@ -546,9 +579,15 @@ def test_hosted_image_prefers_exact_model_before_endpoint_filter(tmp_path: Path)
 
     check_bindings([])
     # A compatible route below two higher-ranked edits must still be selected.
-    exact.instances.append(CatalogInstanceSeed(
-        "exact-gen", "image_generations", "global", ["image_generation", "quality"], weight=50,
-    ))
+    exact.instances.append(
+        CatalogInstanceSeed(
+            "exact-gen",
+            "image_generations",
+            "global",
+            ["image_generation", "quality"],
+            weight=50,
+        )
+    )
     check_bindings(["exact-gen"])
     dispose_engine(db)
 
@@ -680,8 +719,7 @@ def test_scan_provider_health_degrades_instance_after_failures(tmp_path: Path) -
     model = catalog_service.get_model(model_id)
     assert model is not None
     target_instance = next(
-        instance for instance in model["instances"]
-        if instance["instance_id"] == target_instance_id
+        instance for instance in model["instances"] if instance["instance_id"] == target_instance_id
     )
     assert target_instance["health_status"] == "degraded"
     assert result["status_counts"]["degraded"] >= 1
@@ -811,7 +849,9 @@ def test_refresh_catalog_replaces_stale_provider_models_and_bindings(
         "deepseek-us-east-text-quality",
         "deepseek-us-east-text-balanced",
     ]
-    assert "gpt-4.1-mini" not in text_models["recommended_sets"][TEXT_RUNTIME_PROFILE_ID]["model_ids"]
+    assert (
+        "gpt-4.1-mini" not in text_models["recommended_sets"][TEXT_RUNTIME_PROFILE_ID]["model_ids"]
+    )
 
     dispose_engine(database_url)
 
@@ -821,11 +861,20 @@ def test_existing_responses_route_survives_refresh(tmp_path: Path) -> None:
     init_schema(db)
     service = CatalogService(db, providers={})
     for declaration, expected in [
-        ("responses", "responses"), (None, "responses"),
+        ("responses", "responses"),
+        (None, "responses"),
     ]:
-        adapter = OpenAIProviderAdapter(model_metadata_overrides={"example-pro": {
-            "endpoint_variant": declaration, "source": "operator", "revision": "v1",
-        }} if declaration else {})
+        adapter = OpenAIProviderAdapter(
+            model_metadata_overrides={
+                "example-pro": {
+                    "endpoint_variant": declaration,
+                    "source": "operator",
+                    "revision": "v1",
+                }
+            }
+            if declaration
+            else {}
+        )
         seed = adapter._build_catalog_model_seed({"id": "example-pro"})
         assert seed is not None
         snapshot = ProviderCatalogSnapshot("openai", "Fixture", "openai", [seed])
@@ -841,9 +890,17 @@ def test_refresh_never_promotes_a_retired_endpoint(tmp_path: Path, retired: str)
     service = CatalogService(db, providers={})
 
     def publish(*, confirmed: bool = False, missing: bool = False) -> None:
-        overrides = {"example-pro": {
-            "endpoint_variant": "responses", "source": "operator", "revision": "v2",
-        }} if confirmed else {}
+        overrides = (
+            {
+                "example-pro": {
+                    "endpoint_variant": "responses",
+                    "source": "operator",
+                    "revision": "v2",
+                }
+            }
+            if confirmed
+            else {}
+        )
         adapter = OpenAIProviderAdapter(model_metadata_overrides=overrides)
         seed = adapter._build_catalog_model_seed({"id": "example-pro"})
         assert seed is not None
@@ -854,7 +911,7 @@ def test_refresh_never_promotes_a_retired_endpoint(tmp_path: Path, retired: str)
 
     publish()
     with get_session(db) as session:
-        instance, = CatalogRepository(session).list_instances_for_model("example-pro")
+        (instance,) = CatalogRepository(session).list_instances_for_model("example-pro")
         instance.endpoint_variant = retired
         if retired == "ollama_chat":
             instance.instance_id = "legacy-local"
@@ -874,12 +931,24 @@ def test_partial_catalog_cannot_recreate_rejected_selection(tmp_path: Path, reti
     db = _sqlite_url(tmp_path)
     init_schema(db)
     with get_session(db) as session:
-        session.add(ProviderConnection(
-            connection_id="deepseek", provider_type="openai_compatible", display_name="Test",
-            config_json={"model_ids": ["example-pro"], "model_metadata_overrides": {
-                "example-pro": {"endpoint_variant": retired, "source": "operator", "revision": "1"},
-            }}, metadata_json={},
-        ))
+        session.add(
+            ProviderConnection(
+                connection_id="deepseek",
+                provider_type="openai_compatible",
+                display_name="Test",
+                config_json={
+                    "model_ids": ["example-pro"],
+                    "model_metadata_overrides": {
+                        "example-pro": {
+                            "endpoint_variant": retired,
+                            "source": "operator",
+                            "revision": "1",
+                        },
+                    },
+                },
+                metadata_json={},
+            )
+        )
         session.commit()
     for _ in range(2):
         with get_session(db) as session:
