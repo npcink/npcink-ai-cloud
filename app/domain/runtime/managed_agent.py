@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
@@ -190,7 +191,7 @@ class Call(Strict):
     input: Search | ReadPage | Read | Recent | Directory | Window
 
 
-PendingCalls = Annotated[list[Call], Field(min_length=1, max_length=3)]
+PendingCalls = Annotated[list[Call], Field(min_length=1, max_length=READER_CALL_LIMIT)]
 CALLS: TypeAdapter[list[Call]] = TypeAdapter(PendingCalls)
 
 
@@ -212,28 +213,29 @@ def _pending(
 ) -> list[dict[str, Any]]:
     calls = CALLS.validate_python(raw, strict=True)
     seen = set(state["seen"])
-    if terms and (len(calls) != 1 or len(seen) >= READER_CALL_LIMIT):
+    if len(calls) > 1 and (
+        not terms or any(c.name not in ("list_posts", "list_taxonomy_terms") for c in calls)
+    ):
+        raise ValueError("Invalid batch scope")
+    if terms and len(seen) + len(calls) > READER_CALL_LIMIT:
         raise ValueError("Reader call limit")
+    directories = set(state.get("directories", {}))
+    windows = [w["args"] for w in state.get("windows", [])]
     for call in calls:
         if call.id in seen:
             raise ValueError("Repeated event")
         seen.add(call.id)
         if "recent_count" in state:
             raise ValueError("Recent list already submitted")
-        directories = state.get("directories", {})
-        windows = state.get("windows", [])
         if call.name == "list_posts" and isinstance(call.input, Window):
             args = call.input.model_dump(exclude_none=True)
-            if (
-                not terms
-                or len(calls) != 1
-                or len(windows) >= 2
-                or any(w["args"] == args for w in windows)
-            ):
+            if not terms or len(windows) >= 2 or args in windows:
                 raise ValueError("Invalid list scope")
+            windows.append(args)
         elif call.name == "list_taxonomy_terms" and isinstance(call.input, Directory):
-            if not terms or len(calls) != 1 or call.input.taxonomy in directories:
+            if not terms or call.input.taxonomy in directories:
                 raise ValueError("Invalid directory scope")
+            directories.add(call.input.taxonomy)
         elif call.name == "list_recent_posts" and type(call.input) is Recent:
             if terms or not recent or state["queries"] or state["seen"] or len(calls) != 1:
                 raise ValueError("Invalid recent list scope")
@@ -522,6 +524,12 @@ def _scoped_answer(state: dict[str, Any], answer: str) -> str:
 
 def _response(step: Step, state: dict[str, Any]) -> dict[str, Any]:
     visible = {k: state[k] for k in ("calls", "answer", "code", "receipt_required") if state.get(k)}
+    if len(state.get("calls", [])) > 1:
+        # WordPress reserves one read per signed poll. Never expose a second
+        # item on submit (including replay of a previously accepted receipt).
+        if step.action == "submit":
+            return {"task_id": step.task_id, "status": "running"}
+        visible["calls"] = [state["calls"][len(state.get("staged", []))]]
     return {"task_id": step.task_id, "status": state["status"], **visible}
 
 
@@ -769,17 +777,34 @@ def advance(
             if step.action == "poll" and state["calls"]:
                 return _response(step, state)
 
-        results = [r.model_dump(exclude_none=True) for r in step.results or []]
+        accepted = step.results or []
+        results = [r.model_dump(exclude_none=True) for r in accepted]
+        receipt = _digest(results)
         if step.action == "submit":
-            if _digest(results) in state["receipts"]:
+            if receipt in state["receipts"]:
                 return _response(step, state)
-            _validate_results(state, step.results or [], parent=run, repo=repo)
+            if len(state["calls"]) > 1:
+                staged = state.setdefault("staged", [])
+                current = state["calls"][len(staged)]
+                # Catalog checks only mutate directory/window summaries. Build
+                # those once for the complete batch, not for unposted receipts.
+                _validate_results({"calls": [current]}, accepted, parent=run, repo=repo)
+                if len(staged) + 1 < len(state["calls"]):
+                    staged.extend(results)
+                    state["receipts"].append(receipt)
+                    _save(run, settings, state)
+                    db.commit()
+                    return _response(step, state)
+                results = state.pop("staged") + results
+                accepted = [Result.model_validate(item) for item in results]
+            _validate_results(state, accepted, parent=run, repo=repo)
         if step.action != "poll":
             # Persist the send fence before either non-idempotent provider POST.
             # A crash cannot turn an unknown receipt into a second dispatch.
             state["sending"] = now.timestamp()
             _save(run, settings, state)
             db.commit()
+        phase: str = step.action
         try:
             if step.action == "start":
                 state["session"] = client.start(step.task or "")
@@ -789,7 +814,7 @@ def advance(
                     state["session"], [{"id": r["id"], "data": r["data"]} for r in results]
                 )
                 if scoped or terms:
-                    for result in step.results or []:
+                    for result in accepted:
                         if isinstance(result.data, SearchResult):
                             state["degraded"] = result.data.degraded
                         elif (
@@ -837,12 +862,13 @@ def advance(
                         if state["queries"]
                         else bool(state.get("catalog_complete"))
                     )
-                state["seen"].extend(r.id for r in step.results or [])
-                state["receipts"].append(_digest(results))
+                state["seen"].extend(r.id for r in accepted)
+                state["receipts"].append(receipt)
                 state.update(status="running", calls=[])
             else:
                 event = client.poll(state["session"], submitted=tuple(state["seen"]))
                 if event["status"] == "waiting":
+                    phase = "validate_calls"
                     state.update(
                         status="waiting",
                         calls=_pending(
@@ -856,6 +882,7 @@ def advance(
                             )
                             call["search_key"] = "managed-search-" + uuid4().hex
                 elif event["status"] == "succeeded":
+                    phase = "validate_answer"
                     answer = event["answer"]
                     if not isinstance(answer, str) or not answer.strip() or len(answer) > 4000:
                         raise ValueError("Invalid answer")
@@ -871,7 +898,20 @@ def advance(
                     state.update(status="failed", code=code, calls=[])
                 elif event["status"] != "running":
                     raise ValueError("Agent stopped")
-        except Exception:
+        except Exception as exc:
+            # Never log validation exceptions: they may embed the original arguments.
+            reason = "invalid"
+            if phase == "validate_calls" and type(exc) is ValueError:
+                reason = {
+                    "Invalid batch scope": "dependent_batch",
+                    "Reader call limit": "limit",
+                    "Repeated event": "duplicate",
+                    "Invalid list scope": "window",
+                    "Invalid directory scope": "directory",
+                    "Read outside search results": "unbound_read",
+                    "Search limit": "search_limit",
+                }.get(str(exc), "invalid")
+            logging.getLogger(__name__).warning("managed_failure stage=%s reason=%s", phase, reason)
             code = "dispatch_unknown" if step.action != "poll" else "agent_unavailable"
             if scoped and state.get("session"):
                 if client.stop_once(state["session"]) == "interrupt_unconfirmed":
