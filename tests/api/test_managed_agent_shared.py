@@ -272,7 +272,14 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
                     assert "http" not in msg  # no Python request relay
                 if "http" not in msg:
                     if question and "error" not in msg:
-                        assert set(msg.get("result", {})) == {"action", "message", "run_id"}, msg
+                        assert set(msg.get("result", {})) == {
+                            "action",
+                            "message",
+                            "run_id",
+                            "article_links",
+                        }, msg
+                        # This fixture has no local permalink resolver.
+                        assert msg["result"]["article_links"] is None
                     else:
                         assert set(msg.get("result", {})) <= {"task_id", "status", "code", "answer"}
                     return msg

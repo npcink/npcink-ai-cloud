@@ -172,6 +172,8 @@ def test_signed_daily_host(tmp_path, monkeypatch, case):
         tmp_path, settings_overrides={"environment": "development"}
     )
     service, _, replay, wire = setup_replay(url, settings, client, "site_alpha")
+    # Exercise the previous reservation against a one-yuan daily limit.
+    settings.managed_task_reserve_cny = 1.0
     assert send(client, **START).status_code == 404
     sent = []
 
@@ -230,7 +232,9 @@ def test_signed_daily_host(tmp_path, monkeypatch, case):
         assert first.status_code == 200, first.text
         assert first.json()["data"]["status"] == "running"
         assert send(client, **START).json()["data"]["status"] == "running"
-        assert send(client, task_id="d" * 32, **START).status_code == 403
+        denied = send(client, task_id="d" * 32, **START)
+        assert denied.status_code == 403
+        assert denied.json()["error_code"] == "managed_agent.budget_exceeded"
         assert wire.created == 1
         if case == "budget":
             with get_session(url) as db:
@@ -412,7 +416,7 @@ def test_site_assignment_separates_two_administrators(tmp_path, monkeypatch):
         key_id="key_default",
         agent_id="agt_pilot",
         environment_id="env_pilot",
-        account_revision=configure_dispatch_account(original, url, daily=2),
+        account_revision=configure_dispatch_account(original, url, daily=0.10),
     )
     wires = []
 
@@ -431,4 +435,10 @@ def test_site_assignment_separates_two_administrators(tmp_path, monkeypatch):
             assert send(client, **task, **START).json()["data"]["status"] == "running"
             assert send(client, **task, **START).status_code == 200
             assert send(client, task_id=actor * 32, actor=other * 64).status_code == 404
+        blocked = send(client, task_id="d" * 32, actor="d" * 64, **START)
+        assert blocked.json()["error_code"] == "commercial.concurrency_exceeded"
         assert [w.created for w in wires] == [1, 1]
+        with get_session(url) as db:
+            claims = db.scalars(select(ProviderBudgetClaim)).all()
+            assert sorted(c.period_kind for c in claims) == ["day", "day", "month", "month"]
+            assert all(c.reserved_cost == 0.05 and c.actual_cost is None for c in claims)
