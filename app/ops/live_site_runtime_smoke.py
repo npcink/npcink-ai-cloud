@@ -12,7 +12,7 @@ from urllib.parse import urljoin
 from urllib.request import Request, urlopen
 
 from app.core.security import build_body_digest, build_canonical_request, build_hmac_signature
-from app.domain.hosted_model_defaults import TEXT_AI_PROFILE_ID
+from app.domain.hosted_model_defaults import TEXT_RUNTIME_PROFILE_ID
 from app.ops.live_site_env import resolve_approval_text
 from app.ops.live_site_preflight import _dict, _list, _text
 
@@ -93,7 +93,7 @@ def build_runtime_resolve_payload(*, site_id: str, trace_id: str) -> dict[str, o
             "callback_mode": "none",
             "polling_interval_sec": 0,
         },
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "trace_id": trace_id,
         "input": {"messages": [{"role": "user", "content": "resolve smoke"}]},
         "policy": {"allow_fallback": False},

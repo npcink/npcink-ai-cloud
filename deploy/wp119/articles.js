@@ -104,7 +104,7 @@ function selector(p, key, body, h) {
         body.length > 3200 || !/^smart_ask_read_followup_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key)) return false;
     if (!keys(p, envelope + ' profile_id execution_kind retention_ttl policy') ||
         p.ability_name !== 'npcink-toolbox/ai-content-support' || p.contract_version !== 'hosted_ai_content_support.v1' ||
-        p.profile_id !== 'text.ai' || p.execution_kind !== 'text' || p.execution_pattern !== 'inline' ||
+        p.profile_id !== 'cloud.text-runtime' || p.execution_kind !== 'text' || p.execution_pattern !== 'inline' ||
         p.data_classification !== 'pii' || p.storage_mode !== 'no_store' || p.retention_ttl !== 0 ||
         !within(p.timeout_seconds, 15) || p.retry_max !== 0 || !keys(p.policy,'allow_fallback') || p.policy.allow_fallback !== false ||
         !keys(p.input,'messages params') || !keys(p.input.params,'temperature max_tokens') ||
@@ -135,7 +135,7 @@ function review(p, key, body) {
         !/^toolbox_article_review_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key) ||
         !keys(p, envelope + ' channel execution_kind profile_id retention_ttl policy') ||
         p.contract_version !== 'article_review_cloud_request.v2' || p.channel !== 'toolbox_article_review' ||
-        p.execution_pattern !== 'inline' || p.execution_kind !== 'text' || p.profile_id !== 'wp-ai.editorial' ||
+        p.execution_pattern !== 'inline' || p.execution_kind !== 'text' || p.profile_id !== 'cloud.text-runtime' ||
         p.data_classification !== 'pii' || p.storage_mode !== 'no_store' || p.retention_ttl !== 0 ||
         p.timeout_seconds !== 30 || p.retry_max !== 0 || !keys(p.policy,'allow_fallback') || p.policy.allow_fallback !== false ||
         !keys(p.input,'instruction snapshot_sha256 language checks offset_unit blocks')) return false;
@@ -157,7 +157,7 @@ function connector(p, key, body, proof) {
     const fields = envelope + ' site_id ability_family channel execution_kind retention_ttl';
     if (op.task === 'site_answer') {
         return proof === undefined && body.length <= 8192 && keys(p, fields + ' profile_id') &&
-            p.profile_id === 'text.ai' && p.storage_mode === 'result_only' && p.retention_ttl === 86400 &&
+            p.profile_id === 'cloud.text-runtime' && p.storage_mode === 'result_only' && p.retention_ttl === 86400 &&
             /^site_content_answer_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key) &&
             op.request && within(op.request.max_tokens, 2400) && askGrant(body);
     }
@@ -171,7 +171,7 @@ function connector(p, key, body, proof) {
     }
     if (op.task !== 'workspace_readonly' || !keys(p, fields + ' profile_id') ||
         !/^wp_ai_workspace_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key) ||
-        p.profile_id !== 'wp-ai.short-text' || p.storage_mode !== 'no_store' || p.retention_ttl !== 0 ||
+        p.profile_id !== 'cloud.text-model-source' || p.storage_mode !== 'no_store' || p.retention_ttl !== 0 ||
         !(keys(op.request, 'messages tools system_instruction max_tokens') ||
             (keys(op.request, 'messages tools system_instruction max_tokens final_answer') && op.request.final_answer === true)) ||
         !within(op.request.max_tokens, 2048)) return false;

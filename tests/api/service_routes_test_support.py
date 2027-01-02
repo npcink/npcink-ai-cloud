@@ -11,9 +11,9 @@ from app.core.config import Settings
 from app.core.db import init_schema
 from app.core.services import CloudServices
 from app.domain.catalog.service import CatalogService
-from app.domain.hosted_model_defaults import TEXT_AI_PROFILE_ID
+from app.domain.hosted_model_defaults import TEXT_RUNTIME_PROFILE_ID
 from app.domain.wordpress_ai_connector.routing_profiles import (
-    WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
+    TEXT_MODEL_SOURCE_PROFILE_ID,
 )
 from tests.conftest import (
     TEST_ADMIN_SESSION_SECRET,
@@ -116,6 +116,6 @@ def _seed_openai_text_model_allowlist(
         kind="openai_compatible",
         model_ids=model_ids or ["gpt-4.1-mini", "gpt-hosted-free-next", "gpt-5.5"],
         capability_ids=["text_generation"],
-        runtime_profile_ids=[TEXT_AI_PROFILE_ID, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID],
+        runtime_profile_ids=[TEXT_RUNTIME_PROFILE_ID, TEXT_MODEL_SOURCE_PROFILE_ID],
         base_url="https://api.openai.test/v1",
     )

@@ -14,7 +14,7 @@ from app.core.models import (
     RuntimeGuardEvent,
 )
 from app.domain.commercial.service import CommercialService, ServiceAuditContext
-from app.domain.hosted_model_defaults import TEXT_AI_PROFILE_ID
+from app.domain.hosted_model_defaults import TEXT_RUNTIME_PROFILE_ID
 from app.workers.ops_cadence import run_due_tasks
 from tests.api.service_routes_test_support import (
     _build_client,
@@ -152,7 +152,7 @@ def test_service_routes_cleanup_retention_and_record_audit(tmp_path: Path) -> No
         "ability_family": "workflow",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-cleanup-001",
         "retention_ttl": 60,
         "input": {"messages": [{"role": "user", "content": "expire this result"}]},
@@ -477,7 +477,7 @@ def test_admin_ai_resources_exposes_recent_runtime_evidence_without_content(
                 execution_tier="cloud",
                 execution_pattern="inline",
                 data_classification="public_site_content",
-                profile_id=TEXT_AI_PROFILE_ID,
+                profile_id=TEXT_RUNTIME_PROFILE_ID,
                 canonical_run_id=None,
                 status="succeeded",
                 idempotency_key="idem-ai-resources-text-recent",
@@ -553,7 +553,7 @@ def test_admin_ai_resources_exposes_recent_runtime_evidence_without_content(
 
     assert response.status_code == 200, response.text
     data = response.json()["data"]
-    evidence = data["recent_runtime_evidence"]["profiles"][TEXT_AI_PROFILE_ID]
+    evidence = data["recent_runtime_evidence"]["profiles"][TEXT_RUNTIME_PROFILE_ID]
     assert evidence["run_id"] == "run_ai_resources_text_recent"
     assert evidence["status"] == "succeeded"
     assert evidence["provider_id"] == "openai"

@@ -326,6 +326,7 @@ deleting the old decision history.
 - [系统简化决策与禁止重复建设清单](engineering/simplification-decisions.md)
 - [Cloud 全仓简化进度与场景验收](engineering/system-simplification.md) — P0–P7; current implementation order and historical evidence.
 - [文本供应商简化决策与变更记录](engineering/provider-simplification.md) — 模型接入、定价、选模、退役前先查。
+- [模型管理简化历史决策](engineering/model-management-simplification.md) — 内部开发期 profile 契约迁移、任务字段与回退边界；不替代供应商/Runtime 当前决策。
 - [Runtime 简化决策与维护入口](engineering/runtime-simplification.md) — 修改执行规则、恢复旧入口前先查原因与替代实现。
 - [Repository Hygiene and Documentation Lifecycle Standard](repository-hygiene-and-documentation-lifecycle-standard-v1.md)
 - [Systematic Remediation Delivery Standard](systematic-remediation-delivery-standard-v1.md)

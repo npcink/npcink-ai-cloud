@@ -211,7 +211,7 @@ def test_provider_model_allowlist_enforces_enabled_execution_connection_models(
             "enabled": True,
             "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["text_generation"],
-            "runtime_profile_ids": ["text.ai"],
+            "runtime_profile_ids": ["cloud.text-runtime"],
             "config": {"model_namespace_prefix": "", "model_ids": ["gpt-4.1-mini"]},
             "credential": "db-openai-key",
         }
@@ -418,7 +418,7 @@ def test_provider_registry_uses_enabled_provider_connections_instead_of_env_fall
             "enabled": True,
             "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["text_generation", "image_generation"],
-            "runtime_profile_ids": ["text.ai", "image.generation.default"],
+            "runtime_profile_ids": ["cloud.text-runtime", "image.generation.default"],
             "config": {
                 "image_output_hosts": ["cdn.openai.example", "assets.openai.example"],
                 "image_response_format": "b64_json",
@@ -1028,7 +1028,7 @@ def test_siliconflow_existing_connection_exposes_image_generation_capability(
             "enabled": True,
             "base_url": "https://api.siliconflow.cn/v1",
             "capability_ids": ["text_generation", "embedding"],
-            "runtime_profile_ids": ["text.ai", "embed.default"],
+            "runtime_profile_ids": ["cloud.text-runtime", "embed.default"],
             "config": {},
             "credential": "siliconflow-key",
         }
@@ -1065,7 +1065,7 @@ def test_approve_detected_image_host_revalidates_run_evidence_and_appends_exact_
             "enabled": True,
             "base_url": "https://api.siliconflow.cn/v1",
             "capability_ids": ["text_generation", "embedding"],
-            "runtime_profile_ids": ["text.ai", "embed.default"],
+            "runtime_profile_ids": ["cloud.text-runtime", "embed.default"],
             "config": {},
             "metadata": {},
             "credential": "siliconflow-key",
@@ -1170,7 +1170,7 @@ def test_provider_registry_namespaces_custom_openai_compatible_connections(
             "enabled": True,
             "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["text_generation"],
-            "runtime_profile_ids": ["text.ai"],
+            "runtime_profile_ids": ["cloud.text-runtime"],
             "credential": "deepseek-key",
         }
     )

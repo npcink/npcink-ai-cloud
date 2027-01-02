@@ -332,10 +332,8 @@ def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_pat
     adapter.model_id = "deepseek-flash"
     adapter.before_execute = lambda request: pytest.fail("unexpected Provider dispatch")
     shared = {
-        "wp-ai.short-text": "text",
-        "wp-ai.editorial": "text",
-        "wp-ai.classification": "text",
-        "text.ai": "text",
+        "cloud.text-model-source": "text",
+        "cloud.text-runtime": "text",
     }
     independent = {
         "vision.default": ("vision", adapter.instance_id),
@@ -373,7 +371,7 @@ def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_pat
                 },
             ))
             bindings = {
-                "wp-ai.short-text": adapter.instance_id,
+                "cloud.text-model-source": adapter.instance_id,
                 **{profile: instance_id for profile, (_, instance_id) in independent.items()},
             }
             for profile, instance_id in bindings.items():
@@ -425,7 +423,9 @@ def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_pat
 
         # Neither shared nor independent vision is authorized by text evidence.
         with pytest.raises(RoutingNoCandidatesError):
-            service.routing_service.resolve(profile_id="vision.ai", execution_kind="vision")
+            service.routing_service.resolve(
+                profile_id="cloud.vision-runtime", execution_kind="vision"
+            )
         with pytest.raises(RoutingNoCandidatesError):
             service.routing_service.resolve(profile_id="vision.default", execution_kind="vision")
         with get_session(harness.database_url) as session:
@@ -447,13 +447,17 @@ def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_pat
                 )
             session.commit()
         # Both proofs now exist. A text quote still cannot authorize visual input.
-        vision = service.routing_service.resolve(profile_id="vision.ai", execution_kind="vision")
-        assert vision.selected_candidate.text_price_cny == quote
-        with pytest.raises(RuntimeErrorBase, match="native CNY pricing") as blocked:
-            service.execute(replace(runtime_request(
-                idempotency_key="pricing-vision.ai", allow_fallback=False, retry_max=0,
-            ), profile_id="vision.ai", execution_kind="vision"))
-        assert blocked.value.status_code == 503
+        vision = service.routing_service.resolve(
+            profile_id="cloud.vision-runtime", execution_kind="vision"
+        )
+        # Vision owns an independent candidate chain; text pricing evidence
+        # must not authorize or leak into visual execution.
+        assert vision.selected_candidate.text_price_cny is None
+        response = service.execute(replace(runtime_request(
+            idempotency_key="pricing-cloud.vision-runtime", allow_fallback=False, retry_max=0,
+        ), profile_id="cloud.vision-runtime", execution_kind="vision"))
+        assert response.status == "failed"
+        assert response.error_code == "provider.budget_configuration_missing"
         for profile_id, (execution_kind, instance_id) in independent.items():
             selected = service.routing_service.resolve(
                 profile_id=profile_id, execution_kind=execution_kind,
@@ -461,9 +465,10 @@ def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_pat
             assert selected.instance_id == instance_id and selected.text_price_cny is None
 
         with get_session(harness.database_url) as session:
-            for model in (RunRecord, CreditLedgerEntry, ProviderBudgetClaim, ProviderCallRecord):
+            assert session.scalar(select(func.count()).select_from(RunRecord)) == 1
+            for model in (CreditLedgerEntry, ProviderBudgetClaim, ProviderCallRecord):
                 assert session.scalar(select(func.count()).select_from(model)) == 0
-            assert session.scalar(select(func.count()).select_from(UsageMeterEvent)) == 0
+            assert session.scalar(select(func.count()).select_from(UsageMeterEvent)) == 1
 
 
 @pytest.mark.parametrize(

@@ -33,8 +33,9 @@ The smoke proves:
 - WordPress AI Connector image-generation routing can resolve without executing
   image generation;
 - optional title generation execute can enter through
-  `npcink-cloud/connector-runtime` and resolve to managed profile
-  `wp-ai.short-text`;
+  `npcink-cloud/connector-runtime` and resolve to the managed text runtime
+  `cloud.text-runtime`, whose internal candidate source is
+  `cloud.text-model-source`;
 - title execute evidence uses the current runtime fields for identity, provider
   execution, idempotency, errors, and the reviewable suggestion contract.
 
@@ -191,7 +192,8 @@ ok=true
 title_execute.run_id=<non-empty>
 title_execute.trace_id=<non-empty>
 title_execute.run_status=succeeded
-title_execute.profile_id=wp-ai.short-text
+title_execute.profile_id=cloud.text-runtime
+profile_id=cloud.text-model-source
 title_execute.provider_id=<production text provider>
 title_execute.model_id=<production text model>
 title_execute.instance_id=<production text instance>
@@ -216,7 +218,7 @@ channel=editor
 execution_kind=text
 run_id=<non-empty>
 trace_id=<non-empty>
-profile_id=wp-ai.short-text
+profile_id=cloud.text-runtime
 provider_id=<production text provider>
 model_id=<production text model>
 instance_id=<production text instance>

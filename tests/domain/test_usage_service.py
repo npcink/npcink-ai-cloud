@@ -37,7 +37,7 @@ def _seed_runtime_activity(database_url: str, now: datetime) -> None:
             ability_name="npcink-abilities-toolkit/build-article-block-plan",
             channel="openapi",
             execution_kind="text",
-            profile_id="text.ai",
+            profile_id="cloud.text-runtime",
             idempotency_key="usage-domain-run-a",
             trace_id="usage-domain-trace-a",
             input_payload={"messages": [{"role": "user", "content": "direct success"}]},
@@ -50,13 +50,13 @@ def _seed_runtime_activity(database_url: str, now: datetime) -> None:
             ability_name="npcink-abilities-toolkit/build-article-block-plan",
             channel="openapi",
             execution_kind="text",
-            profile_id="text.ai",
+            profile_id="cloud.text-runtime",
             idempotency_key="usage-domain-run-b",
             trace_id="usage-domain-trace-b",
             input_payload={
                 "messages": [{"role": "user", "content": "fallback success"}],
                 "simulate_error_for_instances": [
-                    "openai-us-east-text-balanced",
+                    "openai-us-east-text-quality",
                 ],
                 "router_preset_id": "preset.beta",
             },
@@ -69,7 +69,7 @@ def _seed_runtime_activity(database_url: str, now: datetime) -> None:
             ability_name="npcink-abilities-toolkit/build-article-block-plan",
             channel="openapi",
             execution_kind="text",
-            profile_id="text.ai",
+            profile_id="cloud.text-runtime",
             idempotency_key="usage-domain-run-c",
             trace_id="usage-domain-trace-c",
             input_payload={"messages": [{"role": "user", "content": "rolling only"}]},
@@ -148,8 +148,8 @@ def test_usage_service_aggregates_instance_profile_and_summary_windows(tmp_path:
     _seed_runtime_activity(database_url, fixed_now)
 
     service = UsageService(database_url, now_factory=lambda: fixed_now)
-    instance_stats = service.get_instance_stats("openai-us-east-text-balanced")
-    profile_stats = service.get_profile_stats("text.ai")
+    instance_stats = service.get_instance_stats("openai-us-east-text-quality")
+    profile_stats = service.get_profile_stats("cloud.text-runtime")
     usage_summary = service.get_usage_summary()
 
     assert instance_stats["today_calls"] == 2
@@ -197,7 +197,7 @@ def test_usage_summary_reads_latest_health_without_history_scan(
         session.add_all(
             HealthSnapshot(
                 provider_id="openai",
-                instance_id="openai-us-east-text-balanced",
+                instance_id="openai-us-east-text-quality",
                 status="healthy",
                 reason="historical fixture",
                 measured_at=fixed_now - timedelta(days=1, seconds=index),
@@ -207,7 +207,7 @@ def test_usage_summary_reads_latest_health_without_history_scan(
         session.add(
             HealthSnapshot(
                 provider_id="openai",
-                instance_id="openai-us-east-text-balanced",
+                instance_id="openai-us-east-text-quality",
                 status="degraded",
                 reason="latest fixture",
                 measured_at=fixed_now,
@@ -237,10 +237,10 @@ def test_usage_health_consumers_preserve_history_results_with_bounded_reads(
     init_schema(database_url)
     fixed_now = datetime(2026, 3, 12, 8, 0, tzinfo=UTC)
     _seed_runtime_activity(database_url, fixed_now)
-    instance_id = "openai-us-east-text-balanced"
+    instance_id = "openai-us-east-text-quality"
     with get_session(database_url) as session:
         repository = StatsRepository(session)
-        binding = repository.get_routing_binding("text.ai")
+        binding = repository.get_routing_binding("cloud.text-runtime")
         assert binding is not None
         missing_id = next(value for value in binding.candidate_instance_ids if value != instance_id)
         session.execute(delete(HealthSnapshot).where(HealthSnapshot.instance_id == missing_id))
@@ -300,7 +300,7 @@ def test_usage_health_consumers_preserve_history_results_with_bounded_reads(
     def invoke():
         if consumer == "instance":
             return service.get_instance_stats(instance_id, site_id="site_alpha")
-        return service.get_profile_stats("text.ai", site_id="site_alpha")
+        return service.get_profile_stats("cloud.text-runtime", site_id="site_alpha")
 
     history = StatsRepository.list_health_snapshots
     latest = StatsRepository.list_latest_health_snapshots
@@ -423,8 +423,8 @@ def test_usage_service_window_aggregations_avoid_full_history_list_scans(
     )
 
     service = UsageService(database_url, now_factory=lambda: fixed_now)
-    instance_stats = service.get_instance_stats("openai-us-east-text-balanced")
-    profile_stats = service.get_profile_stats("text.ai")
+    instance_stats = service.get_instance_stats("openai-us-east-text-quality")
+    profile_stats = service.get_profile_stats("cloud.text-runtime")
     usage_summary = service.get_usage_summary()
 
     assert instance_stats["windows"]["today"]["calls_total"] == 2

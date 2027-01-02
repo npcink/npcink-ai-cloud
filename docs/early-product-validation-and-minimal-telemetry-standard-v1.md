@@ -45,6 +45,53 @@ dashboards, abstractions, or synthetic tests can be built. It is:
 Until that question has real evidence, engineering work should make the core
 journey easier to try and diagnose rather than expand product breadth.
 
+### 1.1 Pre-release automation and future-agent handoff (2027-01-02)
+
+The project has local compute and may use a strong online model during internal
+validation. Use that capacity to remove obvious, reproducible problems before a
+formal release; do not treat it as a substitute for human value evidence.
+
+The 20/80 rule for this stage is:
+
+- reuse the existing contract, fixture, browser, WordPress and Cloud checks;
+- add only small, high-value samples for `editor_text`, `classification`,
+  `conversation` and `vision`;
+- use local models for broad, repeatable regression and adversarial checks;
+- use a strong online model only as a bounded second reviewer or model
+  comparison, with actual Provider/model and cost evidence recorded;
+- stop when common paths are reliable and the remaining issues are low-frequency
+  quality or preference questions that require human work context.
+
+Before release, automation should catch permissions, data leakage, malformed
+outputs, unsafe writes, duplicate dispatch/charging, broken receipts, timeout,
+cancel, retry/fallback, and obvious fact or structure failures. After release,
+human feedback should decide usefulness, editing burden, comprehension, reuse,
+and whether waiting or cost is acceptable. Do not automatically change models,
+prompts, routers or strategies from an observation record.
+
+Each meaningful validation run should leave a compact handoff record with:
+
+```text
+日期 / revision / environment
+任务族与任务
+实际 Provider / model / fallback
+strategy_revision / runtime_contract_revision
+输入样本编号（不保存正文）
+通过与失败项
+主要失败层级
+耗时与费用状态
+是否需要人工修改
+是否采用 / 是否显式保存
+证据状态与未验证项
+```
+
+A future AI must read the latest scope, this standard, the relevant seam
+contract and the most recent handoff record before changing a model strategy or
+starting another validation batch. A historical record is evidence for a
+question, not permission to repeat paid calls, change shared routing, deploy,
+or declare production readiness. Preserve what the record proves, what it does
+not prove, the exact revision, and the next smallest action.
+
 ## 2. Governing Principles
 
 ### 2.1 Prove one core task before expanding

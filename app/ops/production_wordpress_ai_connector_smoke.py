@@ -338,7 +338,7 @@ def _build_title_execute_check(result: dict[str, object]) -> dict[str, object]:
         and data.get("status") == "succeeded"
         and bool(_text(data.get("run_id")))
         and bool(_text(data.get("trace_id")))
-        and data.get("profile_id") == "wp-ai.short-text"
+        and data.get("profile_id") == "cloud.text-model-source"
         and bool(_text(data.get("provider_id")))
         and bool(_text(data.get("model_id")))
         and bool(_text(data.get("instance_id")))

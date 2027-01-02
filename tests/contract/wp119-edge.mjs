@@ -128,7 +128,7 @@ const selector = {
   ...base,
   ability_name: 'npcink-toolbox/ai-content-support',
   contract_version: 'hosted_ai_content_support.v1',
-  profile_id: 'text.ai',
+  profile_id: 'cloud.text-runtime',
   execution_kind: 'text',
   storage_mode: 'no_store',
   retention_ttl: 0,
@@ -151,7 +151,7 @@ const review = {
   contract_version: 'article_review_cloud_request.v2',
   channel: 'toolbox_article_review',
   execution_kind: 'text',
-  profile_id: 'wp-ai.editorial',
+  profile_id: 'cloud.text-runtime',
   data_classification: 'pii',
   storage_mode: 'no_store',
   retention_ttl: 0,
@@ -162,7 +162,7 @@ const workspace = {
   site_id: site['X-Npcink-Site-Id'], ability_name: 'npcink-cloud/connector-runtime', ability_family: 'text',
   contract_version: 'cloud_connector_runtime.v1', channel: 'editor', execution_kind: 'text', execution_pattern: 'inline',
   data_classification: 'internal', storage_mode: 'no_store', retention_ttl: 0, timeout_seconds: 60, retry_max: 0,
-  profile_id: 'wp-ai.short-text', input: {
+  profile_id: 'cloud.text-model-source', input: {
     site_url: 'http://127.0.0.1:18020', platform_kind: 'wordpress', connector_id: 'npcink-cloud-addon',
     connector_version: 'fixture', suggestion_only: true, operation_contract: {
       contract_version: 'wordpress_operation.v1', task: 'workspace_readonly',
@@ -387,7 +387,7 @@ try {
   check(oversize, false, directKey, directHeaders);
   check({ ...direct, retry_max: 1 }, false, directKey, directHeaders);
   check({ ...direct, policy: { allow_fallback: true } }, false, directKey, directHeaders);
-  const answer = { ...structuredClone(workspace), profile_id: 'text.ai', storage_mode: 'result_only', retention_ttl: 86400 };
+  const answer = { ...structuredClone(workspace), profile_id: 'cloud.text-runtime', storage_mode: 'result_only', retention_ttl: 86400 };
   answer.input.operation_contract = { contract_version: 'wordpress_operation.v1', task: 'site_answer',
     request: { prompt: '公开文章', max_tokens: 2400 } };
   for (const [p, prefix] of [[ask, 'smart_ask_'], [answer, 'site_content_answer_']]) {
@@ -472,7 +472,7 @@ try {
   check({...text, timeout_seconds:59}, false, editorKey, editorProof);
   fs.unlinkSync(daily);
   for (const patch of [
-    { site_id:'wrong' }, { profile_id:'wp-ai.short-text' }, { data_classification:'pii' },
+    { site_id:'wrong' }, { profile_id:'cloud.text-model-source' }, { data_classification:'pii' },
     { execution_pattern:'whole_run_offload' }, { retry_max:1 }, { timeout_seconds:61 },
     { retention_ttl:86401 }, { storage_mode:'raw' }, { policy:{ allow_fallback:true } },
     { input:{ ...text.input, site_url:'http://127.0.0.1' } }, { input:{ ...text.input, suggestion_only:false } },

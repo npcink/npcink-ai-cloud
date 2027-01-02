@@ -21,8 +21,8 @@ def _mapped(**fields: Any) -> RuntimeRequest:
 @pytest.mark.parametrize(
     ("task", "family", "kind", "profile"),
     [
-        ("text_generation", "text", "text", "wp-ai.short-text"),
-        ("alt_text_suggest", "vision", "vision", "vision.ai"),
+        ("text_generation", "text", "text", "cloud.text-runtime"),
+        ("alt_text_suggest", "vision", "vision", "cloud.vision-runtime"),
         ("image_editing", "text", "image_generation", "wp-ai.image-editing"),
     ],
 )

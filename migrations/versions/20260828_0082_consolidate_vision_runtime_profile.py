@@ -17,7 +17,7 @@ down_revision = "20260827_0081"
 branch_labels = None
 depends_on = None
 
-CANONICAL_PROFILE_ID = "vision.ai"
+CANONICAL_PROFILE_ID = "cloud.vision-runtime"
 LEGACY_PROFILE_ID = "wp-ai.alt-text-vision"
 
 routing_profiles = sa.table(

@@ -48,7 +48,7 @@ def test_stats_response_shapes_are_stable(tmp_path: Path) -> None:
             ability_name="npcink-abilities-toolkit/build-article-block-plan",
             channel="openapi",
             execution_kind="text",
-            profile_id="text.ai",
+            profile_id="cloud.text-runtime",
             idempotency_key="stats-contract-run-a",
             trace_id="stats-contract-trace-a",
             input_payload={"messages": [{"role": "user", "content": "contract shape"}]},
@@ -90,10 +90,10 @@ def test_stats_response_shapes_are_stable(tmp_path: Path) -> None:
     client = TestClient(create_app(CloudServices(settings=settings)))
 
     profile_response = client.get(
-        "/v1/stats/profiles/text.ai",
+        "/v1/stats/profiles/cloud.text-runtime",
         headers=build_auth_headers(
             "GET",
-            "/v1/stats/profiles/text.ai",
+            "/v1/stats/profiles/cloud.text-runtime",
             site_id="site_contract",
             trace_id="tracecontractstats0020000000000000",
         ),

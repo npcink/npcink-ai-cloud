@@ -25,10 +25,11 @@ from app.core.models import (
 )
 from app.domain.catalog.pricing import CNY_TEXT_PRICE_UNIT, TEXT_PRICE_CNY
 from app.domain.catalog.service import CatalogService
+from app.domain.hosted_model_defaults import TEXT_RUNTIME_PROFILE_ID
 from app.domain.model_capabilities.evidence import text_dispatch_fingerprint
 from app.domain.runtime.provider_budget import SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET
 from app.domain.wordpress_ai_connector.routing_profiles import (
-    WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
+    TEXT_MODEL_SOURCE_PROFILE_ID,
 )
 from tests.api.service_routes_test_support import _build_client, _runtime_service_settings
 from tests.api.test_wordpress_ai_connector_runtime import CONNECTOR_SITE_URL, _execute, _payload
@@ -40,7 +41,7 @@ from tests.conftest import (
 
 CONNECTIONS = "/internal/admin/v1/provider-connections"
 RUNTIME_PROFILES = "/internal/admin/v1/runtime-profiles"
-SHORT_TEXT = WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+SHORT_TEXT = TEXT_MODEL_SOURCE_PROFILE_ID
 
 
 @pytest.fixture
@@ -344,7 +345,7 @@ def test_title_dispatch_matches_enabled_model_after_catalog_sync(
         assert response.is_success, response.text
         run = response.json()["data"]
         assert run["status"] == "succeeded"
-        assert run["profile_id"] == SHORT_TEXT
+        assert run["profile_id"] == TEXT_RUNTIME_PROFILE_ID
         assert run["model_id"] == "deepseek/zeta"
         assert run["fallback_used"] is False
         assert upstream[1][-1] == ("fixture-key-a", "zeta")

@@ -6,18 +6,16 @@ from typing import Any
 
 from app.domain.hosted_model_defaults import (
     TEXT_MODEL_CONSUMER_PROFILE_IDS,
-    VISION_AI_PROFILE_ID,
-    WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID,
-    WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
+    TEXT_MODEL_SOURCE_PROFILE_ID,
+    TEXT_RUNTIME_PROFILE_ID,
+    VISION_RUNTIME_PROFILE_ID,
     WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
-    WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
 )
 from app.domain.hosted_model_defaults import (
     runtime_candidate_source_profile_id as runtime_candidate_source_profile_id,
 )
 from app.domain.wordpress_ai_connector.contracts import WORDPRESS_OPERATION_CONTRACT
 
-# The revision prefix protects operator choices (including empty slots) on refresh.
 ADMIN_PROFILE_REVISION_PREFIX = "runtime-profiles-admin-"
 HOSTED_PROFILE_SURFACE = "hosted_runtime_profiles"
 HOSTED_PROFILE_CONTRACT = MappingProxyType({
@@ -27,12 +25,10 @@ HOSTED_PROFILE_CONTRACT = MappingProxyType({
 })
 
 WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID = "wp-ai.image-editing"
-
-TEXT_MODEL_PROFILE_IDS = TEXT_MODEL_CONSUMER_PROFILE_IDS | {WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID}
+TEXT_MODEL_PROFILE_IDS = TEXT_MODEL_CONSUMER_PROFILE_IDS | {TEXT_MODEL_SOURCE_PROFILE_ID}
 
 
 def profile_uses_text_pricing(profile_id: str, execution_kind: str) -> bool:
-    # The shared chain includes vision.ai, not independent vision routes.
     return profile_id in TEXT_MODEL_PROFILE_IDS or execution_kind == "text"
 
 
@@ -57,11 +53,9 @@ class WordPressAIConnectorProfileSpec:
     allow_fallback: bool
     max_retries: int
     description: str
-    # Only binding owners rank candidates on bootstrap.
     ordered_tiers: tuple[str, ...] = ()
 
     def managed_policy_fields(self) -> dict[str, object]:
-        """Shared by the profile and binding, for both bootstrap and Admin saves."""
         return {
             "managed_surface": HOSTED_PROFILE_SURFACE,
             **HOSTED_PROFILE_CONTRACT,
@@ -71,47 +65,36 @@ class WordPressAIConnectorProfileSpec:
 
 WP_AI_CONNECTOR_PROFILE_SPECS: tuple[WordPressAIConnectorProfileSpec, ...] = (
     WordPressAIConnectorProfileSpec(
-        profile_id=WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
-        group_id="short_text",
-        routing_intent="content.short_text",
-        label="Short text",
+        profile_id=TEXT_MODEL_SOURCE_PROFILE_ID,
+        group_id="text_model_source",
+        routing_intent="content.text_model_source",
+        label="Text model source",
         execution_kind="text",
-        tasks=("text_generation", "workspace_readonly"),
-        ordered_tiers=("balanced", "economy", "quality"),
+        tasks=(),
         timeout_ms=45_000,
         max_timeout_ms=60_000,
         allow_fallback=True,
         max_retries=1,
-        description="Text generation with WordPress-owned prompts and output formats.",
+        description="Internal candidate source for WordPress-owned text tasks.",
     ),
     WordPressAIConnectorProfileSpec(
-        profile_id=WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
-        group_id="editorial_text",
-        routing_intent="content.editorial",
-        label="Editorial text",
+        profile_id=TEXT_RUNTIME_PROFILE_ID,
+        group_id="text_runtime",
+        routing_intent="content.text_runtime",
+        label="Text runtime",
         execution_kind="text",
-        tasks=(),
-        timeout_ms=60_000,
+        tasks=(
+            "text_generation", "content_summary", "content_rewrite",
+            "editorial_notes", "article_review", "workspace_readonly", "smart_ask",
+        ),
+        timeout_ms=45_000,
         max_timeout_ms=60_000,
         allow_fallback=True,
         max_retries=1,
-        description="Managed editorial model usage, including Toolbox Smart Ask.",
+        description="Runtime boundary for WordPress and Toolbox text tasks.",
     ),
     WordPressAIConnectorProfileSpec(
-        profile_id=WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID,
-        group_id="classification",
-        routing_intent="content.classification",
-        label="Classification",
-        execution_kind="text",
-        tasks=("editorial_notes",),
-        timeout_ms=25_000,
-        max_timeout_ms=60_000,
-        allow_fallback=True,
-        max_retries=1,
-        description="Structured Editorial Notes for WordPress AI.",
-    ),
-    WordPressAIConnectorProfileSpec(
-        profile_id=VISION_AI_PROFILE_ID,
+        profile_id=VISION_RUNTIME_PROFILE_ID,
         group_id="alt_text_vision",
         routing_intent="media.alt_text_vision",
         label="Vision understanding",
@@ -138,19 +121,13 @@ WP_AI_CONNECTOR_PROFILE_SPECS: tuple[WordPressAIConnectorProfileSpec, ...] = (
         max_timeout_ms=90_000,
         allow_fallback=False,
         max_retries=0,
-        description=(
-            "Cloud-managed text-to-image generation for the WordPress AI media "
-            "library feature."
-        ),
+        description="Cloud-managed text-to-image generation for WordPress.",
     ),
     WordPressAIConnectorProfileSpec(
         profile_id=WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID,
         group_id="image_editing",
         routing_intent="media.image_editing",
         label="Image editing",
-        # Keep the global execution kind stable while the connector proves the
-        # separate edit contract and provider endpoint. The task/profile remain
-        # independent so generation evidence cannot masquerade as edit support.
         execution_kind="image_generation",
         tasks=("image_editing",),
         ordered_tiers=("image-editing", "quality", "default"),
@@ -158,17 +135,13 @@ WP_AI_CONNECTOR_PROFILE_SPECS: tuple[WordPressAIConnectorProfileSpec, ...] = (
         max_timeout_ms=90_000,
         allow_fallback=False,
         max_retries=0,
-        description=(
-            "Cloud-managed single-reference image editing for the WordPress AI "
-            "media library feature."
-        ),
+        description="Cloud-managed single-reference image editing for WordPress.",
     ),
 )
 
 WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID = {
     spec.profile_id: spec for spec in WP_AI_CONNECTOR_PROFILE_SPECS
 }
-
 WP_AI_CONNECTOR_PROFILE_SPECS_BY_TASK = {
     task: spec for spec in WP_AI_CONNECTOR_PROFILE_SPECS for task in spec.tasks
 }
@@ -177,6 +150,4 @@ WP_AI_CONNECTOR_PROFILE_SPECS_BY_TASK = {
 def resolve_wordpress_ai_connector_profile_id(input_payload: dict[str, Any]) -> str:
     task = str(input_payload.get("task") or "").strip()
     spec = WP_AI_CONNECTOR_PROFILE_SPECS_BY_TASK.get(task)
-    if spec is None:
-        return WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
-    return spec.profile_id
+    return spec.profile_id if spec is not None else TEXT_RUNTIME_PROFILE_ID
