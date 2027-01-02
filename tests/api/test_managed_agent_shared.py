@@ -169,6 +169,7 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
             "<h2>示例</h2><div hidden>PRIVATE<b>PRIVATE</b>PRIVATE</div><script>PRIVATE</script>"
             '<p><a href="https://PRIVATE/">详情</a><img src="PRIVATE"></p>'
             "<pre><code>start();</code></pre><p>https://PRIVATE/path?key=PRIVATE</p>"
+            '<p><a href="https://PRIVATE/">https:<span>//PRIVATE/path</span></a></p>'
             "<table><tr><th>方案</th><th>数量</th></tr><tr><td>A</td><td>42</td></tr></table>"
             "<p>" + "中文🙂 " * 620 + "</p><p>末段证据</p>"
         )
@@ -397,14 +398,14 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
             payload = json.loads(offline.events[-3]["content"][0]["text"])
             assert "未提供不等于" in payload["evidence_scope"]
             page = payload["articles"][0]
-            assert page["links"] == page["images"] == 1 and page["truncated"]
+            assert page["links"] == 2 and page["images"] == 1 and page["truncated"]
             assert page["next_offset"] == len(page["text"].encode()) > 2000
             assert all(
                 token in page["text"]
                 for token in ("## 示例", "〔链接1〕详情", "〔图片1〕", "```", "start();")
             ), page["text"][:130]
             assert (
-                "网址已省略" in page["text"]
+                page["text"].count("网址已省略") == 2
                 and "PRIVATE" not in str(payload)
                 and "version" not in page
                 and "末段证据" not in page["text"]
