@@ -5,7 +5,7 @@ import json
 import httpx
 import pytest
 
-from app.adapters.providers.zhipu_managed import _READER_SYSTEM, _SYSTEM, _TOOLS, ZhipuReplay
+from app.adapters.providers.zhipu_managed import _SYSTEM, _TOOLS, ZhipuReplay
 from tests.api.test_managed_agent import SEARCH, START, Offline
 
 
@@ -57,7 +57,7 @@ class ZhipuWire(Offline):
                 ref.update(
                     type="agent_with_overrides",
                     tools=self.snapshot["agent"]["tools"],
-                    system=_READER_SYSTEM,
+                    system=self.snapshot["agent"]["system"],
                 )
             assert json.loads(request.content) == {
                 "agent": ref,
@@ -74,7 +74,8 @@ class ZhipuWire(Offline):
             )
         events = json.loads(request.content)["events"]
         if len(events) > 1:
-            assert [e["custom_tool_use_id"] for e in events] == ["evt_search", "evt_read"]
+            expected = self.events[-1]["stop_reason"]["event_ids"]
+            assert [e["custom_tool_use_id"] for e in events] == expected
             assert all(e["type"] == "user.custom_tool_result" for e in events)
             self.posts.extend(e["type"] for e in events)
             receipts = [dict(e, id=f"result_{i}") for i, e in enumerate(events)]
