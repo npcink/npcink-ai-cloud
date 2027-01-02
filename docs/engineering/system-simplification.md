@@ -73,6 +73,25 @@ Authority: self（简化流程与停止条件）；产品范围见 [Phase 1](pha
 
 **分类查询重新打开的证据。** 在 Toolkit `1647de2` 的 `Taxonomy_Read_Methods::get_term()` 做离线 PHP 替身测试：ID 查询给出 `WP_Error`、ID 未命中给出 `null`、slug 查询给出 `false`，各调用一次，均返回 `npcink_abilities_toolkit_term_not_found`（404）。这证明回调会抹去显式错误，不能证明 119 数据库发生过故障。[Core get_term](https://developer.wordpress.org/reference/functions/get_term/) 可以返回错误或空值；[get_term_by 源码](https://developer.wordpress.org/reference/functions/get_term_by/#source) 在 slug 查询时将 `get_terms()` 的错误和空集合都转换为 `false`。因此仅调整外层判断不足以覆盖 slug。后续在 Toolkit 分别验证 ID 和 slug 的命中、确实未命中、查询失败及无权限，保留错误脱敏；不靠二次查询猜原因，不把不确定结果用于新建分类。此处未改变契约或运行代码。
 
+### C3 常驻 119 复核（2027-01-03）
+
+以下结果更新 1 月 2 日的现场快照和「未部署、未验证 CI」状态，不代表整站与 GitHub 文件完全一致。
+
+- **交付。** Cloud [#1726](https://github.com/npcink/npcink-ai-cloud/pull/1726) `70644583` → `95ef496f`（仅文档）、Adapter [#150](https://github.com/npcink/npcink-ai-client-adapter/pull/150) `4fcf03b` → `9a9c9fc`、Toolkit [#343](https://github.com/npcink/npcink-abilities-toolkit/pull/343) `35e77ed` → `4ddf2b5`。三项 PR 头与各自合并树相同，主线 CI 通过。三条任务分支已收尾；Toolkit 独立工作树已回收，按合并提交恢复。Cloud 工作树审计未改动其他受保护目录。
+- **实际变更。** 119 WordPress 常驻站增量同步 Adapter 控制器、Toolkit 两个分类查询文件和中文 PO/MO。四个旧文件先核对并备份，新增文件确认原先不存在，五个写后摘要均与合并版本一致。此前缺少的两个文章搜索文件已在站，不是本次写入。Cloud 同步计划显示运行源码一致（API `8de95880`、Web `fda70816`），未重建或重启。入口检查、Cloud CLI `overview`、Addon 签名权益读取成功；不代表模型执行成功。
+- **连接。** 临时管理员访问 `/health`、`/help`、`/connection/manifest` 均为 200，首选设备配对，应用程序密码仅备用；编辑访问三者均为 403。PC 后台实见备用按钮禁用并提示不可用，未启用或创建密码，未建立新配对。
+- **分类。** 官方 Abilities REST 的 `get-term` 按 ID 和别名各读一次，均与原生分类 REST 的同一对象一致；不存在的别名返回 404，匿名权限检查拒绝。仅在 WP-CLI 进程内让别名查询返回 `WP_Error`，一次查询得到脱敏 503，无重试；不是实际数据库故障。Smart Ask 使用 `list-taxonomy-terms`，不能据此声称实测了模型调用 `get-term`。
+
+**十个站点问题。** 在同一临时管理员的 WP-CLI 进程内，发起一次站内 REST 文章列表请求，执行六个 Toolkit Ability 各一次，与原生函数独立对照。结果只留数量和一致性，不记录内容。对照不进入产品请求链，不推断 SQL 次数。
+
+| 站点问题 | 样本与结论 |
+| --- | --- |
+| 已发布多少篇？最近三篇是哪几篇？哪篇手填了摘要？哪篇有特色图？ | 发布总数、忽略置顶后的三篇 ID 顺序、每篇 `excerpt.raw` 和 `featured_media` 均一致。展示摘要不能代替手填字段。 |
+| 分类及文章数？哪些图片没有 ALT？当前主题和启用插件数？ | 三个分类名称和计数一致；三张图片的 ALT 元数据为空；主题标识和启用插件数一致。保留 Toolkit 的过滤和受限输出。 |
+| 哪些评论待审？最新文章有哪些修订？哪些媒体可能未挂载？ | 三条待审评论 ID 一致；最新文章双方均返回零条修订，未覆盖非空历史。三条清理候选中一条无父对象，标记与原生字段一致；不能推断未被引用或可以删除。 |
+
+**停止与回退。** 对照期间 WordPress HTTP 拦截计数为零。临时账号已清理，检查时队列及待投递回执均为空；未写业务内容、调用模型或重建索引。未新增或移除业务接口。未验证外部 MCP 客户端、真实撤权与在途恢复、付费链路、普通客户正式安装或人工验收。需要回退时先复核空闲、独占锁和逐文件摘要；有漂移即停。按同步逆序恢复 Adapter `8fa453b`、Toolkit `1647de2` 对应旧文件，确认调用方已还原才移除新增 trait，复测权限与查询；回退会恢复旧版错误误报为未命中的局限。
+
 ## 第七轨道：六项开发工作的清理候选（2026-12-30，待审）
 
 **本节是候选快照，不是移除授权、已提交的移除归档或上线记录。** 2026-12-30 复核 GitHub Cloud `master`（`b94855ca`）与相关 PR；下列为当时的源码及评审记录，不代表部署、生产使用或人工验收。执行前重新核对合并版本、交付包及实际消费者。后续决策回填原专项记录，不恢复全仓轮扫。
