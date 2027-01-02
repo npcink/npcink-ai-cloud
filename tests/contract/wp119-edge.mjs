@@ -299,6 +299,20 @@ try {
   check(page,false,coverageKey,{'X-Npcink-Site-Id':'other'});
   check({...page,ability_name:sync.ability_name},false,coverageKey);
   const ids = Array.from({ length: 1000 }, (_, n) => n + 1);
+  // Serialized Toolbox → Addon read, including the explicit defaults.
+  const evidence = { ...coverage, input: { ...coverage.input, include_coverage: false, post_ids: [],
+    media_attachment_ids: ids.slice(0, 9) } };
+  for (const n of [1, 9, 20])
+    check({ ...evidence, input: { ...evidence.input, media_attachment_ids: ids.slice(0, n) } }, true, coverageKey);
+  for (const media_attachment_ids of [undefined, [], [0], [1,1], [1.5], ['1'], [false], [2147483648], 7, ids.slice(0, 21)])
+    check({ ...evidence, input: { ...evidence.input, media_attachment_ids } }, false, coverageKey);
+  for (const extra of [{post_ids:[1]}, {post_ids:undefined}, {include_coverage:true}, {include_coverage:0},
+    {direct_wordpress_write:true}, {source_items:status.input.source_items}, {sync_mode:'delete'}, {site_id:'other'}])
+    check({ ...evidence, input: { ...evidence.input, ...extra } }, false, coverageKey);
+  for (const extra of [{policy:{allow_fallback:false}}, {retention_ttl:0}, {retry_max:1}, {ability_name:sync.ability_name}])
+    check({ ...evidence, ...extra }, false, coverageKey);
+  check(evidence, false, coverageKey, { 'X-Npcink-Site-Id':'other' });
+  for (const name in headers) check(evidence, false, coverageKey, { [name]: '' });
   for (const post_ids of [[], ids]) check({ ...coverage, input: { ...coverage.input, post_ids } }, true, coverageKey);
   for (const post_ids of [undefined, null, {}, [0], [1,1], [1.1], ['1'], [-1], [Number.MAX_SAFE_INTEGER+1], [...ids,1001]])
     check({ ...coverage, input: { ...coverage.input, post_ids } }, false, coverageKey);

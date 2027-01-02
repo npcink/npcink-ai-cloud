@@ -42,9 +42,15 @@ function statusRead(p, key) {
         return keys(i, base + 'media_source_page') && keys(page, 'after_source_id limit') &&
             page.limit === 100 && Number.isSafeInteger(page.after_source_id) && page.after_source_id >= 0;
     }
-    return keys(p, envelope + ' retention_ttl policy') && p.retention_ttl === 86400 &&
-        keys(p.policy, 'allow_fallback') && p.policy.allow_fallback === true &&
-        keys(i, base + 'include_coverage post_ids') && i.include_coverage === true &&
+    if (!keys(p, envelope + ' retention_ttl policy') || p.retention_ttl !== 86400 ||
+        !keys(p.policy, 'allow_fallback') || p.policy.allow_fallback !== true) return false;
+    if (keys(i, base + 'include_coverage post_ids media_attachment_ids')) {
+        const ids = i.media_attachment_ids;
+        return i.include_coverage === false && Array.isArray(i.post_ids) && i.post_ids.length === 0 &&
+            Array.isArray(ids) && ids.length > 0 && ids.length <= 20 &&
+            ids.every((id, n) => within(id, 2147483647) && ids.indexOf(id) === n);
+    }
+    return keys(i, base + 'include_coverage post_ids') && i.include_coverage === true &&
         Array.isArray(i.post_ids) && i.post_ids.length <= 1000 &&
         i.post_ids.every((id, n, ids) => Number.isSafeInteger(id) && id > 0 && ids.indexOf(id) === n);
 }
