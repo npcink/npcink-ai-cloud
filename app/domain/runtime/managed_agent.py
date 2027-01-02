@@ -100,6 +100,7 @@ class Step(Strict):
     task_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     actor: str = Field(pattern=r"^[0-9a-f]{64}$")
     action: Literal["start", "poll", "submit", "delivered"]
+    reader: Literal["markdown.v1"] | None = None
     answer_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     task: str | None = Field(default=None, min_length=1, max_length=1000)
     results: list[Result] | None = Field(default=None, min_length=1, max_length=3)
@@ -107,7 +108,7 @@ class Step(Strict):
     @model_validator(mode="after")
     def exact_fields(self) -> Step:
         extra = {
-            "start": {"task"},
+            "start": {"task", "reader"} if self.reader else {"task"},
             "submit": {"results"},
             "poll": set(),
             "delivered": {"answer_sha256"},
@@ -410,6 +411,8 @@ def advance(
         raise _reject()
     scoped = grant is not None or formal
     reader = type(client) is ZhipuReplay and grant is None and client.reader
+    if step.reader and not (reader or (formal and settings.managed_binding is not None)):
+        raise _reject()
     recent = type(client) is ZhipuReplay and grant is None and client.recent_posts
     now = datetime.now(UTC)
     with get_session(settings.database_url) as db:
@@ -431,6 +434,9 @@ def advance(
         if run is None:
             if step.action != "start":
                 raise _reject(404)
+            if formal and step.reader:
+                reader = True
+                client.reader = True
             admission = (
                 authorize_delivery_fee(settings, db, auth, delivery_credits)
                 if formal and delivery_credits is not None
@@ -438,6 +444,7 @@ def advance(
             )
             state: dict[str, Any] = dict(
                 owner=owner,
+                reader=reader,
                 binding=binding(),
                 status="running",
                 seen=[],
@@ -517,6 +524,8 @@ def advance(
                 raise _reject(404)
             resume = getattr(client, "resume", None)
             if formal and callable(resume):
+                reader = state.get("reader") is True
+                client.reader = reader
                 resume(run, state)
             if step.action == "delivered":
                 if state.get("delivered") and state["delivered"] == step.answer_sha256:
@@ -546,7 +555,10 @@ def advance(
                 _save(run, settings, state)
                 db.commit()
                 return {"task_id": step.task_id, "status": "succeeded"}
-            if step.action == "start" and run.request_fingerprint != _digest(step.task):
+            if step.action == "start" and (
+                run.request_fingerprint != _digest(step.task)
+                or (formal and bool(step.reader) != reader)
+            ):
                 raise _reject()
             # Never disclose pending calls or send data to a replacement provider.
             # Terminal receipts require ownership, not an active provider session.
@@ -620,12 +632,19 @@ def advance(
                     for result in step.results or []:
                         if isinstance(result.data, SearchResult):
                             state["degraded"] = result.data.degraded
-                        elif isinstance(result.data, ReadResult):
+                        elif isinstance(result.data, ReadResult) and not reader:
                             state["article_scope"] = [a.scope_label() for a in result.data.articles]
                 if (formal or (grant and grant.rehearsal_credits is not None)) and state["read"]:
-                    state["complete_inputs"] = bool(state["hits"] and state["receipts"]) and all(
-                        a["text"].strip() and not a["truncated"]
-                        for a in results[0]["data"]["articles"]
+                    complete = (
+                        bool(state.get("next_offsets")) and not any(state["next_offsets"].values())
+                        if reader
+                        else all(
+                            a["text"].strip() and not a["truncated"]
+                            for a in results[0]["data"]["articles"]
+                        )
+                    )
+                    state["complete_inputs"] = (
+                        bool(state["hits"] and state["receipts"]) and complete
                     )
                 state["seen"].extend(r.id for r in step.results or [])
                 state["receipts"].append(_digest(results))
@@ -703,6 +722,7 @@ def advance(
                     "status",
                     "answer",
                     "code",
+                    "reader",
                     "complete_inputs",
                     "binding",
                     "receipt_required",

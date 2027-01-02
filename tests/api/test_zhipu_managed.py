@@ -5,7 +5,7 @@ import json
 import httpx
 import pytest
 
-from app.adapters.providers.zhipu_managed import _SYSTEM, _TOOLS, ZhipuReplay
+from app.adapters.providers.zhipu_managed import _READER_SYSTEM, _SYSTEM, _TOOLS, ZhipuReplay
 from tests.api.test_managed_agent import SEARCH, START, Offline
 
 
@@ -54,7 +54,11 @@ class ZhipuWire(Offline):
         if path == "sessions":
             ref = {"type": "agent", "id": "agt_pilot", "version": 1}
             if getattr(self, "reader", False):
-                ref.update(type="agent_with_overrides", tools=self.snapshot["agent"]["tools"])
+                ref.update(
+                    type="agent_with_overrides",
+                    tools=self.snapshot["agent"]["tools"],
+                    system=_READER_SYSTEM,
+                )
             assert json.loads(request.content) == {
                 "agent": ref,
                 "environment_id": "env_pilot",
