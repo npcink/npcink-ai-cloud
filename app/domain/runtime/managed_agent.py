@@ -151,7 +151,7 @@ class Step(Strict):
     task_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     actor: str = Field(pattern=r"^[0-9a-f]{64}$")
     action: Literal["start", "poll", "submit", "delivered"]
-    reader: Literal["markdown.v1", "markdown.v2", "markdown.v3"] | None = None
+    reader: Literal["markdown.v1", "markdown.v2", "markdown.v3", "markdown.v4"] | None = None
     answer_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     task: str | None = Field(default=None, min_length=1, max_length=1000)
     results: list[Result] | None = Field(default=None, min_length=1, max_length=3)
@@ -203,6 +203,10 @@ def _reject(status: int = 409) -> RuntimeErrorBase:
     return RuntimeErrorBase(status, "managed_agent.invalid_step", "Task step unavailable")
 
 
+class _OutsideScope(ValueError):
+    """One well-formed read can be declined without disclosing any article data."""
+
+
 def _pending(
     state: dict[str, Any],
     raw: object,
@@ -217,7 +221,7 @@ def _pending(
         not terms or any(c.name not in ("list_posts", "list_taxonomy_terms") for c in calls)
     ):
         raise ValueError("Invalid batch scope")
-    if terms and len(seen) + len(calls) > READER_CALL_LIMIT:
+    if terms and not state.get("listed_reader") and len(seen) + len(calls) > READER_CALL_LIMIT:
         raise ValueError("Reader call limit")
     directories = set(state.get("directories", {}))
     windows = [w["args"] for w in state.get("windows", [])]
@@ -245,7 +249,21 @@ def _pending(
             state["queries"].append(call.input.query)
         elif call.name == "get_article" and isinstance(call.input, Read):
             ids = call.input.ids
-            if not set(ids) <= set(state["hits"]) or len(set(ids)) != len(ids):
+            if len(set(ids)) != len(ids):
+                raise ValueError("Repeated article")
+            candidates = set(state["hits"])
+            if state.get("listed_reader"):
+                candidates.update(state.get("listed_ids", []))
+            if not set(ids) <= candidates:
+                if (
+                    state.get("listed_reader")
+                    and state["seen"]
+                    and not state["read"]
+                    and not state.get("declined")
+                    and isinstance(call.input, ReadPage)
+                    and not call.input.offset
+                ):
+                    raise _OutsideScope(call.id)
                 raise ValueError("Read outside search results")
             if reader != isinstance(call.input, ReadPage) or len(calls) != 1:
                 raise ValueError("Invalid reader profile")
@@ -259,6 +277,8 @@ def _pending(
                 state["continuations"] = state.get("continuations", 0) + 1
             elif state["read"]:
                 raise ValueError("Repeated read")
+            if state.get("listed_reader") and not state["read"]:
+                state["read_hit"] = bool(set(ids).intersection(state["hits"]))
             state["read"] = True
         else:
             raise ValueError("Invalid arguments")
@@ -433,6 +453,8 @@ def _validate_results(
                         raise _reject()
                 elif row.category_names is not None or row.tags is not None:
                     raise _reject()
+            if state.get("listed_reader"):
+                state.setdefault("listed_ids", []).extend(row.id for row in rows)
             state.setdefault("windows", []).append(
                 dict(args=args, n=len(rows), total=result.data.total)
             )
@@ -480,9 +502,10 @@ def _validate_results(
 
 
 def _catalog_only_history(state: dict[str, Any]) -> bool:
-    return len(state["seen"]) == len(state.get("directories", {})) + len(
-        state.get("windows", [])
-    ) and (
+    expected = len(state.get("directories", {})) + len(state.get("windows", []))
+    if state.get("listed_reader"):
+        expected += int(bool(state.get("declined"))) + state.get("listed_reads", 0)
+    return len(state["seen"]) == expected and (
         not state["queries"]
         or bool(state["calls"] and state["calls"][0]["name"] == "search_articles")
     )
@@ -506,7 +529,9 @@ def _scoped_answer(state: dict[str, Any], answer: str) -> str:
             else ""
         )
         parts.append(f"{dates}{order} {w['n']}/{w['total']} 篇")
-    if parts and not state["queries"]:
+    if state.get("declined"):
+        parts.append("一次正文请求超出范围，未执行")
+    if parts and not state["queries"] and not state.get("article_scope"):
         return f"本次范围：{'、'.join(parts)}，未读取正文。\n\n{answer}"
     if "recent_count" in state:
         return f"本次范围：最近 {state['recent_count']} 篇公开文章的字段，未读取正文。\n\n{answer}"
@@ -561,11 +586,12 @@ def advance(
         raise _reject()
     scoped = grant is not None or formal
     reader = type(client) is ZhipuReplay and grant is None and client.reader
-    if step.reader in ("markdown.v2", "markdown.v3") and not formal:
+    if step.reader in ("markdown.v2", "markdown.v3", "markdown.v4") and not formal:
         raise _reject()
     if step.reader and not (reader or (formal and settings.managed_binding is not None)):
         raise _reject()
     terms = type(client) is ZhipuReplay and grant is None and client.terms
+    listed = False
     recent = type(client) is ZhipuReplay and grant is None and client.recent_posts
     now = datetime.now(UTC)
     with get_session(settings.database_url) as db:
@@ -575,7 +601,7 @@ def advance(
         def binding() -> str:
             scope = client.session_scope
             if terms:
-                scope = (*scope, "catalog.v3")
+                scope = (*scope, "catalog.v4" if listed else "catalog.v3")
             if grant is not None:
                 scope = grant.check(db, settings, auth.site_id, scope)
             return _digest(scope)
@@ -592,7 +618,9 @@ def advance(
             if formal and step.reader:
                 reader = True
                 client.reader = True
-                terms = step.reader == "markdown.v3"
+                listed = step.reader == "markdown.v4"
+                client.listed_reader = listed
+                terms = listed or step.reader == "markdown.v3"
                 client.terms = terms
                 recent = step.reader == "markdown.v2"
                 client.recent_posts = recent
@@ -606,6 +634,7 @@ def advance(
                 reader=reader,
                 recent=recent,
                 terms=terms,
+                listed_reader=listed,
                 binding=binding(),
                 status="running",
                 seen=[],
@@ -687,6 +716,8 @@ def advance(
             if formal and callable(resume):
                 reader = state.get("reader") is True
                 client.reader = reader
+                listed = state.get("listed_reader") is True
+                client.listed_reader = listed
                 terms = state.get("terms") is True
                 client.terms = terms
                 recent = state.get("recent") is True
@@ -724,7 +755,8 @@ def advance(
                 run.request_fingerprint != _digest(step.task)
                 or (formal and bool(step.reader) != reader)
                 or (formal and (step.reader == "markdown.v2") != recent)
-                or (formal and (step.reader == "markdown.v3") != terms)
+                or (formal and (step.reader == "markdown.v4") != listed)
+                or (formal and (step.reader == "markdown.v3") != (terms and not listed))
             ):
                 raise _reject()
             # Never disclose pending calls or send data to a replacement provider.
@@ -798,12 +830,17 @@ def advance(
                 results = state.pop("staged") + results
                 accepted = [Result.model_validate(item) for item in results]
             _validate_results(state, accepted, parent=run, repo=repo)
-        if step.action != "poll":
+
+        def fence() -> None:
             # Persist the send fence before either non-idempotent provider POST.
             # A crash cannot turn an unknown receipt into a second dispatch.
             state["sending"] = now.timestamp()
             _save(run, settings, state)
             db.commit()
+
+        sending = step.action != "poll"
+        if sending:
+            fence()
         phase: str = step.action
         try:
             if step.action == "start":
@@ -843,6 +880,8 @@ def advance(
                             )
                         elif isinstance(result.data, ReadResult) and not reader:
                             state["article_scope"] = [a.scope_label() for a in result.data.articles]
+                if listed and isinstance(accepted[0].data, ReadResult):
+                    state["listed_reads"] = state.get("listed_reads", 0) + 1
                 if (formal or (grant and grant.rehearsal_credits is not None)) and state["read"]:
                     complete = (
                         bool(state.get("next_offsets")) and not any(state["next_offsets"].values())
@@ -853,14 +892,24 @@ def advance(
                         )
                     )
                     state["complete_inputs"] = (
-                        bool(state["hits"] and state["receipts"]) and complete
+                        bool(state["receipts"])
+                        and complete
+                        and (
+                            (not state["queries"] or state.get("read_hit"))
+                            if listed
+                            else bool(state["hits"])
+                        )
                     )
                 if formal and terms:
                     # Catalog results cannot substitute for an unfulfilled search or partial read.
-                    state["complete_inputs"] = state.get("catalog_complete", True) and (
-                        bool(state["read"] and state.get("complete_inputs"))
-                        if state["queries"]
-                        else bool(state.get("catalog_complete"))
+                    state["complete_inputs"] = (
+                        not state.get("declined")
+                        and state.get("catalog_complete", True)
+                        and (
+                            bool(state["read"] and state.get("complete_inputs"))
+                            if state["queries"] or (listed and state["read"])
+                            else bool(state.get("catalog_complete"))
+                        )
                     )
                 state["seen"].extend(r.id for r in accepted)
                 state["receipts"].append(receipt)
@@ -869,12 +918,22 @@ def advance(
                 event = client.poll(state["session"], submitted=tuple(state["seen"]))
                 if event["status"] == "waiting":
                     phase = "validate_calls"
-                    state.update(
-                        status="waiting",
-                        calls=_pending(
+                    try:
+                        calls = _pending(
                             state, event["calls"], terms=terms, recent=recent, reader=reader
-                        ),
-                    )
+                        )
+                    except _OutsideScope as denied:
+                        phase = "decline_read"
+                        cid = denied.args[0]
+                        fence()
+                        sending = True
+                        client.submit(
+                            state["session"], [{"id": cid, "data": {"error": "outside_scope"}}]
+                        )
+                        state["seen"].append(cid)
+                        state.update(declined=True, complete_inputs=False)
+                    else:
+                        state.update(status="waiting", calls=calls)
                     for call in state["calls"]:
                         if call["name"] == "search_articles":
                             state["search_fingerprint"] = _search_fingerprint(
@@ -912,12 +971,12 @@ def advance(
                     "Search limit": "search_limit",
                 }.get(str(exc), "invalid")
             logging.getLogger(__name__).warning("managed_failure stage=%s reason=%s", phase, reason)
-            code = "dispatch_unknown" if step.action != "poll" else "agent_unavailable"
+            code = "dispatch_unknown" if sending else "agent_unavailable"
             if scoped and state.get("session"):
                 if client.stop_once(state["session"]) == "interrupt_unconfirmed":
                     code = "interrupt_unconfirmed"
             state.update(status="failed", code=code, calls=[])
-        if step.action != "poll":
+        if sending:
             begin_sqlite_write(db)
             db.expire_all()
             locked = repo.get_run_for_update(rid)
@@ -958,6 +1017,7 @@ def advance(
                     "reader",
                     "recent",
                     "terms",
+                    "listed_reader",
                     "complete_inputs",
                     "binding",
                     "receipt_required",
