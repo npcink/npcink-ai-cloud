@@ -4,6 +4,38 @@ Status: current
 Owner: Cloud provider configuration
 Authority: self; referenced by `AGENTS.md`.
 
+## 2027-01-02｜参考同类项目的任务策略收敛
+
+WordPress AI Client 的做法是让编辑器能力调用统一的、与供应商无关的客户端；标题、摘要和 ALT 文本由具体 Ability 发起请求，连接器和模型选择留在客户端/Provider 层。Continue 的做法是按 `chat`、`edit`、`autocomplete`、`embed` 等**模型角色**配置模型，而不是让每个功能复制一套供应商接入。LangChain 的模型路由也把选择留在运行时，并在一次运行中固定选中的模型，而不是让调用方自行拼装供应商规则。
+
+本项目采用其中的共同点，但不引入动态路由平台：
+
+- WordPress/Toolbox 只提交现有 `task`、输入和输出契约，不提交模型名、推理强度或质量档位。
+- Cloud 保留一个文本运行边界和一个视觉运行边界；任务只映射到内部策略，不映射到新的产品 Profile。
+- 内部策略只保留影响执行的最小字段：任务族、输入模态、输出契约、上下文/输出预算、超时、重试/候选链和能力证据。
+- 模型选择在一次运行开始时完成并固定；更换模型只改 Cloud 的候选来源或策略，不改 WordPress/Addon/Toolbox 调用方。
+- 当前没有足够失败证据时，不添加基于分类器的动态路由、自动升级模型、用户可见的“快速/平衡/深度”档位或逐题提示词。
+
+当前任务族的最小内部分工如下：
+
+| 任务族 | 典型任务 | 主要约束 |
+| --- | --- | --- |
+| `editor_text` | 标题、摘要、段落改写、编辑审阅 | 保留事实、短输出、可审阅候选 |
+| `classification` | 分类、标签建议 | 严格结构化、拒绝臆造标签 |
+| `conversation` | Smart Ask、Workspace 只读问答 | 上下文优先、明确不确定性、无写入 |
+| `vision` | ALT、图像语义理解 | 必须具备图像输入能力，独立候选链 |
+
+这里的任务族是 Cloud 内部执行策略的输入，不是后台产品档位、用户选择器或新的跨仓契约。现有 `cloud.text-runtime`、`cloud.text-model-source` 和 `cloud.vision-runtime` 继续作为边界；不新增 `text.*`、`wp-ai.*` 或按功能拆分的活动 Profile。
+
+**验证方式**：先用同一任务族的真实自然语言任务比较完成度、采用率、失败类型、延迟和费用；只有出现可重复的任务阻塞，才调整该任务族的内部策略。模型质量和用户价值仍需独立验证，本节不把契约测试或模型可调用性写成质量结论。
+
+外部参考：
+
+- [WordPress AI Client](https://learn.wordpress.org/lesson/the-wordpress-ai-client/)
+- [WordPress AI plugin](https://wordpress.org/plugins/ai/)
+- [Continue model roles](https://docs.continue.dev/customize/model-roles/00-intro)
+- [LangChain model router](https://reference.langchain.com/python/langchain/agents/middleware/model_router)
+
 ### 2027-01-01｜知识库授权与换钥（改动前归档）
 
 基线 `94e5bb32`：119 同一硅基流动账户换钥后，文章和媒体均报 `account_changed`。两次 #1703 探测均返回 4096 维且日月核销，并不证明旧数据归属或检索质量。`article_embedding.account_revision` 包含密文，`delivery_settings` 将它同时用于授权与派发，导致重新加密也可能暂停。替代下方要求每次换钥续签的决策：新受管授权绑定现有 Cloud 执行连接实例及请求路由。保存凭据不自动探测、重建、恢复撤权或重置预算。同一连接下无法凭 Key 识别外部账户，改变费用归属或数据处理方不是普通轮换。普通文本、联网搜索与独立生图不消费这组策略；保留各自验证与回放保护。
