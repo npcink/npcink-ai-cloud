@@ -18,6 +18,7 @@ _READER_SYSTEM = (
     "首批读取至多三篇命中文章，证据不足且还有后文时按需续读，全任务最多续读两次。"
     "按编号列出依据，不猜未读内容，不输出网址。"
 )
+READER_CALL_LIMIT = 4
 _RESULT = "user.custom_tool_result"
 _IDLE = "session.status_idle"
 _RUNNING = {"status": "running"}
@@ -97,10 +98,33 @@ _READER = {
 
 _TERMS = _tool(
     "list_taxonomy_terms",
-    "分类或标签的名称及 WordPress 关联计数，降序前十。每类限一次，不与文章读取混用。",
+    "分类或标签的名称及 WordPress 关联计数，降序前十。每类限一次。",
     "taxonomy",
     {"type": "string", "enum": ["category", "post_tag"]},
 )
+
+_POSTS = {
+    "type": "custom",
+    "name": "list_posts",
+    "description": (
+        "按发布时间取公开文章和字段检查，ASC 最早、DESC 最新；日期含两端。"
+        "membership 为真时附直接分类和标签。最多两个不同窗口。正文仍须先检索。"
+    ),
+    "input_schema": {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["limit", "order", "membership"],
+        "properties": {
+            "limit": {"type": "integer", "minimum": 1, "maximum": 5},
+            "order": {"type": "string", "enum": ["ASC", "DESC"]},
+            "membership": {"type": "boolean"},
+            **{
+                key: {"type": "string", "description": "YYYY-MM-DD"}
+                for key in ("date_after", "date_before")
+            },
+        },
+    },
+}
 
 _RECENT = _tool(
     "list_recent_posts",
@@ -124,7 +148,13 @@ def _call(event: dict) -> dict:
     _require(event["type"] == "agent.custom_tool_use")
     name, args = event["name"], event["input"]
     _require(isinstance(args, dict))
-    if name == "list_taxonomy_terms":
+    if name == "list_posts":
+        _require(
+            set(_POSTS["input_schema"]["required"])
+            <= set(args)
+            <= set(_POSTS["input_schema"]["properties"])
+        )
+    elif name == "list_taxonomy_terms":
         _require(set(args) == {"taxonomy"} and args["taxonomy"] in ("category", "post_tag"))
     elif name == "list_recent_posts":
         _require(set(args) == {"limit"} and type(args["limit"]) is int and 1 <= args["limit"] <= 5)
@@ -260,7 +290,10 @@ class _ZhipuSession:
             else:
                 _require(sid == self._sid and events[0]["type"] == _RESULT)
                 cid = events[0]["custom_tool_use_id"]
-                _require(cid not in self._sent and len(self._sent) < (4 if self.reader else 2))
+                _require(
+                    cid not in self._sent
+                    and len(self._sent) < (READER_CALL_LIMIT if self.reader else 2)
+                )
                 self._sent.add(cid)
             self._post_events(sid, events)
 
@@ -334,8 +367,8 @@ class _ZhipuSession:
             ref = {"type": "agent", "id": self._agent, "version": 1}
             tools = [_TOOLS[0], _READER] if self.reader else _TOOLS
             if type(self) is ZhipuReplay and self.terms:
-                tools = [*tools, _TERMS]
-            if self.recent_posts:
+                tools = [*tools, _TERMS, _POSTS]
+            elif self.recent_posts:
                 tools = [*tools, _RECENT]
             if self.reader:
                 _require(not isinstance(self, ZhipuReplay) or self.grant is None)
@@ -390,6 +423,11 @@ class _ZhipuSession:
                 "next_offset 非零可续读，0 表示已到末段；truncated 表示本段不是全文。"
                 "未提供不等于原文不存在。"
             )
+        if "window" in data:
+            scope = (
+                "window 是指定时间范围内的样本，total 为该范围总篇数。"
+                "归属可重叠，未提供不等于没有，unknown 为未知。列表不授权读正文。"
+            )
         if "terms" in data:
             scope = "关联计数可能重叠，不是近期公开文章数或使用历史。仅列前十，total 为目录总项数。"
         if "posts" in data:
@@ -432,6 +470,7 @@ class ZhipuReplay(_ZhipuSession):
         reader: bool = False,
     ) -> None:
         _require(not (reader and recent_posts))
+        _require(not terms or reader)
         self.terms = terms
         self.reader = reader
         self.recent_posts = recent_posts

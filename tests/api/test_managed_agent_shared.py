@@ -69,6 +69,7 @@ def _loopback(app, request, sock):
     ]
     + [
         ("markdown", True),
+        ("markdown-catalog", True),
         ("markdown-daily", True),
         ("markdown-partial", True),
         ("markdown-blank", True),
@@ -141,6 +142,9 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
                 3: dict(title="图片优化：格式选择", text="建议使用同一张原图对比 WebP 和 AVIF。"),
             }
         )
+    catalog = case == "markdown-catalog"
+    if catalog:
+        task = "查看分类和最新文章，再检索图片优化并阅读命中文章。"
     reader = case.startswith("markdown")
     if reader:
         if not os.getenv("WP_REPLAY_ROOT"):
@@ -148,8 +152,10 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
         import httpx
 
         from app.adapters.providers.zhipu_managed import (
+            _POSTS,
             _READER,
             _READER_SYSTEM,
+            _TERMS,
             _TOOLS,
             ZhipuReplay,
         )
@@ -164,6 +170,7 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
                 approved_task=task,
                 transport=httpx.MockTransport(offline.handle),
                 reader=True,
+                terms=catalog,
             )
             client = configured(client, adapter)
         articles[1]["html"] = (
@@ -231,6 +238,9 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
     if reader:
         offline.reader = True
         offline.snapshot["agent"].update(tools=[_TOOLS[0], _READER], system=_READER_SYSTEM)
+        if catalog:
+            offline.snapshot["agent"]["tools"].extend([_TERMS, _POSTS])
+            articles[1]["html"] = "<h2>图片优化</h2><p>首屏横幅不要开启懒加载。</p>"
     offline.target = 1
     if case != "empty":
         with get_session(url) as db:
@@ -391,6 +401,43 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
             return
         if not dispatch or unready:
             assert step(action="start", task=task)["result"]["status"] == "running"
+            if catalog:
+
+                def invoke(cid, name, **kwargs):
+                    offline.events[-2].update(id=cid, name=name, input=kwargs)
+                    offline.events[-1]["stop_reason"]["event_ids"] = [cid]
+                    response = step()
+                    assert response.get("result", {}).get("status") == "running", response
+                    return json.loads(offline.events[-3]["content"][0]["text"])
+
+                assert invoke("cats", "list_taxonomy_terms", taxonomy="category")["terms"] == [
+                    dict(name="Garden", count=3)
+                ]
+                assert (
+                    invoke("latest", "list_posts", order="DESC", limit=1, membership=True)[
+                        "window"
+                    ][0]["tags"]
+                    == []
+                )
+                assert (
+                    invoke("evt_search", "search_articles", query="图片优化")["matches"][0]["id"]
+                    == 1
+                )
+                page = invoke("evt_read", "get_article", ids=[1], offset=0)["articles"][0]
+                assert "## 图片优化" in page["text"] and not page["next_offset"]
+                final = step()
+                assert final["reads"] == ["category", "list", "batch", 1] and step() == final
+                assert "已读至末段" in final["result"]["answer"]
+                assert paths.count("/v1/runtime/execute") == 1 and offline.created == 1
+                assert offline.posts == ["user.message"] + ["user.custom_tool_result"] * 4
+                with get_session(url) as db:
+                    from app.core.models import ProviderBudgetClaim
+
+                    assert db.scalar(select(CreditLedgerEntry)) is None
+                    assert db.scalar(select(ProviderBudgetClaim)) is None
+                php.stdin.close()
+                assert php.wait(timeout=5) == 0
+                return
             search = step()
         if reader:
             assert search["reads"] == [] and search["result"]["status"] == "running"
