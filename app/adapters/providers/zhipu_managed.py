@@ -74,6 +74,14 @@ _TOOLS = [
 ]
 
 
+_RECENT = _tool(
+    "list_recent_posts",
+    "按发布时间倒序列出最近公开文章及手动摘要、特色图片、分类的有无。与主题检索二选一。",
+    "limit",
+    {"type": "integer", "minimum": 1, "maximum": 5},
+)
+
+
 def _require(valid: bool) -> None:
     if not valid:
         raise ValueError("invalid_managed_protocol")
@@ -88,7 +96,9 @@ def _call(event: dict) -> dict:
     _require(event["type"] == "agent.custom_tool_use")
     name, args = event["name"], event["input"]
     _require(isinstance(args, dict))
-    if name == "search_articles":
+    if name == "list_recent_posts":
+        _require(set(args) == {"limit"} and type(args["limit"]) is int and 1 <= args["limit"] <= 5)
+    elif name == "search_articles":
         query = args["query"]
         _require(
             set(args) == {"query"}
@@ -171,6 +181,7 @@ class _ZhipuSession:
     provider_id: str
     model_id = "glm-5.3-flash"
     session_prefix = "sess_"
+    recent_posts = False
 
     def _init_session(
         self, agent_id: str, environment_id: str, approved_task: str, transport: httpx.BaseTransport
@@ -292,6 +303,7 @@ class _ZhipuSession:
             sid = _id(session["id"], self.session_prefix)
             snapshot = self._request(f"sessions/{sid}")
             agent = snapshot["agent"]
+            tools = [*_TOOLS, _RECENT] if self.recent_posts else _TOOLS
             _require(
                 snapshot["id"] == sid
                 and snapshot["status"] == "idle"
@@ -307,10 +319,10 @@ class _ZhipuSession:
                 and agent["model"]
                 == {"id": self.model_id, "speed": "standard", "effort": {"type": "high"}}
                 and agent["system"] == _SYSTEM
-                and len(agent["tools"]) == 2
+                and len(agent["tools"]) == len(tools)
                 and all(t["type"] == "custom" for t in agent["tools"])
                 and {t["name"]: t["input_schema"] for t in agent["tools"]}
-                == {t["name"]: t["input_schema"] for t in _TOOLS}
+                == {t["name"]: t["input_schema"] for t in tools}
                 and self._request(f"sessions/{sid}/events?order=asc&limit=100")["data"] == []
             )
             self._send(sid, [{"type": "user.message", "content": [{"type": "text", "text": task}]}])
@@ -329,6 +341,8 @@ class _ZhipuSession:
             if "matches" in data
             else "仅依据返回的正文，truncated=true 表示节选；未返回正文的候选仍只有标题。"
         )
+        if "posts" in data:
+            scope = "按发布时间倒序。manual_excerpt 指手动摘要，unknown 表示未知而非缺失。"
         check = "回答前按编号核对依据和截断，区分事实与建议，不虚构功能或承诺未执行的操作。"
         try:
             _require(set(item) == {"id", "data"} and isinstance(data, dict))
@@ -362,7 +376,9 @@ class ZhipuReplay(_ZhipuSession):
         environment_id: str,
         transport: httpx.BaseTransport,
         approved_task: str,
+        recent_posts: bool = False,
     ) -> None:
+        self.recent_posts = recent_posts
         _require(type(transport) is httpx.MockTransport and api_key == "offline")
         self._init_session(agent_id, environment_id, approved_task, transport)
         self._http.headers["Authorization"] = "Bearer offline"
