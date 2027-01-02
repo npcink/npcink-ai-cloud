@@ -42,7 +42,7 @@ Evidence date: 2027-01-01
 | --- | --- | --- | --- |
 | `.` | overview | 已接 | overview；运行异常按 `alert_summary.alerts[].code/count` 对齐，投影告警类别数不是运行次数；含既有订阅关注、预算和商业决策摘要，不等于允许读取完整业务明细；快照不证明实时健康 |
 | `troubleshooting` | runtime-telemetry, runs | 部分 | diagnostics runtime / runs；events:provider-calls、health；runs 按固定窗口续查执行、取消、回调和清理阶段；overview.worker_heartbeats 复用既有新鲜度判断，心跳元数据用 audit events --event-kind worker.heartbeat；overview 的 runtime_diagnostics.queue 提供排队及运行数量、最老等待时间和压力状态，不是逐项队列 |
-| `usage-statistics` | runtime-telemetry, plugin-observability/history | 部分 | events:plugins 按接收时间查客户端发生、采集时间和同站匹配的能力（不含网址、原始内容）；diagnostics runtime；events:meters 可续查技术计量，不含账单；旧编辑质量分析和 diagnostics adoption 同时退役，运行成功不等于采用 |
+| `usage-statistics` | runtime-telemetry, plugin-observability/history | 部分 | events:plugins 按接收时间查客户端发生、采集时间和同站匹配的能力；无关联的 Toolkit 本地回调失败仅按同站上报能力在页内分组，不返回自报名称、错误详情或跨页标识；diagnostics runtime；events:meters 可续查技术计量，不含账单；旧编辑质量分析和 diagnostics adoption 同时退役，运行成功不等于采用 |
 | `agent-feedback` | agent-feedback | 部分 | diagnostics feedback；保留独立反馈，不含逐条反馈与模型归因 |
 | `audit` | audit-events, summary | 已接 | audit events / summary；禁止 payload |
 | `vector-observability` | vector-observability | 部分 | events:knowledge-index、knowledge-search；含同步方式、模型指标、维度和检索分数；knowledge-search 的 vector_backend 为本次选择（含 milvus，并非已发 RPC），索引与快照仍为存储配置，历史行不回填，不含文档、查询和向量 |

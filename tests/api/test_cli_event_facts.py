@@ -16,6 +16,7 @@ from app.core.models import (
 )
 from app.domain.media_derivatives.metrics import record_media_derivative_job_metric
 from app.domain.media_derivatives.processor import MediaDerivativeResult
+from app.domain.observability.cli_events import event_page
 from app.domain.observability.plugin_events import PluginObservabilityService
 from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_SEARCH_ABILITY,
@@ -137,6 +138,61 @@ def test_plugin_receipt_window_and_verified_links(facts: Facts) -> None:
         "status_detail",
         "dedupe_key",
     }
+
+
+def test_local_toolkit_failure_groups(facts: Facts) -> None:
+    db, now, read = facts
+    base = dict(
+        plugin_slug="npcink-abilities-toolkit",
+        source="local",
+        event_kind="abilities.callback.failed",
+        status="error",
+        error_code="abilities.callback_error",
+        status_detail="private-detail",
+        ability_id="private/search",
+    )
+    service = PluginObservabilityService(db)
+    service.ingest_events(
+        site_id="a",
+        key_id="private-key",
+        received_at=now,
+        events=[
+            dict(base, event_id="first"),
+            dict(base, event_id="second", ability_id="private/read"),
+            dict(base, event_id="repeat", status_detail="private-other"),
+            dict(base, event_id="unknown", correlation_id="private-unverified"),
+            dict(base, event_id="empty", ability_id=""),
+            dict(base, event_id="other", plugin_slug="other"),
+        ],
+    )
+    service.ingest_events(
+        site_id="b", key_id="b-key", received_at=now, events=[dict(base, event_id="cross-site")]
+    )
+    other, empty, unknown, repeat, second, first = read("plugins")
+    group = "local_ability_page_group"
+    assert first[group] == repeat[group] == repeat["id"] != second[group]
+    for row in (other, empty, unknown):
+        assert group not in row
+    for row in (first, second, repeat):
+        assert row["ability_id"] is row["run_id"] is None
+        assert not row.keys() & {"_local_ability", "status_detail"}
+
+    def page(cursor: int) -> list[dict[str, Any]]:
+        items = event_page(
+            db,
+            dataset="plugins",
+            since=now,
+            until=datetime.now(UTC),
+            site_id=None,
+            after_id=cursor,
+            limit=10,
+        )["items"]
+        assert isinstance(items, list)
+        return items
+
+    cross_site, *site_a = page(0)
+    assert cross_site["site_id"] == "b" and cross_site[group] != site_a[-1][group]
+    assert page(second["id"])[0][group] == first["id"]
 
 
 def test_knowledge_recorded_units_and_search_outcomes(facts: Facts) -> None:
