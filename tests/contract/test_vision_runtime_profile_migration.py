@@ -63,7 +63,7 @@ def test_0082_moves_legacy_vision_configuration_to_canonical_profile() -> None:
             profiles.insert(),
             [
                 {
-                    "profile_id": "cloud.vision-runtime",
+                    "profile_id": "vision.ai",
                     "execution_kind": "vision",
                     "default_policy_json": {"timeout_ms": 30000},
                 },
@@ -82,7 +82,7 @@ def test_0082_moves_legacy_vision_configuration_to_canonical_profile() -> None:
             bindings.insert(),
             [
                 {
-                    "profile_id": "cloud.vision-runtime",
+                    "profile_id": "vision.ai",
                     "candidate_instance_ids": ["catalog.default"],
                     "selection_policy_json": {"strategy": "ordered"},
                     "revision": "catalog-seed",
@@ -104,9 +104,9 @@ def test_0082_moves_legacy_vision_configuration_to_canonical_profile() -> None:
                 "connection_id": "provider_one",
                 "config_json": {
                     "runtime_profile_ids": [
-                        "cloud.vision-runtime",
+                        "vision.ai",
                         "wp-ai.alt-text-vision",
-                        "cloud.text-runtime",
+                        "text.ai",
                     ]
                 },
             },
@@ -118,15 +118,15 @@ def test_0082_moves_legacy_vision_configuration_to_canonical_profile() -> None:
         profile_rows = connection.execute(sa.select(profiles)).mappings().all()
         binding_rows = connection.execute(sa.select(bindings)).mappings().all()
         canonical_profile = next(
-            row for row in profile_rows if row["profile_id"] == "cloud.vision-runtime"
+            row for row in profile_rows if row["profile_id"] == "vision.ai"
         )
         canonical_binding = next(
-            row for row in binding_rows if row["profile_id"] == "cloud.vision-runtime"
+            row for row in binding_rows if row["profile_id"] == "vision.ai"
         )
         provider = connection.execute(sa.select(connections)).mappings().one()
 
-    assert [row["profile_id"] for row in profile_rows] == ["cloud.vision-runtime"]
-    assert [row["profile_id"] for row in binding_rows] == ["cloud.vision-runtime"]
+    assert [row["profile_id"] for row in profile_rows] == ["vision.ai"]
+    assert [row["profile_id"] for row in binding_rows] == ["vision.ai"]
     assert canonical_profile["default_policy_json"]["timeout_ms"] == 45000
     assert canonical_profile["default_policy_json"]["max_retries"] == 1
     assert canonical_binding["candidate_instance_ids"] == [
@@ -134,10 +134,7 @@ def test_0082_moves_legacy_vision_configuration_to_canonical_profile() -> None:
         "vision.fallback",
     ]
     assert canonical_binding["selection_policy_json"]["operator_note"] == "keep this note"
-    assert provider["config_json"]["runtime_profile_ids"] == [
-        "cloud.vision-runtime",
-        "cloud.text-runtime",
-    ]
+    assert provider["config_json"]["runtime_profile_ids"] == ["vision.ai", "text.ai"]
 
 
 def test_0082_preserves_an_explicitly_empty_legacy_admin_chain() -> None:
@@ -150,7 +147,7 @@ def test_0082_preserves_an_explicitly_empty_legacy_admin_chain() -> None:
             profiles.insert(),
             [
                 {
-                    "profile_id": "cloud.vision-runtime",
+                    "profile_id": "vision.ai",
                     "execution_kind": "vision",
                     "default_policy_json": {"timeout_ms": 30000},
                 },
@@ -165,7 +162,7 @@ def test_0082_preserves_an_explicitly_empty_legacy_admin_chain() -> None:
             bindings.insert(),
             [
                 {
-                    "profile_id": "cloud.vision-runtime",
+                    "profile_id": "vision.ai",
                     "candidate_instance_ids": ["catalog.default"],
                     "selection_policy_json": {"strategy": "ordered"},
                     "revision": "catalog-seed",
@@ -183,7 +180,7 @@ def test_0082_preserves_an_explicitly_empty_legacy_admin_chain() -> None:
         migration.upgrade()
 
         canonical_binding = connection.execute(
-            sa.select(bindings).where(bindings.c.profile_id == "cloud.vision-runtime")
+            sa.select(bindings).where(bindings.c.profile_id == "vision.ai")
         ).mappings().one()
 
     assert canonical_binding["candidate_instance_ids"] == []
@@ -200,7 +197,7 @@ def test_0082_keeps_existing_admin_managed_canonical_profile() -> None:
             profiles.insert(),
             [
                 {
-                    "profile_id": "cloud.vision-runtime",
+                    "profile_id": "vision.ai",
                     "execution_kind": "vision",
                     "default_policy_json": {"timeout_ms": 55000},
                 },
@@ -215,7 +212,7 @@ def test_0082_keeps_existing_admin_managed_canonical_profile() -> None:
             bindings.insert(),
             [
                 {
-                    "profile_id": "cloud.vision-runtime",
+                    "profile_id": "vision.ai",
                     "candidate_instance_ids": ["canonical.primary"],
                     "selection_policy_json": {"strategy": "ordered"},
                     "revision": "runtime-profiles-admin-canonical",
@@ -233,10 +230,10 @@ def test_0082_keeps_existing_admin_managed_canonical_profile() -> None:
         migration.upgrade()
 
         canonical_profile = connection.execute(
-            sa.select(profiles).where(profiles.c.profile_id == "cloud.vision-runtime")
+            sa.select(profiles).where(profiles.c.profile_id == "vision.ai")
         ).mappings().one()
         canonical_binding = connection.execute(
-            sa.select(bindings).where(bindings.c.profile_id == "cloud.vision-runtime")
+            sa.select(bindings).where(bindings.c.profile_id == "vision.ai")
         ).mappings().one()
         legacy_count = connection.scalar(
             sa.select(sa.func.count())

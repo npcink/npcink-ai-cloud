@@ -72,6 +72,7 @@ from app.domain.health.scoring import NO_RECENT_PROVIDER_CALLS_REASON
 from app.domain.hosted_model_defaults import (
     DEFAULT_MODEL_TIMEOUT_MS,
     TEXT_RUNTIME_PROFILE_ID,
+    VISION_RUNTIME_PROFILE_ID,
 )
 from app.domain.media_derivatives.metrics import MediaDerivativeObservabilityService
 from app.domain.model_capabilities.contracts import (
@@ -1507,10 +1508,13 @@ def _build_hosted_runtime_profile_projection(
         slots_by_source = {
             key: list(row.candidate_instance_ids or [])[:2] for key, row in bindings.items()
         }
-        text_slots = slots_by_source.get(TEXT_MODEL_SOURCE_PROFILE_ID, [])
+        evidence_slots = dict.fromkeys(
+            slots_by_source.get(TEXT_MODEL_SOURCE_PROFILE_ID, [])
+            + slots_by_source.get(VISION_RUNTIME_PROFILE_ID, [])
+        )
         proofs = verified_routes_by_capability(
             repository,
-            instances=[instances_by_id[key] for key in text_slots if key in instances_by_id],
+            instances=[instances_by_id[key] for key in evidence_slots if key in instances_by_id],
             capabilities=("text", "vision"),
             route_identities=route_identities,
             now=evidence_now,
@@ -1518,7 +1522,10 @@ def _build_hosted_runtime_profile_projection(
         for spec in WP_AI_CONNECTOR_PROFILE_SPECS:
             profile = profiles_by_id.get(spec.profile_id)
             own_binding = bindings.get(spec.profile_id)
-            uses_text_model = spec.profile_id in TEXT_MODEL_PROFILE_IDS
+            needs_proof = (
+                spec.profile_id in TEXT_MODEL_PROFILE_IDS
+                or spec.profile_id == VISION_RUNTIME_PROFILE_ID
+            )
             source_id = runtime_candidate_source_profile_id(spec.profile_id)
             binding = bindings.get(source_id)
             policy = profile.default_policy_json if profile is not None else {}
@@ -1546,10 +1553,7 @@ def _build_hosted_runtime_profile_projection(
                     models_by_id[saved_instance.model_id].feature, spec.execution_kind
                 ):
                     reason = "incompatible_use"
-                elif uses_text_model and (
-                    instance_id not in proofs["text"]
-                    or instance_id not in proofs[spec.execution_kind]
-                ):
+                elif needs_proof and instance_id not in proofs[spec.execution_kind]:
                     reason = "capability_unverified"
                 if reason:
                     blocked_candidates.append(_hosted_runtime_model_diagnostic(

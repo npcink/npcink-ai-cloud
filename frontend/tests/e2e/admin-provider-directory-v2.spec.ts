@@ -33,7 +33,7 @@ const connections = [
     attention_reasons: ['missing_secret', 'last_test_failed'],
     base_url: 'https://api.minimax.io/v1',
     capability_ids: ['text_generation'],
-    runtime_profile_ids: ['text.ai'],
+    runtime_profile_ids: ['cloud.text-runtime'],
     model_ids: ['MiniMax-M2.1'],
     last_tested_at: '2026-07-10T08:00:00Z',
     managed_by: 'cloud_provider_connections',
@@ -53,7 +53,7 @@ const connections = [
     attention_reasons: [],
     base_url: 'https://new-api.example.test/v1',
     capability_ids: ['text_generation', 'image_generation'],
-    runtime_profile_ids: ['text.ai'],
+    runtime_profile_ids: ['cloud.text-runtime'],
     model_ids: ['gpt-5.5', 'gpt-5.4-mini'],
     config: { image_response_format: 'b64_json' },
     last_tested_at: '2026-07-12T00:25:00Z',
@@ -70,7 +70,7 @@ const connections = [
     status: 'disabled',
     base_url: 'https://tei.example.test',
     capability_ids: ['text_generation'],
-    runtime_profile_ids: ['text.ai'],
+    runtime_profile_ids: ['cloud.text-runtime'],
     model_ids: ['bge-m3'],
     managed_by: 'cloud_provider_connections',
     metadata: {},
@@ -488,7 +488,7 @@ test('supplier row keeps test feedback nearby and deletion under more actions', 
   await expect(page.getByRole('menuitem')).toHaveCount(5);
   await page.getByRole('menuitem', { name: /Delete connection|删除连接/i }).click();
   await expect(feedbackRow.getByRole('alert')).toContainText(/2 models|2 个模型/i);
-  await expect(feedbackRow.getByRole('alert')).toContainText(/text\.ai/);
+  await expect(feedbackRow.getByRole('alert')).toContainText(/cloud\.text-runtime/);
   expect(harness.getDeletePreflightCount()).toBe(1);
   await expect(feedbackRow.getByRole('button', { name: /Confirm delete|确认删除/i })).toBeVisible();
   await feedbackRow.getByRole('button', { name: /Confirm delete|确认删除/i }).click();
@@ -1837,7 +1837,7 @@ test('supplier model names hide only the system namespace and expose saved model
   const supplier = {
     ...connections[1], connection_id: 'deepseek', provider_id: 'deepseek', display_name: 'DeepSeek',
     model_ids: ['deepseek-v4-flash', 'deepseek-v4-pro'],
-    model_usage_references: [{ model_id: 'deepseek/deepseek-v4-pro', profile_id: 'wp-ai.short-text', role: 'primary' }, { model_id: 'deepseek/already-disabled', profile_id: 'vision.default', role: 'primary' }],
+    model_usage_references: [{ model_id: 'deepseek/deepseek-v4-pro', profile_id: 'cloud.text-model-source', role: 'primary' }, { model_id: 'deepseek/already-disabled', profile_id: 'vision.default', role: 'primary' }],
     metadata: { model_catalog_preview: {
       provider_id: 'deepseek', model_count: 2, model_ids: ['deepseek/deepseek-flash', 'deepseek/deepseek-v4-pro'],
       models: [
@@ -2508,7 +2508,7 @@ test('exact supplier model link and last model interruption preserve the draft',
     metadata: { model_catalog_preview: { provider_id: 'openai', model_ids: ['gpt-5.5', 'gpt-5.5-extra'],
       model_count: 2, models: ['gpt-5.5', 'gpt-5.5-extra'].map(model_id => ({ model_id, feature: 'text', runtime_supported: true })) } },
     model_usage_references: [
-      { model_id: 'gpt-5.5', profile_id: 'wp-ai.short-text', role: 'primary' },
+      { model_id: 'gpt-5.5', profile_id: 'cloud.text-model-source', role: 'primary' },
     ],
   }] });
   const requests: Record<string, unknown>[] = [];
@@ -2516,7 +2516,7 @@ test('exact supplier model link and last model interruption preserve the draft',
     requests.push(route.request().postDataJSON());
     if (requests.length === 1) {
       await route.fulfill({ status: 409, json: buildAdminApiErrorEnvelope('candidate interruption',
-        'provider_connection.last_runtime_candidate', { interrupted_profile_ids: ['wp-ai.short-text'] }) });
+        'provider_connection.last_runtime_candidate', { interrupted_profile_ids: ['cloud.text-model-source'] }) });
     } else {
       await route.fulfill({ json: buildAdminApiEnvelope({ connection_id: 'model_ready' }) });
     }
@@ -2532,7 +2532,7 @@ test('exact supplier model link and last model interruption preserve the draft',
   await dialog.getByRole('button', { name: /Save supplier|保存供应商/i }).click();
   const notice = dialog.locator('[data-ui="supplier-interrupted-usages"]');
   await expect(notice).toBeVisible();
-  await expect(notice.getByRole('link')).toHaveAttribute('href', '/admin/runtime-profiles?profile=wp-ai.short-text');
+  await expect(notice.getByRole('link')).toHaveAttribute('href', '/admin/runtime-profiles?profile=cloud.text-model-source');
   await expect(model.getByRole('switch')).not.toBeChecked();
   expect(requests[0]).not.toHaveProperty('confirm_interrupted_profile_ids');
   await page.screenshot({ path: testInfo.outputPath('supplier-runtime-interruption-1440.png') });
@@ -2540,7 +2540,7 @@ test('exact supplier model link and last model interruption preserve the draft',
   await notice.getByRole('button', { name: /Confirm interruption and save|确认中断并保存/ }).click();
   expect((await sync).postDataJSON()).toEqual({ sync_catalog: true });
   await expect(dialog).toBeHidden();
-  expect(requests[1].confirm_interrupted_profile_ids).toEqual(['wp-ai.short-text']);
+  expect(requests[1].confirm_interrupted_profile_ids).toEqual(['cloud.text-model-source']);
 });
 
 for (const feature of ['text', 'vision']) {
