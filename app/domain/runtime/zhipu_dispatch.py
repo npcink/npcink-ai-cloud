@@ -6,6 +6,7 @@ from math import isfinite
 import httpx
 from sqlalchemy.orm import Session
 
+from app.adapters.providers.base import ProviderExecutionError
 from app.adapters.providers.zhipu_managed import _id, _require, _ZhipuSession
 from app.core.config import Settings
 from app.core.db import get_session
@@ -15,6 +16,7 @@ from app.core.secrets import decrypt_provider_connection_secret
 from app.core.security import RequestAuthContext
 from app.domain.commercial.currency import cny_amount
 from app.domain.provider_connections.zhipu_account import ACCOUNT, ORIGIN, revision, stored_account
+from app.domain.runtime.errors import RuntimeErrorBase
 from app.domain.runtime.managed_agent import ABILITY, Step, _digest, advance
 from app.domain.runtime.provider_budget import NativeTextBudgetAttempt, ProviderBudgetService
 
@@ -103,15 +105,23 @@ class ZhipuManaged(_ZhipuSession):
         _require(not (run.policy_json or {}).get("zhipu_dispatch"))
         budget = ProviderBudgetService()
         attempt = NativeTextBudgetAttempt(ACCOUNT, self.model_id, self._agent, 0)
-        receipt = budget._claim_native(
-            db,
-            run,
-            ACCOUNT,
-            None,
-            budget._native_key(run, attempt),
-            self.dispatch_tag,
-            lambda: float(cny_amount(self._limit)),
-        )
+        try:
+            receipt = budget._claim_native(
+                db,
+                run,
+                ACCOUNT,
+                None,
+                budget._native_key(run, attempt),
+                self.dispatch_tag,
+                lambda: float(cny_amount(self._limit)),
+            )
+        except ProviderExecutionError as error:
+            # Only this pre-dispatch reservation proves the task never started.
+            if error.error_code != "provider.budget_exceeded":
+                raise
+            raise RuntimeErrorBase(
+                403, "managed_agent.budget_exceeded", "Service budget exhausted"
+            ) from None
         _require(not receipt.replayed and len(receipt.claim_ids) == 2)
         run.policy_json = {**(run.policy_json or {}), "zhipu_dispatch": self.dispatch_tag}
 
