@@ -488,7 +488,7 @@ test('supplier row keeps test feedback nearby and deletion under more actions', 
   await expect(page.getByRole('menuitem')).toHaveCount(5);
   await page.getByRole('menuitem', { name: /Delete connection|删除连接/i }).click();
   await expect(feedbackRow.getByRole('alert')).toContainText(/2 models|2 个模型/i);
-  await expect(feedbackRow.getByRole('alert')).toContainText(/text\.ai/);
+  await expect(feedbackRow.getByRole('alert')).toContainText(/cloud\.text-runtime/);
   expect(harness.getDeletePreflightCount()).toBe(1);
   await expect(feedbackRow.getByRole('button', { name: /Confirm delete|确认删除/i })).toBeVisible();
   await feedbackRow.getByRole('button', { name: /Confirm delete|确认删除/i }).click();

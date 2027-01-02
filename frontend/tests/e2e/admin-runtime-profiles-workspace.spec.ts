@@ -647,7 +647,7 @@ test('hosted runtime profiles are URL-backed, boundary-focused, and fit a narrow
   await expect(page.getByRole('dialog', { name: /Site media recognition|站内媒体识别/ })).toBeVisible();
   await expect(page.getByRole('spinbutton', { name: /Daily image limit|每日图片上限/i })).toHaveValue('100');
   await expect(page.getByRole('switch', { name: /Enable background media recognition|启用后台媒体识别/i })).toBeDisabled();
-  await expect(page.getByText(/Verify vision in Text model|请先在「文本模型」中验证视觉理解/i)).toBeVisible();
+  await expect(page.getByText(/Verify models in Vision understanding|请先在「视觉理解」中验证模型/i)).toBeVisible();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: /Technical information|技术信息/i }).click();
   await expect(page.getByText(/Operation contract|操作合同/i)).toBeVisible();
