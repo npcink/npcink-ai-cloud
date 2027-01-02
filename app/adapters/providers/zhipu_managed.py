@@ -29,6 +29,7 @@ class ManagedAgentClient(Protocol):
 
     reader: bool
     recent_posts: bool
+    terms: bool
 
     provider_id: str
     model_id: str
@@ -107,7 +108,7 @@ _POSTS = {
     "type": "custom",
     "name": "list_posts",
     "description": (
-        "按发布时间取公开文章和字段检查，ASC 最早、DESC 最新；日期含两端。"
+        "全任务共限四次工具调用。按发布时间取公开文章和字段检查，ASC 最早、DESC 最新；日期含两端。"
         "membership 为真时附直接分类和标签。最多两个不同窗口。正文仍须先检索。"
     ),
     "input_schema": {
@@ -243,6 +244,7 @@ class _ZhipuSession:
     provider_id: str
     model_id = "glm-5.3-flash"
     session_prefix = "sess_"
+    terms = False
     recent_posts = False
     reader = False
 
@@ -366,7 +368,8 @@ class _ZhipuSession:
         try:
             ref = {"type": "agent", "id": self._agent, "version": 1}
             tools = [_TOOLS[0], _READER] if self.reader else _TOOLS
-            if type(self) is ZhipuReplay and self.terms:
+            if self.terms:
+                _require(self.reader and not self.recent_posts)
                 tools = [*tools, _TERMS, _POSTS]
             elif self.recent_posts:
                 tools = [*tools, _RECENT]

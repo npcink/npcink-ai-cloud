@@ -104,6 +104,13 @@ def test_recent_scope(tmp_path):
         "recent-empty",
         "recent-revoke",
         "recent-error",
+        "recent-daily-window",
+        "recent-daily-window-unknown",
+        "recent-daily-window-revoke",
+        "recent-daily-terms",
+        "recent-daily-terms-empty",
+        "recent-daily-terms-error",
+        "recent-daily-terms-mismatch",
         "recent-daily",
         "recent-daily-empty",
         "recent-daily-error",
@@ -117,7 +124,8 @@ def test_recent_cross_repo(tmp_path, case, monkeypatch, request):
     if not any(roots):
         pytest.skip("Requires local plugin checkouts")
     assert all(roots)
-    window = case.startswith("recent-window")
+    window = "-window" in case
+    catalog = window or "-terms" in case
     daily = case.startswith("recent-daily")
     if daily:
         if not os.getenv("WP_REPLAY_ROOT"):
@@ -136,7 +144,12 @@ def test_recent_cross_repo(tmp_path, case, monkeypatch, request):
         )
         wire = ZhipuWire()
         wire.reader = True
-        wire.snapshot["agent"].update(tools=[_TOOLS[0], _READER, _RECENT], system=_READER_SYSTEM)
+        wire.snapshot["agent"].update(
+            tools=[_TOOLS[0], _READER, _TERMS, _POSTS]
+            if catalog
+            else [_TOOLS[0], _READER, _RECENT],
+            system=_READER_SYSTEM,
+        )
 
         def transport(req):
             assert req.headers["authorization"] == "Bearer synthetic-only-key"
@@ -163,7 +176,7 @@ def test_recent_cross_repo(tmp_path, case, monkeypatch, request):
     else:
         url, client, wire = recent_client(
             tmp_path,
-            terms=window or case.startswith("recent-terms"),
+            terms=catalog,
             task=WINDOW_TASK if window else None,
         )
     seed_site_auth(
@@ -218,14 +231,16 @@ def test_recent_cross_repo(tmp_path, case, monkeypatch, request):
                     )
                     continue
                 if daily and json.loads(req["body"])["action"] == "start":
-                    assert json.loads(req["body"])["reader"] == "markdown.v2"
+                    assert json.loads(req["body"])["reader"] == (
+                        "markdown.v3" if catalog else "markdown.v2"
+                    )
                 assert req["path"] == PATH and "PRIVATE" not in req["body"]
                 reply = client.post(PATH, headers=req["headers"], content=req["body"].encode())
                 assert reply.status_code == 200, reply.text
                 packet = reply.json()
             pytest.fail("excess calls")
 
-        directories = case.startswith("recent-terms")
+        directories = "-terms" in case
         start = step(
             action="start", task=WINDOW_TASK if window else DIRECTORY_TASK if directories else TASK
         )
@@ -249,7 +264,12 @@ def test_recent_cross_repo(tmp_path, case, monkeypatch, request):
         if case.endswith(("-revoke", "-error")):
             assert result["error"] == "managed_agent_tool_unavailable", result
             again = step()
-            assert again == dict(error="managed_agent_call_rejected", reads=result["reads"])
+            expected = (
+                "managed_agent_denied"
+                if case == "recent-daily-window-revoke"
+                else "managed_agent_call_rejected"
+            )
+            assert again == dict(error=expected, reads=result["reads"])
             assert wire.posts == ["user.message"]
         elif window:
             wire.events[4].update(
@@ -310,6 +330,9 @@ def test_recent_cross_repo(tmp_path, case, monkeypatch, request):
                 result["reads"]
                 == {
                     "recent-window": ["list", "batch"] * 2,
+                    "recent-daily-window": ["list", "batch"] * 2,
+                    "recent-daily-window-unknown": ["list", "batch"] * 2,
+                    "recent-daily-window-revoke": ["list", "batch"],
                     "recent-window-error": ["list"],
                     "recent-window-revoke": ["list", "batch"],
                 }[case]
@@ -328,7 +351,9 @@ def test_recent_cross_repo(tmp_path, case, monkeypatch, request):
         assert len(db.scalars(select(RunRecord)).all()) == 1
         fees = db.scalars(select(CreditLedgerEntry)).all()
         assert [(row.source_type, row.ai_credit_delta) for row in fees] == (
-            [("managed_agent_delivery", -5)] if case == "recent-daily" else []
+            [("managed_agent_delivery", -5)]
+            if case in ("recent-daily", "recent-daily-window", "recent-daily-terms")
+            else []
         )
         assert (db.scalar(select(ProviderBudgetClaim)) is not None) == daily
 

@@ -150,7 +150,7 @@ class Step(Strict):
     task_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     actor: str = Field(pattern=r"^[0-9a-f]{64}$")
     action: Literal["start", "poll", "submit", "delivered"]
-    reader: Literal["markdown.v1", "markdown.v2"] | None = None
+    reader: Literal["markdown.v1", "markdown.v2", "markdown.v3"] | None = None
     answer_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     task: str | None = Field(default=None, min_length=1, max_length=1000)
     results: list[Result] | None = Field(default=None, min_length=1, max_length=3)
@@ -545,7 +545,7 @@ def advance(
         raise _reject()
     scoped = grant is not None or formal
     reader = type(client) is ZhipuReplay and grant is None and client.reader
-    if step.reader == "markdown.v2" and not formal:
+    if step.reader in ("markdown.v2", "markdown.v3") and not formal:
         raise _reject()
     if step.reader and not (reader or (formal and settings.managed_binding is not None)):
         raise _reject()
@@ -559,7 +559,7 @@ def advance(
         def binding() -> str:
             scope = client.session_scope
             if terms:
-                scope = (*scope, "offline-catalog")
+                scope = (*scope, "catalog.v3")
             if grant is not None:
                 scope = grant.check(db, settings, auth.site_id, scope)
             return _digest(scope)
@@ -576,6 +576,8 @@ def advance(
             if formal and step.reader:
                 reader = True
                 client.reader = True
+                terms = step.reader == "markdown.v3"
+                client.terms = terms
                 recent = step.reader == "markdown.v2"
                 client.recent_posts = recent
             admission = (
@@ -587,6 +589,7 @@ def advance(
                 owner=owner,
                 reader=reader,
                 recent=recent,
+                terms=terms,
                 binding=binding(),
                 status="running",
                 seen=[],
@@ -668,6 +671,8 @@ def advance(
             if formal and callable(resume):
                 reader = state.get("reader") is True
                 client.reader = reader
+                terms = state.get("terms") is True
+                client.terms = terms
                 recent = state.get("recent") is True
                 client.recent_posts = recent
                 resume(run, state)
@@ -703,6 +708,7 @@ def advance(
                 run.request_fingerprint != _digest(step.task)
                 or (formal and bool(step.reader) != reader)
                 or (formal and (step.reader == "markdown.v2") != recent)
+                or (formal and (step.reader == "markdown.v3") != terms)
             ):
                 raise _reject()
             # Never disclose pending calls or send data to a replacement provider.
@@ -786,6 +792,25 @@ def advance(
                     for result in step.results or []:
                         if isinstance(result.data, SearchResult):
                             state["degraded"] = result.data.degraded
+                        elif (
+                            formal
+                            and terms
+                            and isinstance(result.data, (DirectoryResult, WindowResult))
+                        ):
+                            data = result.data
+                            known = (
+                                bool(data.terms) and len(data.terms) == data.total
+                                if isinstance(data, DirectoryResult)
+                                else bool(data.window)
+                                and all(
+                                    "unknown"
+                                    not in (p.manual_excerpt, p.featured_media, p.categories)
+                                    for p in data.window
+                                )
+                            )
+                            state["catalog_complete"] = (
+                                state.get("catalog_complete", True) and known
+                            )
                         elif formal and recent and isinstance(result.data, RecentResult):
                             state["complete_inputs"] = bool(result.data.posts) and all(
                                 "unknown" not in (p.manual_excerpt, p.featured_media, p.categories)
@@ -804,6 +829,13 @@ def advance(
                     )
                     state["complete_inputs"] = (
                         bool(state["hits"] and state["receipts"]) and complete
+                    )
+                if formal and terms:
+                    # Catalog results cannot substitute for an unfulfilled search or partial read.
+                    state["complete_inputs"] = state.get("catalog_complete", True) and (
+                        bool(state["read"] and state.get("complete_inputs"))
+                        if state["queries"]
+                        else bool(state.get("catalog_complete"))
                     )
                 state["seen"].extend(r.id for r in step.results or [])
                 state["receipts"].append(_digest(results))
@@ -885,6 +917,7 @@ def advance(
                     "code",
                     "reader",
                     "recent",
+                    "terms",
                     "complete_inputs",
                     "binding",
                     "receipt_required",
