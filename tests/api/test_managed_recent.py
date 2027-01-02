@@ -108,6 +108,8 @@ def test_recent_scope(tmp_path):
         "recent-daily-window-unknown",
         "recent-daily-window-revoke",
         "recent-daily-terms",
+        "recent-daily-terms-batch",
+        "recent-daily-terms-empty-batch",
         "recent-daily-terms-empty",
         "recent-daily-terms-error",
         "recent-daily-terms-mismatch",
@@ -120,6 +122,8 @@ def test_recent_scope(tmp_path):
     ],
 )
 def test_recent_cross_repo(tmp_path, case, monkeypatch, request):
+    batch = case.endswith("-batch")
+    case = case.removesuffix("-batch")
     roots = [os.getenv("PILOT_" + name) for name in ("ADDON", "TOOLBOX", "TOOLKIT")]
     if not any(roots):
         pytest.skip("Requires local plugin checkouts")
@@ -260,6 +264,8 @@ def test_recent_cross_repo(tmp_path, case, monkeypatch, request):
             wire.events[1].update(name="list_taxonomy_terms", input={"taxonomy": "category"})
         else:
             request_recent(wire)
+        if batch:
+            same_turn(wire)
         result = step()
         if case.endswith(("-revoke", "-error")):
             assert result["error"] == "managed_agent_tool_unavailable", result
@@ -293,9 +299,15 @@ def test_recent_cross_repo(tmp_path, case, monkeypatch, request):
                 "user.custom_tool_result",
             ]
         elif directories:
-            wire.events[4].update(name="list_taxonomy_terms", input={"taxonomy": "post_tag"})
+            if batch:
+                assert wire.posts == ["user.message"] and result["reads"] == ["category"]
+            else:
+                wire.events[4].update(name="list_taxonomy_terms", input={"taxonomy": "post_tag"})
             result = step()
-            for index, taxonomy, count in [(3, "category", 3), (6, "post_tag", 0)]:
+            for index, taxonomy, count in [
+                (4 if batch else 3, "category", 3),
+                (5 if batch else 6, "post_tag", 0),
+            ]:
                 data = json.loads(wire.events[index]["content"][0]["text"])
                 assert "使用历史" in data.pop("evidence_scope")
                 items = [] if case.endswith("-empty") else [dict(name="Garden", count=count)]
@@ -497,3 +509,74 @@ def test_directory_window_then_bound_search_and_read(tmp_path):
     with get_session(url) as db:
         assert db.scalar(select(CreditLedgerEntry)) is None
         assert db.scalar(select(ProviderBudgetClaim)) is None
+
+
+def same_turn(wire):
+    wire.events[1].update(name="list_taxonomy_terms", input={"taxonomy": "category"})
+    wire.events.insert(2, dict(wire.events[1], id="evt_read", input={"taxonomy": "post_tag"}))
+    wire.events[3]["stop_reason"]["event_ids"] = ["evt_search", "evt_read"]
+
+
+def test_catalog_batch_preflight():
+    from app.domain.runtime.managed_agent import _pending
+
+    state = dict(seen=[], hits=[], queries=[], read=False)
+    category, tag = [
+        dict(id=t, name="list_taxonomy_terms", input={"taxonomy": t})
+        for t in ("category", "post_tag")
+    ]
+    window = dict(id="window", name="list_posts", input=WINDOW)
+    batch = [tag, category, window, dict(window, id="second", input=dict(WINDOW, order="DESC"))]
+    assert _pending(state, batch, terms=True) == batch
+    for invalid in (
+        [category, dict(category, id="new")],
+        [window, dict(window, id="new")],
+        [category, dict(tag, id="category")],
+        [tag, dict(id="read", name="get_article", input={"ids": [1], "offset": 0})],
+        [tag, dict(id="search", name="search_articles", input={"query": "x"})],
+    ):
+        with pytest.raises(ValueError):
+            _pending(state, invalid, terms=True)
+    with pytest.raises(ValueError):
+        _pending(dict(state, seen=["used"]), batch, terms=True)
+    with pytest.raises(ValueError):
+        _pending(state, batch[:2], reader=True, recent=True)
+
+
+def test_same_turn_receipts(tmp_path):
+    _, client, wire = recent_client(tmp_path, terms=True)
+    assert send(client, action="start", task=DIRECTORY_TASK).status_code == 200
+    same_turn(wire)
+
+    def submit(cid, taxonomy):
+        return send(
+            client,
+            action="submit",
+            results=[dict(id=cid, data=dict(taxonomy=taxonomy, terms=[], total=0))],
+        )
+
+    assert send(client).json()["data"]["calls"][0]["id"] == "evt_search"
+    assert submit("evt_read", "post_tag").status_code == 409
+    for _ in range(2):
+        assert submit("evt_search", "category").json()["data"]["status"] == "running"
+        assert send(client).json()["data"]["calls"][0]["id"] == "evt_read"
+    assert submit("evt_read", "category").status_code == 409
+    assert wire.posts == ["user.message"]
+    assert (
+        submit("evt_read", "post_tag").status_code
+        == submit("evt_read", "post_tag").status_code
+        == 200
+    )
+    assert send(client).json()["data"]["status"] == "succeeded"
+    assert wire.posts == ["user.message"] + ["user.custom_tool_result"] * 2
+
+
+def test_invalid_batch_logs_no_payload(tmp_path, caplog):
+    _, client, wire = recent_client(tmp_path, terms=True)
+    send(client, action="start", task=DIRECTORY_TASK)
+    same_turn(wire)
+    wire.events[2].update(name="search_articles", input={"query": "PRIVATEQUERY"})
+    with caplog.at_level("INFO"):
+        assert send(client).json()["data"]["status"] == "failed"
+    assert "dependent_batch" in caplog.text and "count=2" in caplog.text
+    assert "PRIVATEQUERY" not in caplog.text and "evt_search" not in caplog.text

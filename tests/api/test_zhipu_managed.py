@@ -72,7 +72,29 @@ class ZhipuWire(Offline):
             return httpx.Response(
                 200, json={"data": self.events, "next_page": "more" if self.paged else None}
             )
-        (event,) = json.loads(request.content)["events"]
+        events = json.loads(request.content)["events"]
+        if len(events) > 1:
+            assert [e["custom_tool_use_id"] for e in events] == ["evt_search", "evt_read"]
+            assert all(e["type"] == "user.custom_tool_result" for e in events)
+            self.posts.extend(e["type"] for e in events)
+            receipts = [dict(e, id=f"result_{i}") for i, e in enumerate(events)]
+            self.events.extend(receipts)
+            self.events.extend(
+                [
+                    dict(
+                        id="answer",
+                        type="agent.message",
+                        content=[dict(type="text", text="目录对照")],
+                    ),
+                    dict(
+                        id="idle_final",
+                        type="session.status_idle",
+                        stop_reason=dict(type="end_turn"),
+                    ),
+                ]
+            )
+            return httpx.Response(200, json={"data": receipts})
+        (event,) = events
         self.posts.append(event["type"])
         if event["type"] == "user.interrupt":
             self.events.append(dict(id="cancel", type="user.interrupt"))

@@ -1,6 +1,7 @@
 """Shared single-task Zhipu protocol. Only offline replay can be mounted."""
 
 import json
+import logging
 import re
 from typing import Protocol
 
@@ -231,7 +232,27 @@ def _state(events: list, anchor: str | None, sid: str) -> dict:
             and len(set(pending)) == len(pending)
         )
         by_id = {e["id"]: e for e in before}
-        return {"status": "waiting", "calls": [_call(by_id[cid]) for cid in pending]}
+        batch = [by_id[cid] for cid in pending]
+        allowed = {
+            "list_posts",
+            "list_taxonomy_terms",
+            "search_articles",
+            "get_article",
+            "list_recent_posts",
+        }
+        kinds = [
+            e["name"] if isinstance(e.get("name"), str) and e["name"] in allowed else "unknown"
+            for e in batch
+        ]
+        try:
+            calls = [_call(e) for e in batch]
+        except Exception:
+            logging.getLogger(__name__).warning(
+                "managed_invalid_arguments count=%d tools=%s", len(batch), kinds
+            )
+            raise
+        logging.getLogger(__name__).info("managed_requested count=%d tools=%s", len(batch), kinds)
+        return {"status": "waiting", "calls": calls}
     if reason["type"] != "end_turn":
         return {"status": "failed", "code": "unexpected_stop"}
     message = next(e for e in reversed(before) if e["type"] == "agent.message")
@@ -285,18 +306,22 @@ class _ZhipuSession:
 
     def _send(self, sid: str, events: list[dict]) -> None:
         with self._lock:
-            _require(len(events) == 1 and not self._interrupted)
+            _require(
+                not self._interrupted
+                and 1 <= len(events) <= (READER_CALL_LIMIT if self.terms else 1)
+            )
             if not self._sid:
-                _require(events[0]["type"] == "user.message")
+                _require(len(events) == 1 and events[0]["type"] == "user.message")
                 self._sid = sid
             else:
-                _require(sid == self._sid and events[0]["type"] == _RESULT)
-                cid = events[0]["custom_tool_use_id"]
+                _require(sid == self._sid and all(e["type"] == _RESULT for e in events))
+                ids = {e["custom_tool_use_id"] for e in events}
                 _require(
-                    cid not in self._sent
-                    and len(self._sent) < (READER_CALL_LIMIT if self.reader else 2)
+                    len(ids) == len(events)
+                    and ids.isdisjoint(self._sent)
+                    and len(ids) + len(self._sent) <= (READER_CALL_LIMIT if self.reader else 2)
                 )
-                self._sent.add(cid)
+                self._sent.update(ids)
             self._post_events(sid, events)
 
     def poll(self, session_id: str, *, submitted: tuple[str, ...] = ()) -> dict:
@@ -351,6 +376,7 @@ class _ZhipuSession:
                 self._anchors.pop(sid, None)
             return result
         except Exception:
+            logging.getLogger(__name__).warning("managed_failure stage=provider_poll")
             return {"status": "failed", "code": "managed_poll_failed"}
 
     def close(self) -> None:
@@ -409,8 +435,22 @@ class _ZhipuSession:
 
     def submit(self, session_id: str, results: list[dict]) -> None:
         # Only enrich the model-facing copy, never the signed receipt or the browser payload.
-        _require(session_id == self._sid and len(results) == 1)
-        item = results[0]
+        _require(
+            session_id == self._sid
+            and 1 <= len(results) <= (READER_CALL_LIMIT if self.terms else 1)
+        )
+        try:
+            if len(results) > 1:
+                _require(
+                    all("terms" in item["data"] or "window" in item["data"] for item in results)
+                )
+            self._send(
+                _id(session_id, self.session_prefix), [self._result(item) for item in results]
+            )
+        except Exception:
+            raise RuntimeError("managed_submit_failed") from None
+
+    def _result(self, item: dict) -> dict:
         data = item["data"]
         scope = (
             "仅有候选标题，不能据此断言正文内容或全站缺失。degraded 仅指重排降级。"
@@ -436,24 +476,16 @@ class _ZhipuSession:
         if "posts" in data:
             scope = "按发布时间倒序。manual_excerpt 指手动摘要，unknown 表示未知而非缺失。"
         check = "回答前按编号核对依据和截断，区分事实与建议，不虚构功能或承诺未执行的操作。"
-        try:
-            _require(set(item) == {"id", "data"} and isinstance(data, dict))
-            text = json.dumps(
-                {**data, "evidence_scope": scope + check}, ensure_ascii=False, allow_nan=False
-            )
-            _require(len(text) <= 16000)
-            self._send(
-                _id(session_id, self.session_prefix),
-                [
-                    {
-                        "type": _RESULT,
-                        "custom_tool_use_id": _id(item["id"]),
-                        "content": [{"type": "text", "text": text}],
-                    }
-                ],
-            )
-        except Exception:
-            raise RuntimeError("managed_submit_failed") from None
+        _require(set(item) == {"id", "data"} and isinstance(data, dict))
+        text = json.dumps(
+            {**data, "evidence_scope": scope + check}, ensure_ascii=False, allow_nan=False
+        )
+        _require(len(text) <= 16000)
+        return {
+            "type": _RESULT,
+            "custom_tool_use_id": _id(item["id"]),
+            "content": [{"type": "text", "text": text}],
+        }
 
 
 class ZhipuReplay(_ZhipuSession):
