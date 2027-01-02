@@ -15,7 +15,7 @@ from app.domain.wordpress_ai_connector.contracts import (
     validate_wordpress_operation_contract,
 )
 from app.domain.wordpress_ai_connector.routing_profiles import (
-    WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
+    TEXT_MODEL_SOURCE_PROFILE_ID,
 )
 from app.domain.wordpress_ai_connector.runtime import WordPressOperationRuntime
 
@@ -668,7 +668,7 @@ def test_managed_policy_projects_profile_runtime_controls() -> None:
             "max_retries": 1,
             "allow_fallback": False,
         },
-        profile_id=WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
+        profile_id=TEXT_MODEL_SOURCE_PROFILE_ID,
     )
 
     assert policy["timeout_ms"] == 12_001
@@ -738,7 +738,7 @@ def test_managed_policy_fails_closed_for_incomplete_or_wrong_platform_contract(
         runtime.apply_managed_policy(
             merged_policy,
             default_policy=default_policy,
-            profile_id=WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
+            profile_id=TEXT_MODEL_SOURCE_PROFILE_ID,
         )
 
     assert error.value.error_code == "runtime_profiles.managed_contract_invalid"

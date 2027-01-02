@@ -42,7 +42,7 @@ def test_empty_usage_has_no_success_rate_or_duration() -> None:
 def test_long_failed_tasks_do_not_inflate_succeeded_duration() -> None:
     now = datetime.now(UTC)
     runs = [
-        RunRecord(site_id="site", profile_id="text.ai", status=status,
+        RunRecord(site_id="site", profile_id="cloud.text-runtime", status=status,
                   started_at=now - timedelta(seconds=seconds), finished_at=now)
         for status, seconds in [("succeeded", 2), ("failed", 9000)]
     ]

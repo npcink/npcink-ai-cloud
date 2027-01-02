@@ -69,8 +69,8 @@ from app.domain.connector_runtime.contracts import (
 from app.domain.content_formatting.runtime import ABILITY as CONTENT_FORMAT_ABILITY
 from app.domain.content_formatting.runtime import execute_formatting
 from app.domain.hosted_model_defaults import (
-    TEXT_AI_PROFILE_ID,
-    VISION_AI_PROFILE_ID,
+    TEXT_RUNTIME_PROFILE_ID,
+    VISION_RUNTIME_PROFILE_ID,
     requires_native_image_pricing,
 )
 from app.domain.image_context_evidence.contracts import (
@@ -3816,7 +3816,7 @@ class RuntimeService:
             )
         resolution = self.routing_service.resolve(
             profile_id=(
-                VISION_AI_PROFILE_ID
+                VISION_RUNTIME_PROFILE_ID
                 if background_policy
                 else request.profile_id
             ),
@@ -4843,7 +4843,7 @@ class RuntimeService:
     def _image_prompt_snapshot(self) -> dict[str, object]:
         try:
             route = self.routing_service.resolve(
-                profile_id=TEXT_AI_PROFILE_ID, execution_kind="text",
+                profile_id=TEXT_RUNTIME_PROFILE_ID, execution_kind="text",
             )
         except RoutingError:
             return {}
@@ -4861,7 +4861,7 @@ class RuntimeService:
         snapshot = self._dict_or_empty((run.policy_json or {}).get(IMAGE_PROMPT_ROUTE))
         candidates = self._deserialize_routing_candidates(snapshot)
         profile = str(snapshot.get("profile_id") or "")
-        if len(candidates) != 1 or profile != TEXT_AI_PROFILE_ID:
+        if len(candidates) != 1 or profile != TEXT_RUNTIME_PROFILE_ID:
             raise RoutingNoCandidatesError(profile)
         candidate, = candidates
         provider = self.providers.get(candidate.provider_id)

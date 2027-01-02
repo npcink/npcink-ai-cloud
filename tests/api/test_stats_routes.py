@@ -46,7 +46,7 @@ def _build_client(
             ability_name="npcink-abilities-toolkit/build-article-block-plan",
             channel="openapi",
             execution_kind="text",
-            profile_id="text.ai",
+            profile_id="cloud.text-runtime",
             idempotency_key="stats-api-run-a",
             trace_id="stats-api-trace-a",
             input_payload={"messages": [{"role": "user", "content": "direct success"}]},
@@ -58,13 +58,13 @@ def _build_client(
             ability_name="npcink-abilities-toolkit/build-article-block-plan",
             channel="openapi",
             execution_kind="text",
-            profile_id="text.ai",
+            profile_id="cloud.text-runtime",
             idempotency_key="stats-api-run-b",
             trace_id="stats-api-trace-b",
             input_payload={
                 "messages": [{"role": "user", "content": "fallback success"}],
                 "simulate_error_for_instances": [
-                    "openai-us-east-text-balanced",
+                    "openai-us-east-text-quality",
                 ],
             },
             policy={"allow_fallback": True},
@@ -179,10 +179,10 @@ def test_stats_routes_return_windowed_metrics_and_health(
     _pin_stats_route_clock(monkeypatch, database_url=database_url, now=fixed_now)
 
     profile_response = client.get(
-        "/v1/stats/profiles/text.ai",
+        "/v1/stats/profiles/cloud.text-runtime",
         headers=build_auth_headers(
             "GET",
-            "/v1/stats/profiles/text.ai",
+            "/v1/stats/profiles/cloud.text-runtime",
             site_id="site_alpha",
             trace_id="tracestatsapi0020000000000000000",
         ),

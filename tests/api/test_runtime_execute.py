@@ -62,7 +62,7 @@ from app.domain.catalog.service import CatalogService
 from app.domain.hosted_model_defaults import (
     CATALOG_IMAGE_GENERATION_MODEL_ID,
     LEGACY_IMAGE_GENERATION_PROFILE_ID,
-    TEXT_AI_PROFILE_ID,
+    TEXT_RUNTIME_PROFILE_ID,
 )
 from app.domain.media_artifacts.publication import (
     tracked_artifact_storage_keys,
@@ -83,7 +83,7 @@ from app.domain.web_search.service import (
     WebSearchExecutionResult,
     WebSearchService,
 )
-from app.domain.wordpress_ai_connector.routing_profiles import WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+from app.domain.wordpress_ai_connector.routing_profiles import TEXT_MODEL_SOURCE_PROFILE_ID
 from tests.api.web_search_support import seed_search
 from tests.conftest import (
     bind_priced_text_fixture,
@@ -368,7 +368,7 @@ def test_runtime_auto_web_search_enriches_provider_input(
             ability_family="workflow",
             channel="openapi",
             execution_kind="text",
-            profile_id=TEXT_AI_PROFILE_ID,
+            profile_id=TEXT_RUNTIME_PROFILE_ID,
             contract_version="v1",
             input_payload={
                 "topic": "latest WordPress AI search trends",
@@ -455,7 +455,7 @@ def test_runtime_auto_web_search_rejects_retired_or_preview_source(
             ability_family="workflow",
             channel="openapi",
             execution_kind="text",
-            profile_id=TEXT_AI_PROFILE_ID,
+            profile_id=TEXT_RUNTIME_PROFILE_ID,
             contract_version="v1",
             input_payload={
                 "topic": "latest WordPress AI search trends",
@@ -508,7 +508,7 @@ def test_runtime_auto_web_search_is_included_in_budget_preflight(
                 ability_family="workflow",
                 channel="openapi",
                 execution_kind="text",
-                profile_id=TEXT_AI_PROFILE_ID,
+                profile_id=TEXT_RUNTIME_PROFILE_ID,
                 contract_version="v1",
                 input_payload={
                     "topic": "latest WordPress AI search trends",
@@ -553,7 +553,7 @@ def test_runtime_auto_web_search_provider_failure_is_metered_explicitly(
             ability_family="workflow",
             channel="openapi",
             execution_kind="text",
-            profile_id=TEXT_AI_PROFILE_ID,
+            profile_id=TEXT_RUNTIME_PROFILE_ID,
             contract_version="v1",
             input_payload={
                 "topic": "latest WordPress AI search trends",
@@ -630,7 +630,7 @@ def test_runtime_auto_web_search_dry_run_does_not_call_search(
             ability_family="workflow",
             channel="openapi",
             execution_kind="text",
-            profile_id=TEXT_AI_PROFILE_ID,
+            profile_id=TEXT_RUNTIME_PROFILE_ID,
             contract_version="v1",
             input_payload={
                 "topic": "latest WordPress AI search trends",
@@ -702,7 +702,7 @@ def test_runtime_auto_web_search_requires_openclaw_declaration(
         ability_family="openclaw",
         channel="openclaw",
         execution_kind="text",
-        profile_id=TEXT_AI_PROFILE_ID,
+        profile_id=TEXT_RUNTIME_PROFILE_ID,
         contract_version="v1",
         input_payload={
             "topic": topic,
@@ -774,7 +774,7 @@ def test_execute_route_success_log_includes_run_id(
         "site_id": "site_alpha",
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-log-run-id-success",
         "trace_id": "tracelogrunidsuccess000000000000",
         "input": {"messages": [{"role": "user", "content": "log run_id"}]},
@@ -846,7 +846,7 @@ def test_execute_route_failure_log_includes_run_id(
         "site_id": "site_alpha",
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-log-run-id-failure",
         "trace_id": "tracelogrunidfailure000000000000",
         "input": {"messages": [{"role": "user", "content": "force fail"}]},
@@ -906,7 +906,7 @@ def test_execute_route_runs_and_supports_idempotency(tmp_path: Path) -> None:
             "callback_mode": "polling_preferred",
             "polling_interval_sec": 120,
         },
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-balanced-001",
         "trace_id": "trace-balanced-001",
         "input": {"messages": [{"role": "user", "content": "write a short draft"}]},
@@ -1089,11 +1089,11 @@ def test_execute_route_only_defaults_omitted_text_profile(
         return
     assert response.status_code == 200, response.text
     data = response.json()["data"]
-    assert data["profile_id"] == TEXT_AI_PROFILE_ID
-    assert data["model_id"] == "gpt-4.1-mini"
+    assert data["profile_id"] == TEXT_RUNTIME_PROFILE_ID
+    assert data["model_id"] == "fixture-openai-us-east-text-quality"
     assert provider.requests
-    assert provider.requests[0].profile_id == TEXT_AI_PROFILE_ID
-    assert provider.requests[0].model_id == "gpt-4.1-mini"
+    assert provider.requests[0].profile_id == TEXT_RUNTIME_PROFILE_ID
+    assert provider.requests[0].model_id == "fixture-openai-us-east-text-quality"
 
     dispose_engine(database_url)
 
@@ -1104,7 +1104,7 @@ def test_execute_route_accepts_text_ai_profile_alias(tmp_path: Path) -> None:
     with get_session(database_url) as session:
         primary = "openai-us-east-text-balanced"
         session.get_one(
-            RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+            RoutingBinding, TEXT_MODEL_SOURCE_PROFILE_ID
         ).candidate_instance_ids = [primary]
         session.commit()
     payload = {
@@ -1116,7 +1116,7 @@ def test_execute_route_accepts_text_ai_profile_alias(tmp_path: Path) -> None:
         "execution_kind": "text",
         "execution_tier": "cloud",
         "execution_pattern": "inline",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "data_classification": "internal",
         "input": {"messages": [{"role": "user", "content": "summarize this draft"}]},
         "policy": {"allow_fallback": False},
@@ -1138,10 +1138,10 @@ def test_execute_route_accepts_text_ai_profile_alias(tmp_path: Path) -> None:
 
     assert response.status_code == 200, response.text
     data = response.json()["data"]
-    assert data["profile_id"] == TEXT_AI_PROFILE_ID
+    assert data["profile_id"] == TEXT_RUNTIME_PROFILE_ID
     assert data["model_id"]
     assert provider.requests
-    assert provider.requests[0].profile_id == TEXT_AI_PROFILE_ID
+    assert provider.requests[0].profile_id == TEXT_RUNTIME_PROFILE_ID
     assert provider.requests[0].model_id == data["model_id"]
 
     dispose_engine(database_url)
@@ -1684,7 +1684,7 @@ def test_execute_route_rejects_step_offload_public_ingress(
         "execution_tier": "cloud",
         "execution_pattern": "step_offload",
         "data_classification": "internal",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-step-offload-001",
         "trace_id": "trace-step-offload-001",
         "input": {"messages": [{"role": "user", "content": "return one short line"}]},
@@ -1721,7 +1721,7 @@ def test_execute_route_rejects_unknown_policy_keys(tmp_path: Path) -> None:
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-policy-unknown-001",
         "input": {"messages": [{"role": "user", "content": "unknown policy key"}]},
         "policy": {"allow_fallback": True, "router_preset_id": "preset.alpha"},
@@ -1756,7 +1756,7 @@ def test_execute_route_rejects_local_governance_policy_keys(tmp_path: Path) -> N
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-policy-governance-001",
         "input": {"messages": [{"role": "user", "content": "blocked policy key"}]},
         "policy": {
@@ -1805,7 +1805,7 @@ def test_execute_route_rejects_reused_nonce(tmp_path: Path) -> None:
         "site_id": "site_alpha",
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-reused-nonce-001",
         "input": {"messages": [{"role": "user", "content": "replay should fail"}]},
     }
@@ -1845,7 +1845,7 @@ def test_resolve_route_enforces_public_short_window_rate_limit(tmp_path: Path) -
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "ability_family": "workflow",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "input": {"messages": [{"role": "user", "content": "resolve once"}]},
     }
     first_body = json.dumps(payload).encode("utf-8")
@@ -1907,7 +1907,7 @@ def test_resolve_route_enforces_public_key_short_window_rate_limit(tmp_path: Pat
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "ability_family": "workflow",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "input": {"messages": [{"role": "user", "content": "key limited"}]},
     }
     first_body = json.dumps(payload).encode("utf-8")
@@ -1971,7 +1971,7 @@ def test_resolve_route_enforces_public_ip_short_window_rate_limit(tmp_path: Path
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "ability_family": "workflow",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "input": {"messages": [{"role": "user", "content": "ip limited first"}]},
     }
     second_payload = {
@@ -1979,7 +1979,7 @@ def test_resolve_route_enforces_public_ip_short_window_rate_limit(tmp_path: Path
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "ability_family": "workflow",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "input": {"messages": [{"role": "user", "content": "ip limited second"}]},
     }
     first_body = json.dumps(first_payload).encode("utf-8")
@@ -2042,7 +2042,7 @@ def test_resolve_route_enforces_public_guard_cooldown_after_rejects(tmp_path: Pa
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "ability_family": "workflow",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "input": {"messages": [{"role": "user", "content": "cooldown me"}]},
     }
     body = json.dumps(payload).encode("utf-8")
@@ -2108,7 +2108,7 @@ def test_resolve_route_logs_guard_persistence_failure_without_relaxing_auth(
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "ability_family": "workflow",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "input": {"messages": [{"role": "user", "content": "fail guard persistence"}]},
     }
     body = json.dumps(payload).encode("utf-8")
@@ -2167,7 +2167,7 @@ def test_execute_route_keeps_idempotency_conflict_for_payload_mismatch(tmp_path:
         "site_id": "site_alpha",
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-conflict-001",
         "input": {"messages": [{"role": "user", "content": "first body"}]},
     }
@@ -2224,7 +2224,7 @@ def test_execute_route_rejects_unprovisioned_site(tmp_path: Path) -> None:
         "site_id": "site_gamma",
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-unprovisioned-001",
         "input": {"messages": [{"role": "user", "content": "should fail"}]},
     }
@@ -2260,7 +2260,7 @@ def test_execute_route_rejects_revoked_key(tmp_path: Path) -> None:
         "site_id": "site_alpha",
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-revoked-key-001",
         "input": {"messages": [{"role": "user", "content": "should fail"}]},
     }
@@ -2296,7 +2296,7 @@ def test_execute_route_rejects_expired_key(tmp_path: Path) -> None:
         "site_id": "site_alpha",
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-expired-key-001",
         "input": {"messages": [{"role": "user", "content": "should fail"}]},
     }
@@ -2326,7 +2326,7 @@ def test_execute_route_rejects_invalid_idempotency_key(tmp_path: Path) -> None:
         "site_id": "site_alpha",
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "input": {"messages": [{"role": "user", "content": "should fail"}]},
     }
     body = json.dumps(payload).encode("utf-8")
@@ -2363,7 +2363,7 @@ def test_runtime_routes_reject_inactive_subscription(tmp_path: Path) -> None:
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "ability_family": "workflow",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "input": {"messages": [{"role": "user", "content": "should fail"}]},
     }
     body = json.dumps(payload).encode("utf-8")
@@ -2425,7 +2425,7 @@ def test_execute_route_rejects_entitlement_miss(tmp_path: Path) -> None:
         "canonical_run_id": "wp_run_callback_dispatch_001",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-entitlement-miss-001",
         "input": {"messages": [{"role": "user", "content": "should fail"}]},
     }
@@ -2497,7 +2497,7 @@ def test_execute_route_rejects_batch_over_plan_limit(tmp_path: Path) -> None:
             "callback_mode": "polling_preferred",
             "polling_interval_sec": 120,
         },
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-batch-limit-001",
         "trace_id": "tracebatchlimit001000000000000",
         "input": {
@@ -2582,7 +2582,7 @@ def test_runtime_routes_allow_subscription_grace_with_runtime_downgrade(
             "callback_mode": "polling_preferred",
             "polling_interval_sec": 60,
         },
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-sub-grace-001",
         "input": {"messages": [{"role": "user", "content": "grace path"}]},
     }
@@ -2647,7 +2647,7 @@ def test_execute_route_rejects_budget_exhaustion(tmp_path: Path) -> None:
         "canonical_run_id": "wp_run_callback_dispatch_001",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-budget-001",
         "input": {"messages": [{"role": "user", "content": "first allowed"}]},
     }
@@ -2732,7 +2732,7 @@ def test_execute_route_allows_budget_grace_with_runtime_downgrade(tmp_path: Path
             "callback_mode": "polling_preferred",
             "polling_interval_sec": 60,
         },
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "input": {"messages": [{"role": "user", "content": "budget grace"}]},
     }
     first_body = json.dumps({**request_payload, "idempotency_key": "idem-budget-grace-001"}).encode(
@@ -2829,7 +2829,7 @@ def test_execute_route_isolates_interactive_and_background_concurrency(tmp_path:
         "execution_tier": "cloud",
         "execution_pattern": "whole_run_offload",
         "data_classification": "internal",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-concurrency-001",
         "task_backend": {
             "enabled": True,
@@ -2916,7 +2916,7 @@ def test_execute_route_rejects_payloads_over_app_limit(tmp_path: Path) -> None:
         "site_id": "site_alpha",
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-payload-too-large-001",
         "input": {"messages": [{"role": "user", "content": oversized_content}]},
     }
@@ -2965,7 +2965,7 @@ def test_execute_route_enqueues_whole_run_offload_and_worker_completes_it(
             "callback_mode": "polling_preferred",
             "polling_interval_sec": 120,
         },
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-nightly-001",
         "trace_id": "trace-nightly-001",
         "input": {"messages": [{"role": "user", "content": "scan media and propose alt text"}]},
@@ -3074,7 +3074,7 @@ def test_cancel_route_cancels_queued_whole_run_before_worker_claim(tmp_path: Pat
             "callback_mode": "polling_preferred",
             "polling_interval_sec": 120,
         },
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-nightly-cancel-001",
         "input": {"messages": [{"role": "user", "content": "queue then cancel"}]},
     }
@@ -3166,7 +3166,7 @@ def test_cancel_route_rejects_inline_runs(tmp_path: Path) -> None:
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-inline-cancel-001",
         "input": {"messages": [{"role": "user", "content": "inline run"}]},
     }
@@ -3241,7 +3241,7 @@ def test_execute_route_worker_can_drain_multiple_queued_runs_in_one_poll_cycle(
                 "callback_mode": "polling_preferred",
                 "polling_interval_sec": 120,
             },
-            "profile_id": TEXT_AI_PROFILE_ID,
+            "profile_id": TEXT_RUNTIME_PROFILE_ID,
             "idempotency_key": idempotency_key,
             "trace_id": trace_id,
             "input": {"messages": [{"role": "user", "content": prompt}]},
@@ -3365,7 +3365,7 @@ def test_callback_delivery_worker_dispatches_terminal_run_payload(
         "contract_version": "v1",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "task_backend": {
             "enabled": True,
             "mode": "polling",
@@ -3488,7 +3488,7 @@ def test_callback_delivery_worker_retries_retryable_failures(
         "contract_version": "v1",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "task_backend": {
             "enabled": True,
             "mode": "polling",
@@ -3571,7 +3571,7 @@ def test_execute_route_rejects_public_callback_url_override_without_registration
         "contract_version": "v1",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "callback_url": "https://example.com/runtime",
         "task_backend": {
             "enabled": True,
@@ -3611,7 +3611,7 @@ def test_execute_route_rejects_contract_timeout_above_cloud_ceiling(tmp_path: Pa
         "contract_version": "v1",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "timeout_seconds": 3601,
         "idempotency_key": "idem-timeout-contract-001",
         "input": {"messages": [{"role": "user", "content": "too much time"}]},
@@ -3646,7 +3646,7 @@ def test_execute_route_rejects_sensitive_data_without_no_store(tmp_path: Path) -
         "contract_version": "v1",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "data_classification": "pii",
         "storage_mode": "result_only",
         "idempotency_key": "idem-sensitive-result-only-001",
@@ -3682,7 +3682,7 @@ def test_execute_route_rejects_secret_like_runtime_input(tmp_path: Path) -> None
         "contract_version": "v1",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-secret-detected-001",
         "input": {
             "messages": [{"role": "user", "content": "summarize this draft"}],
@@ -3719,7 +3719,7 @@ def test_execute_route_rejects_unclassified_personal_data(tmp_path: Path) -> Non
         "contract_version": "v1",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-pii-detected-001",
         "input": {
             "messages": [
@@ -3760,7 +3760,7 @@ def test_resolve_route_rejects_sensitive_data_without_no_store(tmp_path: Path) -
         "contract_version": "v1",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "data_classification": "pii",
         "storage_mode": "result_only",
         "input": {"messages": [{"role": "user", "content": "private customer note"}]},
@@ -3794,7 +3794,7 @@ def test_execute_route_pii_no_store_omits_persisted_payloads(tmp_path: Path) -> 
         "contract_version": "v1",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "data_classification": "pii",
         "storage_mode": "no_store",
         "idempotency_key": "idem-sensitive-no-store-001",
@@ -3847,7 +3847,7 @@ def test_execute_route_secret_data_is_excluded_from_hosted_runtime(
         "contract_version": "v1",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "data_classification": "secret",
         "storage_mode": "no_store",
         "idempotency_key": "idem-secret-no-store-001",
@@ -3883,7 +3883,7 @@ def test_execute_route_result_only_storage_omits_persisted_input_payload(tmp_pat
         "contract_version": "v1",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "storage_mode": "result_only",
         "idempotency_key": "idem-storage-result-only-001",
         "input": {"messages": [{"role": "user", "content": "keep only result"}]},
@@ -3923,7 +3923,7 @@ def test_execute_route_no_store_omits_persisted_input_payload(tmp_path: Path) ->
         "contract_version": "v1",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "storage_mode": "no_store",
         "idempotency_key": "idem-storage-no-store-001",
         "input": {"messages": [{"role": "user", "content": "store nothing"}]},
@@ -3983,7 +3983,7 @@ def test_execute_route_rejects_plaintext_registered_callback_secret_without_ciph
         "contract_version": "v1",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "task_backend": {
             "enabled": True,
             "mode": "polling",
@@ -4035,7 +4035,7 @@ def test_resolve_route_returns_execution_context(tmp_path: Path) -> None:
             "callback_mode": "polling_preferred",
             "polling_interval_sec": 120,
         },
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "input": {"messages": [{"role": "user", "content": "resolve me"}]},
     }
     body = json.dumps(payload).encode("utf-8")
@@ -4112,11 +4112,11 @@ def test_execute_route_falls_back_to_next_candidate(tmp_path: Path) -> None:
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-balanced-002",
         "input": {
             "messages": [{"role": "user", "content": "fallback request"}],
-            "simulate_error_for_instances": ["openai-us-east-text-balanced"],
+            "simulate_error_for_instances": ["openai-us-east-text-quality"],
         },
         "policy": {"allow_fallback": True},
     }
@@ -4137,7 +4137,7 @@ def test_execute_route_falls_back_to_next_candidate(tmp_path: Path) -> None:
     payload = response.json()
     assert payload["status"] == "ok"
     assert payload["data"]["fallback_used"] is True
-    assert payload["data"]["instance_id"] == "openai-us-east-text-economy"
+    assert payload["data"]["instance_id"] == "openai-us-east-text-balanced"
     assert payload["data"]["provider_call_count"] == 2
 
     result_response = client.get(
@@ -4164,7 +4164,7 @@ def test_run_result_route_returns_expired_after_retention_window(tmp_path: Path)
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-retention-expired-001",
         "retention_ttl": 60,
         "input": {"messages": [{"role": "user", "content": "expire result"}]},
@@ -4226,7 +4226,7 @@ def test_execute_route_rejects_invalid_signature(tmp_path: Path) -> None:
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "input": {"messages": [{"role": "user", "content": "bad sig"}]},
     }
     body = json.dumps(payload).encode("utf-8")
@@ -4257,7 +4257,7 @@ def test_execute_route_rejects_signature_signed_with_stored_secret_hash(tmp_path
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "input": {"messages": [{"role": "user", "content": "hash forgery"}]},
     }
     body = json.dumps(payload).encode("utf-8")
@@ -4322,7 +4322,7 @@ def test_execute_route_rejects_key_without_signing_secret_ciphertext(tmp_path: P
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "input": {"messages": [{"role": "user", "content": "missing signing secret"}]},
     }
     body = json.dumps(payload).encode("utf-8")
@@ -4355,7 +4355,7 @@ def test_run_route_is_scoped_to_authenticated_site(tmp_path: Path) -> None:
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-site-scope-001",
         "input": {"messages": [{"role": "user", "content": "scoped read"}]},
     }
@@ -4464,7 +4464,7 @@ def test_execute_route_honors_single_attempt_at_provider_http_transport(
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-http-provider-001",
         "input": {
             "messages": [{"role": "user", "content": "real http path"}],
@@ -4506,7 +4506,7 @@ def test_execute_route_retries_retryable_provider_errors(tmp_path: Path) -> None
     providers: dict[str, ProviderAdapter] = {
         OpenAIProviderAdapter.provider_id: SequencedProviderAdapter(
             {
-                "openai-us-east-text-balanced": [
+                "openai-us-east-text-quality": [
                     {
                         "kind": "error",
                         "error_code": "provider.rate_limited",
@@ -4526,7 +4526,7 @@ def test_execute_route_retries_retryable_provider_errors(tmp_path: Path) -> None
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-retry-success-001",
         "retry_max": 1,
         "input": {"messages": [{"role": "user", "content": "retry path"}]},
@@ -4576,7 +4576,7 @@ def test_execute_route_stops_on_non_fallbackable_provider_error(tmp_path: Path) 
     providers: dict[str, ProviderAdapter] = {
         OpenAIProviderAdapter.provider_id: SequencedProviderAdapter(
             {
-                "openai-us-east-text-balanced": [
+                "openai-us-east-text-quality": [
                     {
                         "kind": "error",
                         "error_code": "provider.invalid_request",
@@ -4599,7 +4599,7 @@ def test_execute_route_stops_on_non_fallbackable_provider_error(tmp_path: Path) 
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-invalid-request-001",
         "retry_max": 2,
         "input": {"messages": [{"role": "user", "content": "invalid payload"}]},
@@ -4625,7 +4625,7 @@ def test_execute_route_stops_on_non_fallbackable_provider_error(tmp_path: Path) 
     payload = response.json()
     assert payload["status"] == "error"
     assert payload["error_code"] == "provider.invalid_request"
-    assert payload["data"]["instance_id"] == "openai-us-east-text-balanced"
+    assert payload["data"]["instance_id"] == "openai-us-east-text-quality"
     assert payload["data"]["retryable"] is False
     assert payload["data"]["retry_exhausted"] is False
     assert payload["data"]["provider_call_count"] == 1
@@ -4637,7 +4637,7 @@ def test_execute_route_marks_retry_exhausted_after_last_retry(tmp_path: Path) ->
     providers: dict[str, ProviderAdapter] = {
         OpenAIProviderAdapter.provider_id: SequencedProviderAdapter(
             {
-                "openai-us-east-text-balanced": [
+                "openai-us-east-text-quality": [
                     {
                         "kind": "error",
                         "error_code": "provider.rate_limited",
@@ -4653,7 +4653,7 @@ def test_execute_route_marks_retry_exhausted_after_last_retry(tmp_path: Path) ->
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-retry-exhausted-001",
         "retry_max": 2,
         "input": {"messages": [{"role": "user", "content": "retry exhausted"}]},
@@ -4696,7 +4696,7 @@ def test_failed_run_keeps_usage_without_untrusted_money_after_purge(
     providers: dict[str, ProviderAdapter] = {
         OpenAIProviderAdapter.provider_id: SequencedProviderAdapter(
             {
-                "openai-us-east-text-balanced": [
+                "openai-us-east-text-quality": [
                     {
                         "kind": "error",
                         "error_code": "provider.invalid_request",
@@ -4718,7 +4718,7 @@ def test_failed_run_keeps_usage_without_untrusted_money_after_purge(
         "ability_family": "workflow",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-metered-error-001",
         "input": {"messages": [{"role": "user", "content": "meter the failure"}]},
     }
@@ -4817,7 +4817,7 @@ def test_adapter_origin_analysis_payload_succeeds(tmp_path: Path) -> None:
         "execution_tier": "cloud",
         "execution_pattern": "inline",
         "data_classification": "internal",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-analysis-001",
         "trace_id": "trace-analysis-001",
         "input": {
@@ -4886,7 +4886,7 @@ def test_adapter_origin_analysis_write_like_requires_approval(tmp_path: Path) ->
         "execution_tier": "cloud",
         "execution_pattern": "inline",
         "data_classification": "internal",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-analysis-write-001",
         "trace_id": "trace-analysis-write-001",
         "input": {
@@ -4944,7 +4944,7 @@ def test_adapter_origin_analysis_no_write_phrase_defaults_to_report(tmp_path: Pa
         "execution_tier": "cloud",
         "execution_pattern": "inline",
         "data_classification": "internal",
-        "profile_id": TEXT_AI_PROFILE_ID,
+        "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "idempotency_key": "idem-analysis-read-001",
         "trace_id": "trace-analysis-read-001",
         "input": {"messages": [{"role": "user", "content": "summarize sales"}]},
@@ -4988,7 +4988,7 @@ def test_openclaw_read_only_analysis_returns_report_envelope(tmp_path: Path):
             "ability_name": "openclaw.site_audit",
             "ability_family": "openclaw",
             "execution_kind": "text",
-            "profile_id": TEXT_AI_PROFILE_ID,
+            "profile_id": TEXT_RUNTIME_PROFILE_ID,
             "execution_pattern": "inline",
             "idempotency_key": "idem-openclaw-readonly-001",
             "input": {"text": "Analyze the site for issues"},
@@ -5030,7 +5030,7 @@ def test_openclaw_write_like_analysis_returns_proposal_input_envelope(tmp_path: 
             "ability_name": "openclaw.theme_update",
             "ability_family": "openclaw",
             "execution_kind": "text",
-            "profile_id": TEXT_AI_PROFILE_ID,
+            "profile_id": TEXT_RUNTIME_PROFILE_ID,
             "execution_pattern": "inline",
             "idempotency_key": "idem-openclaw-writelike-001",
             "input": {"text": "Update the WordPress theme to latest version"},
@@ -5094,9 +5094,9 @@ def test_image_generation_translates_reviewed_chinese_prompt_before_provider_cal
     with get_session(database_url) as session:
         assert session.get(RoutingBinding, "text.balanced") is None
         if case == "no-shared":
-            session.delete(session.get_one(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID))
+            session.delete(session.get_one(RoutingBinding, TEXT_MODEL_SOURCE_PROFILE_ID))
         elif case == "bad-price":
-            binding = session.get_one(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
+            binding = session.get_one(RoutingBinding, TEXT_MODEL_SOURCE_PROFILE_ID)
             chosen = session.get_one(CatalogInstance, binding.candidate_instance_ids[0])
             model = session.get_one(CatalogModel, chosen.model_id)
             model.raw_json = {**(model.raw_json or {}), TEXT_PRICE_CNY: {}}
@@ -5176,7 +5176,7 @@ def test_image_generation_translates_reviewed_chinese_prompt_before_provider_cal
             route = run.policy_json[IMAGE_PROMPT_ROUTE]
             if case == "bad-price":
                 # The verified route resolves, but its damaged quote blocks the first claim.
-                assert route["profile_id"] == TEXT_AI_PROFILE_ID
+                assert route["profile_id"] == TEXT_RUNTIME_PROFILE_ID
                 assert route["routing_candidates"][0][TEXT_PRICE_CNY] == {}
             else:
                 assert route == {}
@@ -5190,7 +5190,7 @@ def test_image_generation_translates_reviewed_chinese_prompt_before_provider_cal
         return
     assert response.json()["data"]["status"] == "succeeded"
     assert [request.execution_kind for request in provider.requests] == ["text", "image_generation"]
-    assert provider.requests[0].profile_id == TEXT_AI_PROFILE_ID
+    assert provider.requests[0].profile_id == TEXT_RUNTIME_PROFILE_ID
     translation_messages = provider.requests[0].input_payload["messages"]
     assert translation_messages[1]["content"] == payload["input"]["prompt"]
     generated_prompt = provider.requests[1].input_payload["prompt"]

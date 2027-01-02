@@ -464,7 +464,7 @@ def test_stage_only_preflights_default_host_python_and_keeps_remote_argv_minimal
         "key_default",
         "catalog:read",
         "text.balanced",
-        "text.ai",
+        "cloud.text-runtime",
     ):
         assert forbidden not in final_entry
         assert forbidden not in ssh_log

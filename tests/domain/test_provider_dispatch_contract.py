@@ -84,7 +84,7 @@ def seed_prompt_dispatch(url: str) -> tuple[RoutingCandidate, ProviderExecutionR
             "fixture", 100, "healthy",
         )
         return candidate, replace(
-            request, site_id=run.site_id, profile_id="text.ai",
+            request, site_id=run.site_id, profile_id="cloud.text-runtime",
             ability_name="npcink-cloud/image-prompt-translation",
         )
 

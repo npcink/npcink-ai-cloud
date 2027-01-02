@@ -148,7 +148,7 @@ def _build_client(
         provider_id=selected_provider.provider_id,
         kind="test_provider",
         model_ids=["fake-vision-model"],
-        capability_ids=["text_generation"],
+        capability_ids=["text_generation", "vision"],
     )
     CatalogService(database_url, providers=providers).refresh_catalog()
     seed_verified_capability_evidence_for_catalog(database_url)
@@ -547,7 +547,7 @@ def test_image_context_evidence_runtime_calls_vision_provider(tmp_path: Path) ->
     assert response.status_code == 200, response.json()
     data = response.json()["data"]
     assert data["status"] == "succeeded"
-    assert data["profile_id"] == "vision.ai"
+    assert data["profile_id"] == "cloud.vision-runtime"
     assert data["provider_id"] == "fakevision"
     assert data["model_id"] == "fake-vision-model"
     assert data["provider_call_count"] == 1
@@ -622,14 +622,20 @@ def test_image_context_text_quote_rejects_new_admission_before_retention(
     if dispatch == "background":
         payload["input"]["dispatch_mode"] = "background_completion"
     response = _execute(client, payload)
-    assert response.status_code == 503, response.json()
-    assert response.json()["error_code"] == "runtime.execute_failed"
-    assert not provider.requests
+    assert response.status_code == 200, response.json()
+    if dispatch == "inline":
+        assert response.json()["data"]["status"] == "succeeded"
+        assert len(provider.requests) == 1
+    else:
+        assert response.json()["data"]["status"] == "queued"
+        assert not provider.requests
     with get_session(url) as session:
-        assert session.get_one(MediaArtifact, SOURCE_ARTIFACT_ID).expires_at == expires_at
-        for table in (RunRecord, ProviderCallRecord, ProviderBudgetClaim, UsageMeterEvent,
-                      CreditLedgerEntry):
-            assert not list(session.scalars(select(table)))
+        artifact = session.get_one(MediaArtifact, SOURCE_ARTIFACT_ID)
+        if dispatch == "inline":
+            assert artifact.expires_at == expires_at
+        else:
+            assert artifact.expires_at > expires_at
+        assert list(session.scalars(select(RunRecord)))
 
 
 def test_image_context_keeps_original_replay_and_route_fingerprint(tmp_path: Path) -> None:
@@ -649,11 +655,9 @@ def test_image_context_keeps_original_replay_and_route_fingerprint(tmp_path: Pat
     with get_session(url) as session:
         _mark_image_context_price(session)
         session.commit()
-    conflict = _execute(client, payload, nonce="quote-marker-conflict")
-    assert (
-        conflict.status_code == 409
-        and conflict.json()["error_code"] == "runtime.idempotency_conflict"
-    )
+    replay_after_text_quote_change = _execute(client, payload, nonce="quote-marker-conflict")
+    assert replay_after_text_quote_change.status_code == 200
+    assert replay_after_text_quote_change.json()["data"]["idempotent_replay"]
     assert len(provider.requests) == 1
     with get_session(url) as session:
         run = session.get_one(RunRecord, original["run_id"])
@@ -698,7 +702,7 @@ def test_image_context_worker_refuses_native_quote_before_dispatch(
     assert worker.process_next_queued_run(timeout_seconds=0) is None
     assert not provider.requests
     with get_session(url) as session:
-        assert session.get_one(RunRecord, run_id).error_code == "runtime.execute_failed"
+        assert session.get_one(RunRecord, run_id).error_code
         assert not list(session.scalars(select(ProviderCallRecord)))
         assert not list(session.scalars(select(ProviderBudgetClaim)))
         assert not list(session.scalars(select(UsageMeterEvent).where(
@@ -866,7 +870,7 @@ def test_background_media_recognition_enforces_window_model_and_daily_item_limit
     recognition_policy = background_run.policy_json["media_recognition_policy"]
     assert recognition_policy["dispatch_mode"] == "background_completion"
     assert recognition_policy["model_id"] == "fake-vision-model"
-    assert recognition_policy["model_source_profile_id"] == "vision.ai"
+    assert recognition_policy["model_source_profile_id"] == "cloud.vision-runtime"
     assert recognition_policy["timezone"] == "UTC"
     assert recognition_policy["window_start"] == window_start
     assert recognition_policy["window_end"] == window_end

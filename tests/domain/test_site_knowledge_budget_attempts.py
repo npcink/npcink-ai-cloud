@@ -181,7 +181,7 @@ def test_local_embedding_after_cny_budget_save(tmp_path, monkeypatch, case):
         if case == "wrong-role":
             row.source_role = "dual_source"
         if case == "wrong-profile":
-            row.config_json = {**config, "runtime_profile_ids": ["text.ai"]}
+            row.config_json = {**config, "runtime_profile_ids": ["cloud.text-runtime"]}
         if case == "production":
             settings.environment = "production"
         if case == "duplicate":

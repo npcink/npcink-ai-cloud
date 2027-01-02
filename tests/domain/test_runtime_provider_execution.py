@@ -174,7 +174,7 @@ def create_run(
         execution_tier="cloud",
         execution_pattern="inline",
         data_classification=data_classification,
-        profile_id="vision.default" if execution_kind == "vision" else "text.ai",
+        profile_id="vision.default" if execution_kind == "vision" else "cloud.text-runtime",
         canonical_run_id=None,
         status="running",
         idempotency_key=f"idem-{run_id}",

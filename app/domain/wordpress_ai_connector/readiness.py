@@ -5,19 +5,19 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from app.domain.hosted_model_defaults import VISION_AI_PROFILE_ID
+from app.domain.hosted_model_defaults import VISION_RUNTIME_PROFILE_ID
 from app.domain.routing.errors import RoutingError
 from app.domain.routing.service import RoutingService
 from app.domain.wordpress_ai_connector.routing_profiles import (
     WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
-    WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
+    TEXT_MODEL_SOURCE_PROFILE_ID,
 )
 
 CONTRACT_VERSION = "wordpress-ai-capabilities-v1"
 CAPABILITY_ROUTES = {
-    "text_generation": ("text", WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID),
+    "text_generation": ("text", TEXT_MODEL_SOURCE_PROFILE_ID),
     "image_generation": ("image_generation", WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID),
-    "vision": ("vision", VISION_AI_PROFILE_ID),
+    "vision": ("vision", VISION_RUNTIME_PROFILE_ID),
 }
 
 

@@ -492,7 +492,7 @@ def test_usage_rollup_service_writes_summary_profile_and_instance_snapshots(
             ability_name="npcink-abilities-toolkit/build-article-block-plan",
             channel="openapi",
             execution_kind="text",
-            profile_id="text.ai",
+            profile_id="cloud.text-runtime",
             idempotency_key="rollup-run-001",
             trace_id="rollup-trace-001",
             input_payload={"messages": [{"role": "user", "content": "rollup me"}]},

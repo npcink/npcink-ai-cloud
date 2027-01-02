@@ -35,8 +35,8 @@ from app.domain.hosted_model_defaults import (
     CATALOG_IMAGE_GENERATION_MODEL_ID,
     DEFAULT_MODEL_TIMEOUT_MS,
     LEGACY_IMAGE_GENERATION_PROFILE_ID,
-    TEXT_AI_PROFILE_ID,
-    VISION_AI_PROFILE_ID,
+    TEXT_RUNTIME_PROFILE_ID,
+    VISION_RUNTIME_PROFILE_ID,
 )
 from app.domain.model_capabilities.contracts import model_supports_execution_kind
 from app.domain.model_capabilities.evidence import (
@@ -56,14 +56,14 @@ from app.domain.wordpress_ai_connector.routing_profiles import (
     TEXT_MODEL_CONSUMER_PROFILE_IDS,
     WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
     WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID,
-    WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
+    TEXT_MODEL_SOURCE_PROFILE_ID,
     runtime_candidate_source_profile_id,
     wordpress_ai_profile_supports_endpoint,
 )
 
 DEFAULT_RECOMMENDED_PROFILE_IDS = (
-    TEXT_AI_PROFILE_ID,
-    VISION_AI_PROFILE_ID,
+    TEXT_RUNTIME_PROFILE_ID,
+    VISION_RUNTIME_PROFILE_ID,
     "vision.default",
     LEGACY_IMAGE_GENERATION_PROFILE_ID,
     "embed.default",
@@ -703,7 +703,7 @@ class CatalogService:
 
         instances_by_id = {instance.instance_id: instance for instance in instances}
         profile_specs: dict[str, tuple[str, list[str]]] = {
-            TEXT_AI_PROFILE_ID: ("text", []),
+            TEXT_RUNTIME_PROFILE_ID: ("text", []),
             "vision.default": ("vision", ["default", "quality"]),
             LEGACY_IMAGE_GENERATION_PROFILE_ID: (
                 "image_generation",
@@ -748,7 +748,6 @@ class CatalogService:
                 WP_AI_EXECUTION_CAPABILITY_BY_KIND.get(execution_kind)
                 if spec and provider_capabilities else None
             )
-            include_vision = profile_id == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
             scored: list[tuple[int, int, str]] = []
             for instance in instances:
                 if spec and instance.instance_id not in hosted_instance_ids:
@@ -757,15 +756,21 @@ class CatalogService:
                 # Unlike text, embed.default also ranks the bare feature tag.
                 if execution_kind == "embedding" and "upstream_missing" in tags:
                     continue
-                if execution_kind not in tags and not (include_vision and "vision" in tags):
+                if execution_kind not in tags:
                     continue
                 if required_capability and required_capability not in provider_capabilities.get(
                     instance.provider_id, set(),
                 ):
                     continue
-                tier_rank = next(
-                    (rank for rank, tier in enumerate(ordered_tiers) if tier in tags), None,
-                )
+                if profile_id in {TEXT_MODEL_SOURCE_PROFILE_ID, VISION_RUNTIME_PROFILE_ID}:
+                    # Runtime policy no longer exposes economy/balanced/quality
+                    # tiers. Text and vision chains are ranked by catalog weight;
+                    # provider/model selection remains a Cloud concern.
+                    tier_rank = 0
+                else:
+                    tier_rank = next(
+                        (rank for rank, tier in enumerate(ordered_tiers) if tier in tags), None,
+                    )
                 if tier_rank is not None:
                     scored.append((tier_rank, -instance.weight, instance.instance_id))
 

@@ -37,8 +37,16 @@ from app.domain.routing.errors import (
     RoutingProfileNotFoundError,
 )
 from app.domain.routing.models import FROZEN_TEXT_ROUTES, RoutingCandidate, RoutingResolution
+from app.domain.hosted_model_defaults import (
+    LEGACY_IMAGE_GENERATION_PROFILE_ID,
+    TEXT_MODEL_SOURCE_PROFILE_ID,
+    TEXT_RUNTIME_PROFILE_ID,
+    VISION_RUNTIME_PROFILE_ID,
+    WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
+)
 from app.domain.wordpress_ai_connector.routing_profiles import (
     TEXT_MODEL_PROFILE_IDS,
+    WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID,
     profile_uses_text_pricing,
 )
 
@@ -122,6 +130,19 @@ class RoutingService:
         execution_kind: str,
         proposed_allowlist: ProviderModelAllowlist | None = None,
     ) -> RoutingResolution:
+        active_profile_ids = {
+            TEXT_MODEL_SOURCE_PROFILE_ID,
+            TEXT_RUNTIME_PROFILE_ID,
+            VISION_RUNTIME_PROFILE_ID,
+            WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
+            WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID,
+            LEGACY_IMAGE_GENERATION_PROFILE_ID,
+            "vision.default",
+            "embed.default",
+        }
+        if profile_id not in active_profile_ids:
+            raise RoutingProfileNotFoundError(profile_id)
+
         with get_session(self.database_url) as session:
             repository = CatalogRepository(session)
             profile = repository.get_routing_profile(profile_id)

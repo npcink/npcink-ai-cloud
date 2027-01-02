@@ -27,7 +27,7 @@ from app.core.models import (
 )
 from app.domain.catalog.pricing import CNY_TEXT_PRICE_UNIT, TEXT_PRICE_CNY
 from app.domain.hosted_model_defaults import (
-    WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
+    TEXT_MODEL_SOURCE_PROFILE_ID,
 )
 from app.domain.routing.errors import RoutingNoCandidatesError
 from app.domain.runtime.errors import (
@@ -570,7 +570,7 @@ def test_image_prompt_unsafe_candidate_is_unavailable_without_dispatch(
                 harness.database_url, primary, connection_id=primary.provider_id,
             )
         with get_session(harness.database_url) as session:
-            shared = session.get_one(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
+            shared = session.get_one(RoutingBinding, TEXT_MODEL_SOURCE_PROFILE_ID)
             shared.candidate_instance_ids = [primary.instance_id]
             if isinstance(case, str):
                 connection = session.get_one(ProviderConnection, primary.provider_id)

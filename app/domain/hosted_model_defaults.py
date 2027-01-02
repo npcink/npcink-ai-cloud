@@ -2,32 +2,22 @@ from __future__ import annotations
 
 DEFAULT_MODEL_TIMEOUT_MS = 30_000
 
-RETIRED_TEXT_PROFILES = frozenset({
-    "text.balanced", "text.economy", "text.quality", "text.free-gpt55",
-})
-TEXT_AI_PROFILE_ID = "text.ai"
-VISION_AI_PROFILE_ID = "vision.ai"
-# Catalog seed, not a live route. The old profile ID is still a client contract.
+TEXT_RUNTIME_PROFILE_ID = "cloud.text-runtime"
+VISION_RUNTIME_PROFILE_ID = "cloud.vision-runtime"
+TEXT_MODEL_SOURCE_PROFILE_ID = "cloud.text-model-source"
+
 CATALOG_IMAGE_GENERATION_MODEL_ID = "Tongyi-MAI/Z-Image-Turbo"
 LEGACY_IMAGE_GENERATION_PROFILE_ID = "grok-imagine-image-quality"
-
 WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID = "wp-ai.image-generation"
-WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID = "wp-ai.short-text"
-WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID = "wp-ai.editorial"
-WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID = "wp-ai.classification"
 
-# These profiles retain distinct execution contracts but use one candidate chain.
-TEXT_MODEL_CONSUMER_PROFILE_IDS = frozenset({
-    WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
-    WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID,
-    TEXT_AI_PROFILE_ID,
-    VISION_AI_PROFILE_ID,
-})
+# Only the text runtime consumes the text candidate source. Vision owns an
+# independent candidate chain and capability evidence.
+TEXT_MODEL_CONSUMER_PROFILE_IDS = frozenset({TEXT_RUNTIME_PROFILE_ID})
 
 
 def runtime_candidate_source_profile_id(profile_id: str) -> str:
     if profile_id in TEXT_MODEL_CONSUMER_PROFILE_IDS:
-        return WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+        return TEXT_MODEL_SOURCE_PROFILE_ID
     return profile_id
 
 

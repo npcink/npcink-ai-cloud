@@ -17,7 +17,7 @@ from app.core.secrets import (
     decrypt_service_setting_secret,
     encrypt_service_setting_secret,
 )
-from app.domain.hosted_model_defaults import VISION_AI_PROFILE_ID
+from app.domain.hosted_model_defaults import VISION_RUNTIME_PROFILE_ID
 from app.domain.portal_registration import (
     SERVICE_SETTING_PORTAL_REGISTRATION,
     normalize_registration_policy,
@@ -244,7 +244,7 @@ class ServiceSettingsAdminService:
         if enabled:
             try:
                 RoutingService(self.database_url).resolve(
-                    profile_id=VISION_AI_PROFILE_ID,
+                    profile_id=VISION_RUNTIME_PROFILE_ID,
                     execution_kind="vision",
                 )
             except RoutingError as error:

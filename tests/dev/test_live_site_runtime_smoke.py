@@ -165,7 +165,7 @@ def test_execute_resolve_smoke_writes_redacted_report(tmp_path) -> None:
             "response": {
                 "status": "ok",
                 "data": {
-                    "profile_id": "text.ai",
+                    "profile_id": "cloud.text-runtime",
                     "execution_kind": "text",
                     "policy": {"allow_fallback": False},
                     "selected_candidate": {"provider_id": "test"},

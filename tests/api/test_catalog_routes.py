@@ -150,7 +150,7 @@ def test_catalog_routes_return_seeded_models(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("profile", [
-    "text.ai", "text.economy", "text.balanced", "text.quality", "text.free-gpt55",
+    "cloud.text-runtime", "text.economy", "text.balanced", "text.quality", "text.free-gpt55",
 ])
 def test_catalog_routes_support_recommended_profile_filter(
     tmp_path: Path, profile: str,

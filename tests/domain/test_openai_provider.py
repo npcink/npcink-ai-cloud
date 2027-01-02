@@ -433,7 +433,7 @@ def test_responses_preserves_structured_output_and_token_limit(
     )
     result = adapter.execute(ProviderExecutionRequest(
         run_id="native-text", site_id="local", ability_name="rewrite",
-        profile_id="wp-ai.editorial", execution_kind="text", model_id="qwen3.5:9b",
+        profile_id="cloud.text-runtime", execution_kind="text", model_id="qwen3.5:9b",
         instance_id="local-qwen", endpoint_variant="responses", trace_id="native-text",
         input_payload={"messages": [{"role": "user", "content": "Rewrite clearly"}],
                        "params": {"max_tokens": 512, "response_format": response_format}},
@@ -893,7 +893,7 @@ def _build_request(
         run_id="run_http_provider_test",
         site_id="site_alpha",
         ability_name="npcink-abilities-toolkit/build-article-block-plan",
-        profile_id="text.ai",
+        profile_id="cloud.text-runtime",
         execution_kind=execution_kind,
         model_id=model_id,
         instance_id=f"{endpoint_variant}-instance",

@@ -8,7 +8,7 @@ def test_failure_evidence_is_bounded_and_excludes_provider_message_and_content()
     run = RunRecord(
         run_id="run-1",
         site_id="site-1",
-        profile_id="wp-ai.classification",
+        profile_id="cloud.text-runtime",
         ability_family="text",
         error_message="private content: additionalProperties is required",
         input_json={"private": "input"},

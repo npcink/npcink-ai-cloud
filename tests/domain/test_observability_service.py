@@ -70,7 +70,7 @@ def _seed_provider_health(
             )
         session.add(
             RoutingBinding(
-                profile_id="wp-ai.short-text",
+                profile_id="cloud.text-model-source",
                 candidate_instance_ids=routed_instance_ids,
                 selection_policy_json={"strategy": "ordered"},
                 revision="test",
@@ -89,7 +89,7 @@ def test_provider_readiness_scope_excludes_unrouted_degraded_instance(tmp_path: 
         # canonical Text model binding instead of counting them as extra routes.
         session.add(
             RoutingBinding(
-                profile_id="wp-ai.editorial",
+                profile_id="cloud.text-runtime",
                 candidate_instance_ids=["openai-optional"],
                 selection_policy_json={"strategy": "ordered"},
                 revision="retired-consumer-row",

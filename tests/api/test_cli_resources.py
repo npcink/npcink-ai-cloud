@@ -92,7 +92,7 @@ def test_configuration_not_dispatch(tmp_path: Path, capsys):
         assert text["text_price_cny"]["status"] == "ready"
         assert text["text_price_cny"]["rates"]["price_input"] is not None
         profiles = {r["profile_id"]: r for r in read("profiles")}
-        assert profiles["vision.ai"]["source_profile_id"] == "wp-ai.short-text"
+        assert profiles["cloud.vision-runtime"]["source_profile_id"] == "cloud.vision-runtime"
         embedding, rank = read("bindings")
         assert embedding["global_runtime"]["model_id"] == "deterministic-v1"
         assert embedding["native_contract"]["model_id"] == "Qwen/Qwen3-VL-Embedding-8B"

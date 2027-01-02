@@ -16,7 +16,7 @@ from app.api.runtime_route_support import runtime_service_for_request
 from app.core.logging import get_logger
 from app.core.security import PUBLIC_RUNTIME_MAX_BODY_BYTES, RequestAuthContext
 from app.domain.connector_runtime.contracts import CONNECTOR_RUNTIME_ABILITIES
-from app.domain.hosted_model_defaults import TEXT_AI_PROFILE_ID
+from app.domain.hosted_model_defaults import TEXT_RUNTIME_PROFILE_ID
 from app.domain.image_context_evidence.contracts import (
     IMAGE_CONTEXT_EVIDENCE_ABILITIES,
     IMAGE_CONTEXT_EVIDENCE_ABILITY_FAMILY,
@@ -438,7 +438,7 @@ def _resolve_runtime_fields(payload: RuntimePayload) -> _RuntimeFields:
         "automation",
         "mcp",
     }:
-        profile = TEXT_AI_PROFILE_ID
+        profile = TEXT_RUNTIME_PROFILE_ID
     return _RuntimeFields(payload.ability_family, kind, profile, payload.data_classification)
 
 

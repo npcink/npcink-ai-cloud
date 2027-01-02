@@ -90,7 +90,7 @@ def test_catalog_models_response_shape_is_stable(tmp_path: Path) -> None:
     }
 
     assert "text.balanced" not in payload["data"]["recommended_sets"]
-    assert set(payload["data"]["recommended_sets"]["text.ai"].keys()) == {
+    assert set(payload["data"]["recommended_sets"]["cloud.text-runtime"].keys()) == {
         "profile_id",
         "model_ids",
         "instance_ids",

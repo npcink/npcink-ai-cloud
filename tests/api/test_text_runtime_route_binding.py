@@ -26,7 +26,7 @@ from app.core.models import (
 )
 from app.core.secrets import encrypt_provider_connection_secret
 from app.domain.catalog.pricing import CNY_TEXT_PRICE_UNIT, TEXT_PRICE_CNY
-from app.domain.hosted_model_defaults import TEXT_AI_PROFILE_ID
+from app.domain.hosted_model_defaults import TEXT_RUNTIME_PROFILE_ID
 from app.domain.model_capabilities.evidence import text_dispatch_fingerprint
 from app.domain.routing.models import FROZEN_TEXT_ROUTES
 from app.domain.routing.service import RoutingService
@@ -38,8 +38,8 @@ from app.domain.runtime.service import RuntimeService
 from app.workers.runtime_queue import _build_runtime_service
 from tests.api.test_article_review_runtime import review_payload
 from tests.api.test_wordpress_ai_connector_runtime import (
-    WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID,
-    WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
+    TEXT_RUNTIME_PROFILE_ID,
+    TEXT_MODEL_SOURCE_PROFILE_ID,
     _build_client,
     _editorial_notes_payload,
     _execute,
@@ -126,7 +126,7 @@ def test_text_dispatch_requires_the_frozen_configured_route(
         row.secret_ciphertext = encrypt_provider_connection_secret(
             "mock-old", settings=services.settings,
         )
-        binding = session.get_one(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
+        binding = session.get_one(RoutingBinding, TEXT_MODEL_SOURCE_PROFILE_ID)
         binding.candidate_instance_ids = candidate_order
         profile = session.get_one(RoutingProfile, binding.profile_id)
         profile.default_policy_json = {
@@ -285,18 +285,18 @@ def test_text_dispatch_requires_the_frozen_configured_route(
 
 def _shared_text_request(use: str) -> tuple[dict, str, str]:
     if use == "short":
-        return _payload(), WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID, "Fixture answer"
+        return _payload(), TEXT_RUNTIME_PROFILE_ID, "Fixture answer"
     if use == "classification":
         return (
             _editorial_notes_payload(),
-            WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID,
+            TEXT_RUNTIME_PROFILE_ID,
             '{"suggestions":[]}',
         )
     if use == "review":
         payload = review_payload()
         return payload, payload["profile_id"], json.dumps({"findings": [finding()]})
     payload = {
-        "site_id": "site_alpha", "ability_family": "text", "profile_id": TEXT_AI_PROFILE_ID,
+        "site_id": "site_alpha", "ability_family": "text", "profile_id": TEXT_RUNTIME_PROFILE_ID,
         "execution_kind": "text", "retry_max": 0, "policy": {"allow_fallback": False},
     }
     if use == "smart-ask":
@@ -336,7 +336,7 @@ def test_retired_balanced_cannot_use_stale_binding_or_shared_route(
     send = _resolve if mode == "resolve" else _execute
     response = send(client, payload, idempotency_key="retired-balanced")
     assert response.status_code == 400, response.text
-    assert response.json()["error_code"] == "routing.no_candidates"
+    assert response.json()["error_code"] == "routing.profile_not_found"
     assert not provider.requests
     with get_session(url) as session:
         for table in (RunRecord, ProviderBudgetClaim, ProviderCallRecord, UsageMeterEvent,
@@ -438,7 +438,7 @@ def test_native_text_static_preflight_before_commercial_acceptance(
         connection.secret_ciphertext = encrypt_provider_connection_secret(
             "fixture", settings=services.settings,
         )
-        binding = session.get_one(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
+        binding = session.get_one(RoutingBinding, TEXT_MODEL_SOURCE_PROFILE_ID)
         has_backup = case in {"unpriced-backup", "bad-backup"}
         binding.candidate_instance_ids = [PRIMARY, BACKUP] if has_backup else [PRIMARY]
         if has_backup:
@@ -713,7 +713,7 @@ def test_signed_smart_ask_responses_tool_history_settles_once(
             "fixture", settings=services.settings
         )
         session.get_one(
-            RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+            RoutingBinding, TEXT_MODEL_SOURCE_PROFILE_ID
         ).candidate_instance_ids = [PRIMARY]
         seed_text_pricing(session, [PRIMARY])
         session.commit()
@@ -800,7 +800,7 @@ def test_required_image_translation_needs_live_text_evidence(tmp_path: Path, mod
     url, client, provider = _build_client(tmp_path, price_text=True)
     _price_image(url, client, price=0.125, budget=False)
     with get_session(url) as session:
-        binding = session.get_one(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
+        binding = session.get_one(RoutingBinding, TEXT_MODEL_SOURCE_PROFILE_ID)
         binding.candidate_instance_ids = [PRIMARY]
         session.commit()
 
