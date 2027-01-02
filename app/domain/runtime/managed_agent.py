@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from app.adapters.providers.zhipu_managed import ManagedAgentClient, ZhipuReplay
+from app.adapters.providers.zhipu_managed import READER_CALL_LIMIT, ManagedAgentClient, ZhipuReplay
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.config import Settings
 from app.core.db import begin_sqlite_write, get_session
@@ -90,9 +90,59 @@ class RecentResult(Strict):
     posts: list[PostChecks] = Field(max_length=5)
 
 
+class Recent(Strict):
+    limit: int = Field(ge=1, le=5)
+
+
+class Window(Recent):
+    order: Literal["ASC", "DESC"]
+    membership: bool
+    date_after: str | None = None
+    date_before: str | None = None
+
+    @model_validator(mode="after")
+    def bounds(self) -> Window:
+        for key in ("date_after", "date_before"):
+            if key in self.model_fields_set:
+                day = getattr(self, key)
+                if not day or datetime.strptime(day, "%Y-%m-%d").date().isoformat() != day:
+                    raise ValueError("Invalid calendar day")
+        if self.date_after and self.date_before and self.date_after > self.date_before:
+            raise ValueError("Reversed dates")
+        return self
+
+
+Labels = Annotated[list[Annotated[str, Field(min_length=1, max_length=240)]], Field(max_length=30)]
+
+
+class ListedPost(PostChecks):
+    published: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$")
+    category_names: Labels | None = None
+    tags: Labels | None = None
+
+
+class WindowResult(Strict):
+    window: list[ListedPost] = Field(max_length=5)
+    total: int = Field(ge=0, le=2**53 - 1)
+
+
+class Directory(Strict):
+    taxonomy: Literal["category", "post_tag"]
+
+
+class Term(Strict):
+    name: str = Field(min_length=1, max_length=200)
+    count: int = Field(ge=0, le=2**53 - 1)
+
+
+class DirectoryResult(Directory):
+    total: int = Field(ge=0, le=2**53 - 1)
+    terms: list[Term] = Field(max_length=10)
+
+
 class Result(Strict):
     id: EventID
-    data: SearchResult | ReadResult | RecentResult
+    data: SearchResult | ReadResult | RecentResult | DirectoryResult | WindowResult
     search_run_id: str | None = Field(default=None, max_length=191)
 
 
@@ -100,7 +150,7 @@ class Step(Strict):
     task_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     actor: str = Field(pattern=r"^[0-9a-f]{64}$")
     action: Literal["start", "poll", "submit", "delivered"]
-    reader: Literal["markdown.v1", "markdown.v2"] | None = None
+    reader: Literal["markdown.v1", "markdown.v2", "markdown.v3"] | None = None
     answer_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     task: str | None = Field(default=None, min_length=1, max_length=1000)
     results: list[Result] | None = Field(default=None, min_length=1, max_length=3)
@@ -132,19 +182,16 @@ class ReadPage(Read):
     offset: int = Field(ge=0, le=16000)
 
 
-class Recent(Strict):
-    limit: int = Field(ge=1, le=5)
-
-
 class Call(Strict):
     id: EventID
-    name: Literal["search_articles", "get_article", "list_recent_posts"]
-    input: Search | ReadPage | Read | Recent
+    name: Literal[
+        "search_articles", "get_article", "list_recent_posts", "list_taxonomy_terms", "list_posts"
+    ]
+    input: Search | ReadPage | Read | Recent | Directory | Window
 
 
-CALLS: TypeAdapter[list[Call]] = TypeAdapter(
-    Annotated[list[Call], Field(min_length=1, max_length=3)]
-)
+PendingCalls = Annotated[list[Call], Field(min_length=1, max_length=3)]
+CALLS: TypeAdapter[list[Call]] = TypeAdapter(PendingCalls)
 
 
 def _digest(value: object) -> str:
@@ -156,18 +203,39 @@ def _reject(status: int = 409) -> RuntimeErrorBase:
 
 
 def _pending(
-    state: dict[str, Any], raw: object, *, recent: bool = False, reader: bool = False
+    state: dict[str, Any],
+    raw: object,
+    *,
+    terms: bool = False,
+    recent: bool = False,
+    reader: bool = False,
 ) -> list[dict[str, Any]]:
     calls = CALLS.validate_python(raw, strict=True)
     seen = set(state["seen"])
+    if terms and (len(calls) != 1 or len(seen) >= READER_CALL_LIMIT):
+        raise ValueError("Reader call limit")
     for call in calls:
         if call.id in seen:
             raise ValueError("Repeated event")
         seen.add(call.id)
         if "recent_count" in state:
             raise ValueError("Recent list already submitted")
-        if call.name == "list_recent_posts" and isinstance(call.input, Recent):
-            if not recent or state["queries"] or state["seen"] or len(calls) != 1:
+        directories = state.get("directories", {})
+        windows = state.get("windows", [])
+        if call.name == "list_posts" and isinstance(call.input, Window):
+            args = call.input.model_dump(exclude_none=True)
+            if (
+                not terms
+                or len(calls) != 1
+                or len(windows) >= 2
+                or any(w["args"] == args for w in windows)
+            ):
+                raise ValueError("Invalid list scope")
+        elif call.name == "list_taxonomy_terms" and isinstance(call.input, Directory):
+            if not terms or len(calls) != 1 or call.input.taxonomy in directories:
+                raise ValueError("Invalid directory scope")
+        elif call.name == "list_recent_posts" and type(call.input) is Recent:
+            if terms or not recent or state["queries"] or state["seen"] or len(calls) != 1:
                 raise ValueError("Invalid recent list scope")
         elif call.name == "search_articles" and isinstance(call.input, Search):
             if state["queries"]:
@@ -192,7 +260,7 @@ def _pending(
             state["read"] = True
         else:
             raise ValueError("Invalid arguments")
-    return [c.model_dump() for c in calls]
+    return [c.model_dump(exclude_none=True) for c in calls]
 
 
 def _search_fingerprint(settings: Settings, site: str, query: str) -> str:
@@ -330,6 +398,52 @@ def _validate_results(
             raise _reject()
         if call["name"] == "search_articles" and isinstance(result.data, SearchResult):
             state["hits"].extend(m.id for m in result.data.matches)
+        elif call["name"] == "list_posts" and isinstance(result.data, WindowResult):
+            args = call["input"]
+            rows = result.data.window
+            dates = [p.published for p in rows]
+            if (
+                len(rows) != min(args["limit"], result.data.total)
+                or len({p.id for p in rows}) != len(rows)
+                or dates != sorted(dates, reverse=args["order"] == "DESC")
+            ):
+                raise _reject()
+            for row in rows:
+                try:
+                    day = datetime.strptime(row.published, "%Y-%m-%d %H:%M:%S").date().isoformat()
+                except ValueError as exc:
+                    raise _reject() from exc
+                if (
+                    not args.get("date_after", "0001-01-01")
+                    <= day
+                    <= args.get("date_before", "9999-12-31")
+                ):
+                    raise _reject()
+                if args["membership"]:
+                    if (
+                        row.category_names is None
+                        or row.tags is None
+                        or (
+                            isinstance(row.categories, bool)
+                            and row.categories != bool(row.category_names)
+                        )
+                    ):
+                        raise _reject()
+                elif row.category_names is not None or row.tags is not None:
+                    raise _reject()
+            state.setdefault("windows", []).append(
+                dict(args=args, n=len(rows), total=result.data.total)
+            )
+        elif call["name"] == "list_taxonomy_terms" and isinstance(result.data, DirectoryResult):
+            data = result.data
+            counts = [term.count for term in data.terms]
+            if (
+                data.taxonomy != call["input"]["taxonomy"]
+                or len(counts) != min(10, data.total)
+                or counts != sorted(counts, reverse=True)
+            ):
+                raise _reject()
+            state.setdefault("directories", {})[data.taxonomy] = data.total
         elif call["name"] == "list_recent_posts" and isinstance(result.data, RecentResult):
             posts = result.data.posts
             if len(posts) > call["input"]["limit"] or len({p.id for p in posts}) != len(posts):
@@ -363,8 +477,35 @@ def _validate_results(
             raise _reject()
 
 
+def _catalog_only_history(state: dict[str, Any]) -> bool:
+    return len(state["seen"]) == len(state.get("directories", {})) + len(
+        state.get("windows", [])
+    ) and (
+        not state["queries"]
+        or bool(state["calls"] and state["calls"][0]["name"] == "search_articles")
+    )
+
+
 def _scoped_answer(state: dict[str, Any], answer: str) -> str:
     # Only signed tool receipts, never IDs inferred from the model's prose.
+    parts: list[str] = []
+    if state.get("directories"):
+        labels = {"category": "分类", "post_tag": "标签"}
+        parts.extend(
+            f"{labels[k]} {min(n, 10)}/{n} 项（按关联数降序）"
+            for k, n in state["directories"].items()
+        )
+    for w in state.get("windows", []):
+        args = w["args"]
+        order = "最早" if args["order"] == "ASC" else "最新"
+        dates = (
+            f"{args.get('date_after', '不限')} 至 {args.get('date_before', '不限')}"
+            if "date_after" in args or "date_before" in args
+            else ""
+        )
+        parts.append(f"{dates}{order} {w['n']}/{w['total']} 篇")
+    if parts and not state["queries"]:
+        return f"本次范围：{'、'.join(parts)}，未读取正文。\n\n{answer}"
     if "recent_count" in state:
         return f"本次范围：最近 {state['recent_count']} 篇公开文章的字段，未读取正文。\n\n{answer}"
     if not state["queries"]:
@@ -373,6 +514,7 @@ def _scoped_answer(state: dict[str, Any], answer: str) -> str:
         scope = f"检索返回 {len(state['hits'])} 个候选"
         if state.get("degraded"):
             scope += "（重排降级）"
+    scope = "；".join([*parts, scope])
     evidence = state.get("article_scope", [])
     scope += "；" + ("、".join(evidence) if evidence else "未取得正文")
     return f"本次范围：{scope}。不代表全站。\n\n{answer}"
@@ -411,10 +553,11 @@ def advance(
         raise _reject()
     scoped = grant is not None or formal
     reader = type(client) is ZhipuReplay and grant is None and client.reader
-    if step.reader == "markdown.v2" and not formal:
+    if step.reader in ("markdown.v2", "markdown.v3") and not formal:
         raise _reject()
     if step.reader and not (reader or (formal and settings.managed_binding is not None)):
         raise _reject()
+    terms = type(client) is ZhipuReplay and grant is None and client.terms
     recent = type(client) is ZhipuReplay and grant is None and client.recent_posts
     now = datetime.now(UTC)
     with get_session(settings.database_url) as db:
@@ -423,6 +566,8 @@ def advance(
 
         def binding() -> str:
             scope = client.session_scope
+            if terms:
+                scope = (*scope, "catalog.v3")
             if grant is not None:
                 scope = grant.check(db, settings, auth.site_id, scope)
             return _digest(scope)
@@ -439,6 +584,8 @@ def advance(
             if formal and step.reader:
                 reader = True
                 client.reader = True
+                terms = step.reader == "markdown.v3"
+                client.terms = terms
                 recent = step.reader == "markdown.v2"
                 client.recent_posts = recent
             admission = (
@@ -450,6 +597,7 @@ def advance(
                 owner=owner,
                 reader=reader,
                 recent=recent,
+                terms=terms,
                 binding=binding(),
                 status="running",
                 seen=[],
@@ -531,6 +679,8 @@ def advance(
             if formal and callable(resume):
                 reader = state.get("reader") is True
                 client.reader = reader
+                terms = state.get("terms") is True
+                client.terms = terms
                 recent = state.get("recent") is True
                 client.recent_posts = recent
                 resume(run, state)
@@ -566,6 +716,7 @@ def advance(
                 run.request_fingerprint != _digest(step.task)
                 or (formal and bool(step.reader) != reader)
                 or (formal and (step.reader == "markdown.v2") != recent)
+                or (formal and (step.reader == "markdown.v3") != terms)
             ):
                 raise _reject()
             # Never disclose pending calls or send data to a replacement provider.
@@ -608,6 +759,7 @@ def advance(
             if (
                 run.status == "running"
                 and state.get("seen")
+                and not (terms and _catalog_only_history(state))
                 and not (recent and "recent_count" in state and not state["queries"])
                 and not (run.policy_json or {}).get("managed_search")
             ):
@@ -636,10 +788,29 @@ def advance(
                 client.submit(
                     state["session"], [{"id": r["id"], "data": r["data"]} for r in results]
                 )
-                if scoped:
+                if scoped or terms:
                     for result in step.results or []:
                         if isinstance(result.data, SearchResult):
                             state["degraded"] = result.data.degraded
+                        elif (
+                            formal
+                            and terms
+                            and isinstance(result.data, (DirectoryResult, WindowResult))
+                        ):
+                            data = result.data
+                            known = (
+                                bool(data.terms) and len(data.terms) == data.total
+                                if isinstance(data, DirectoryResult)
+                                else bool(data.window)
+                                and all(
+                                    "unknown"
+                                    not in (p.manual_excerpt, p.featured_media, p.categories)
+                                    for p in data.window
+                                )
+                            )
+                            state["catalog_complete"] = (
+                                state.get("catalog_complete", True) and known
+                            )
                         elif formal and recent and isinstance(result.data, RecentResult):
                             state["complete_inputs"] = bool(result.data.posts) and all(
                                 "unknown" not in (p.manual_excerpt, p.featured_media, p.categories)
@@ -659,6 +830,13 @@ def advance(
                     state["complete_inputs"] = (
                         bool(state["hits"] and state["receipts"]) and complete
                     )
+                if formal and terms:
+                    # Catalog results cannot substitute for an unfulfilled search or partial read.
+                    state["complete_inputs"] = state.get("catalog_complete", True) and (
+                        bool(state["read"] and state.get("complete_inputs"))
+                        if state["queries"]
+                        else bool(state.get("catalog_complete"))
+                    )
                 state["seen"].extend(r.id for r in step.results or [])
                 state["receipts"].append(_digest(results))
                 state.update(status="running", calls=[])
@@ -667,7 +845,9 @@ def advance(
                 if event["status"] == "waiting":
                     state.update(
                         status="waiting",
-                        calls=_pending(state, event["calls"], recent=recent, reader=reader),
+                        calls=_pending(
+                            state, event["calls"], terms=terms, recent=recent, reader=reader
+                        ),
                     )
                     for call in state["calls"]:
                         if call["name"] == "search_articles":
@@ -737,6 +917,7 @@ def advance(
                     "code",
                     "reader",
                     "recent",
+                    "terms",
                     "complete_inputs",
                     "binding",
                     "receipt_required",
