@@ -68,6 +68,12 @@ def _loopback(app, request, sock):
         for z in (True, False)
     ]
     + [
+        ("markdown", True),
+        ("markdown-daily", True),
+        ("markdown-partial", True),
+        ("markdown-blank", True),
+        ("markdown-change", True),
+        ("markdown-revoke", True),
         ("signed_delivery", True),
         ("dispatch", True),
         ("dispatch_http", True),
@@ -82,6 +88,7 @@ def _loopback(app, request, sock):
     ],
 )
 def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, historical_vector_hits):
+    daily_reader = case in ("markdown-daily", "markdown-partial", "markdown-blank")
     unready = case == "dispatch_unready"
     lost_ack = case == "dispatch_lost_ack"
     direct = case == "dispatch_http"
@@ -111,7 +118,8 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
 
     harness = Path(roots[0]) / "tests/managed-agent-harness.php"
     url, settings, queue, client = _build_client(
-        tmp_path, settings_overrides={"environment": "development"} if dispatch else None
+        tmp_path,
+        settings_overrides={"environment": "development"} if dispatch or daily_reader else None,
     )
     seed_site_auth(
         url,
@@ -133,8 +141,43 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
                 3: dict(title="图片优化：格式选择", text="建议使用同一张原图对比 WebP 和 AVIF。"),
             }
         )
-    if zhipu:
-        if dispatch:
+    reader = case.startswith("markdown")
+    if reader:
+        if not os.getenv("WP_REPLAY_ROOT"):
+            pytest.skip("Requires trusted WordPress and AI sources")
+        import httpx
+
+        from app.adapters.providers.zhipu_managed import (
+            _READER,
+            _READER_SYSTEM,
+            _TOOLS,
+            ZhipuReplay,
+        )
+        from tests.api.test_zhipu_managed import ZhipuWire
+
+        offline = ZhipuWire()
+        if not daily_reader:
+            adapter = ZhipuReplay(
+                api_key="offline",
+                agent_id="agt_pilot",
+                environment_id="env_pilot",
+                approved_task=task,
+                transport=httpx.MockTransport(offline.handle),
+                reader=True,
+            )
+            client = configured(client, adapter)
+        articles[1]["html"] = (
+            "<h2>示例</h2><div hidden>PRIVATE<b>PRIVATE</b>PRIVATE</div><script>PRIVATE</script>"
+            '<p><a href="https://PRIVATE/">详情</a><img src="PRIVATE"></p>'
+            "<pre><code>start();</code></pre><p>https://PRIVATE/path?key=PRIVATE</p>"
+            '<p><a href="https://PRIVATE/">https:<span>//PRIVATE/path</span></a></p>'
+            "<table><tr><th>方案</th><th>数量</th></tr><tr><td>A</td><td>42</td></tr></table>"
+            "<p>" + "中文🙂 " * 620 + "</p><p>末段证据</p>"
+        )
+    if case == "markdown-blank":
+        articles[1]["html"] = "<p>&nbsp;</p>"
+    if zhipu and (not reader or daily_reader):
+        if dispatch or daily_reader:
             from contextlib import ExitStack
 
             import httpx
@@ -177,7 +220,7 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
                 adapter.grant, rehearsal_credits=5 if signed else 20, signed_delivery=signed
             )
             client = replay_client
-    else:
+    elif not zhipu:
         from tests.api import test_managed_agent as legacy
 
         qiniu = getattr(legacy, "qiniu", None)
@@ -185,6 +228,9 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
             pytest.fail("Qiniu cases require the original multi-provider fixture")
         offline = legacy.Offline()
         client = configured(client, qiniu(offline.handle))
+    if reader:
+        offline.reader = True
+        offline.snapshot["agent"].update(tools=[_TOOLS[0], _READER], system=_READER_SYSTEM)
     offline.target = 1
     if case != "empty":
         with get_session(url) as db:
@@ -213,7 +259,7 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
         monkeypatch.setattr(
             "app.domain.site_knowledge.service.build_vector_backend", lambda _: None
         )
-    elif dispatch:
+    elif dispatch or daily_reader:
         from types import SimpleNamespace
 
         from app.domain.site_knowledge.backends import VectorSearchHit
@@ -312,7 +358,12 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
                 response = caller.post(
                     paths[-1], headers=request["headers"], content=request["body"].encode()
                 )
-                assert response.status_code == 200, response.text
+                if case == "markdown-blank" and len(paths) == 6:
+                    page = json.loads(request["body"])["results"][0]["data"]["articles"][0]
+                    assert page["text"] == "\xa0" and page["next_offset"] == 0
+                    assert response.status_code == 409, response.text
+                else:
+                    assert response.status_code == 200, response.text
                 packet = response.json()
                 if lost_ack and json.loads(request["body"]).get("action") == "delivered":
                     # Server committed, but the signed caller did not receive confirmation.
@@ -341,6 +392,75 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
         if not dispatch or unready:
             assert step(action="start", task=task)["result"]["status"] == "running"
             search = step()
+        if reader:
+            assert search["reads"] == [] and search["result"]["status"] == "running"
+            offline.events[-2].update(
+                id="evt_read" if case == "markdown-partial" else "evt_first",
+                input={"ids": [1], "offset": 0},
+            )
+            offline.events[-1]["stop_reason"]["event_ids"] = [offline.events[-2]["id"]]
+            first = step()
+            if case == "markdown-blank":
+                assert "error" in first and first["reads"] == [1]
+                assert offline.posts == ["user.message", "user.custom_tool_result"]
+                with get_session(url) as db:
+                    assert not db.scalars(select(CreditLedgerEntry)).all()
+                php.stdin.close()
+                assert php.wait(timeout=5) == 0
+                return
+            assert first["reads"] == [1] and first.get("result", {}).get("status") == "running", (
+                first
+            )
+            payload = json.loads(offline.events[-3]["content"][0]["text"])
+            assert "未提供不等于" in payload["evidence_scope"]
+            page = payload["articles"][0]
+            assert page["links"] == 2 and page["images"] == 1 and page["truncated"]
+            assert page["next_offset"] == len(page["text"].encode()) > 2000
+            assert all(
+                token in page["text"]
+                for token in ("## 示例", "〔链接1〕详情", "〔图片1〕", "```", "start();")
+            ), page["text"][:130]
+            assert (
+                page["text"].count("网址已省略") == 2
+                and "PRIVATE" not in str(payload)
+                and "version" not in page
+                and "末段证据" not in page["text"]
+            )
+            assert "方案 | 数量" in page["text"] and "A | 42" in page["text"], page["text"][:140]
+            if case == "markdown-partial":
+                assert "正文节选" in step()["result"]["answer"]
+                with get_session(url) as db:
+                    assert not db.scalars(select(CreditLedgerEntry)).all()
+                php.stdin.close()
+                assert php.wait(timeout=5) == 0
+                return
+            offline.events[-2]["input"]["offset"] = page["next_offset"]
+            last = step()
+            if case in ("markdown", "markdown-daily"):
+                assert last["reads"] == [1, 1] and last["result"]["status"] == "running", last
+                tail = json.loads(offline.events[-3]["content"][0]["text"])["articles"][0]
+                assert tail["truncated"] and tail["next_offset"] == 0 and "末段证据" in tail["text"]
+                assert (page["text"] + tail["text"]).replace("\n", "").count("中文🙂") == 620
+                final = step()
+                assert "已读至末段" in final["result"]["answer"]
+                assert step() == final
+                if daily_reader:
+                    with get_session(url) as db:
+                        fee = db.scalars(select(CreditLedgerEntry)).one()
+                        assert (
+                            fee.source_type == "managed_agent_delivery"
+                            and fee.ai_credit_delta == -5
+                        )
+                        assert len(db.scalars(select(RunRecord)).all()) == 2
+                    assert offline.created == 1 and len(offline.posts) == 4
+            else:
+                assert "error" in last and last["reads"] == (
+                    [1, 1] if case == "markdown-change" else [1]
+                ), last
+                assert len(offline.posts) == 3
+            php.stdin.close()
+            assert php.wait(timeout=5) == 0
+            return
         if unready:
             assert search == {"error": "managed_agent_tool_unavailable", "reads": []}, search
             assert offline.posts == ["user.message"]
