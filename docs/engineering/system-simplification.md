@@ -61,6 +61,18 @@ Authority: self（简化流程与停止条件）；产品范围见 [Phase 1](pha
 
 **停止点。** 本轮移除 0 项、未新增接口或调度，现场内容写入、模型请求、索引重建均为 0。仅在真实任务出现重复读取、授权差异、错误误判或外部客户端兼容失败时重开对应项。CLI 只作开发对照；未验证普通客户连接正式 Cloud 后的端到端操作、CI、生产或人工验收。
 
+### C3 同行对照与重开依据（2027-01-02）
+
+本节补充上面的停止点。后续只在对应任务需要决策时查同行一手材料，写明它解决的问题、本站已有机制、不能照搬的部分和验收方法。以下是文档与源码对照，不代表在 119 安装或实测了这些产品。
+
+| 同一任务 | 同行做法 | Npcink 取舍与验证 |
+| --- | --- | --- |
+| 外部 AI 查最近三篇文章 | [WordPress MCP Adapter](https://github.com/WordPress/mcp-adapter) 将同一 Ability 经 HTTP 或 WP-CLI STDIO 提供，默认服务器按需发现、查详情、执行。 | 复用现有查询，不按客户端各写一个列表接口。对比相同授权范围下的 ID、顺序、截断和拒绝；P1 的 REST/CLI 对照不能替代 MCP 实测。 |
+| 站长只想让 AI 读，不让它发布 | [WordPress.com](https://wordpress.com/support/mcp/) 允许连接时选择只读，并按站点管理工具；[WooCommerce](https://woocommerce.com/document/woocommerce-rest-api/) 同时限制密钥范围和所属用户权限。 | 只借鉴明确展示授权范围、撤权后重新检查，不照搬默认开放写入或另建密钥系统。管理员应用程序密码不是只读凭据。验收要证明同一连接读获准、写被拒、撤权后旧会话也不能继续读。 |
+| 查文章时附带增量信息 | [Yoast SEO](https://developer.yoast.com/customization/apis/rest-api/) 能在原生对象响应提供 SEO 数据，也支持按 URL 查询。 | 同权限、已有且低成本的字段优先复用已有结果；不在公开 REST 响应附带内部证据，不因列表请求触发模型或索引。比较同一任务的对象查询、外发和计费次数。 |
+
+**分类查询重新打开的证据。** 在 Toolkit `1647de2` 的 `Taxonomy_Read_Methods::get_term()` 做离线 PHP 替身测试：ID 查询给出 `WP_Error`、ID 未命中给出 `null`、slug 查询给出 `false`，各调用一次，均返回 `npcink_abilities_toolkit_term_not_found`（404）。这证明回调会抹去显式错误，不能证明 119 数据库发生过故障。[Core get_term](https://developer.wordpress.org/reference/functions/get_term/) 可以返回错误或空值；[get_term_by 源码](https://developer.wordpress.org/reference/functions/get_term_by/#source) 在 slug 查询时将 `get_terms()` 的错误和空集合都转换为 `false`。因此仅调整外层判断不足以覆盖 slug。后续在 Toolkit 分别验证 ID 和 slug 的命中、确实未命中、查询失败及无权限，保留错误脱敏；不靠二次查询猜原因，不把不确定结果用于新建分类。此处未改变契约或运行代码。
+
 ## 第七轨道：六项开发工作的清理候选（2026-12-30，待审）
 
 **本节是候选快照，不是移除授权、已提交的移除归档或上线记录。** 2026-12-30 复核 GitHub Cloud `master`（`b94855ca`）与相关 PR；下列为当时的源码及评审记录，不代表部署、生产使用或人工验收。执行前重新核对合并版本、交付包及实际消费者。后续决策回填原专项记录，不恢复全仓轮扫。
