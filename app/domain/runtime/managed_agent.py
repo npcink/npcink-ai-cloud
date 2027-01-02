@@ -346,7 +346,7 @@ def _validate_results(
                     end = article.offset + len(article.text.encode())
                     if (
                         article.offset != call["input"]["offset"]
-                        or not article.text
+                        or not article.text.strip()
                         or article.truncated != bool(article.offset or article.next_offset)
                         or (
                             article.next_offset

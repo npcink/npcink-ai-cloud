@@ -71,6 +71,7 @@ def _loopback(app, request, sock):
         ("markdown", True),
         ("markdown-daily", True),
         ("markdown-partial", True),
+        ("markdown-blank", True),
         ("markdown-change", True),
         ("markdown-revoke", True),
         ("signed_delivery", True),
@@ -87,7 +88,7 @@ def _loopback(app, request, sock):
     ],
 )
 def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, historical_vector_hits):
-    daily_reader = case in ("markdown-daily", "markdown-partial")
+    daily_reader = case in ("markdown-daily", "markdown-partial", "markdown-blank")
     unready = case == "dispatch_unready"
     lost_ack = case == "dispatch_lost_ack"
     direct = case == "dispatch_http"
@@ -173,6 +174,8 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
             "<table><tr><th>方案</th><th>数量</th></tr><tr><td>A</td><td>42</td></tr></table>"
             "<p>" + "中文🙂 " * 620 + "</p><p>末段证据</p>"
         )
+    if case == "markdown-blank":
+        articles[1]["html"] = "<p>&nbsp;</p>"
     if zhipu and (not reader or daily_reader):
         if dispatch or daily_reader:
             from contextlib import ExitStack
@@ -355,7 +358,12 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
                 response = caller.post(
                     paths[-1], headers=request["headers"], content=request["body"].encode()
                 )
-                assert response.status_code == 200, response.text
+                if case == "markdown-blank" and len(paths) == 6:
+                    page = json.loads(request["body"])["results"][0]["data"]["articles"][0]
+                    assert page["text"] == "\xa0" and page["next_offset"] == 0
+                    assert response.status_code == 409, response.text
+                else:
+                    assert response.status_code == 200, response.text
                 packet = response.json()
                 if lost_ack and json.loads(request["body"]).get("action") == "delivered":
                     # Server committed, but the signed caller did not receive confirmation.
@@ -392,6 +400,14 @@ def test_shared_article_tool(tmp_path, case, zhipu, monkeypatch, request, histor
             )
             offline.events[-1]["stop_reason"]["event_ids"] = [offline.events[-2]["id"]]
             first = step()
+            if case == "markdown-blank":
+                assert "error" in first and first["reads"] == [1]
+                assert offline.posts == ["user.message", "user.custom_tool_result"]
+                with get_session(url) as db:
+                    assert not db.scalars(select(CreditLedgerEntry)).all()
+                php.stdin.close()
+                assert php.wait(timeout=5) == 0
+                return
             assert first["reads"] == [1] and first.get("result", {}).get("status") == "running", (
                 first
             )
