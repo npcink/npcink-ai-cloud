@@ -104,7 +104,7 @@ _TERMS = _tool(
     {"type": "string", "enum": ["category", "post_tag"]},
 )
 
-_POSTS = {
+_POSTS: dict = {
     "type": "custom",
     "name": "list_posts",
     "description": (

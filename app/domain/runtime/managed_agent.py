@@ -101,7 +101,7 @@ class Window(Recent):
     date_before: str | None = None
 
     @model_validator(mode="after")
-    def bounds(self):
+    def bounds(self) -> Window:
         for key in ("date_after", "date_before"):
             if key in self.model_fields_set:
                 day = getattr(self, key)
@@ -190,9 +190,8 @@ class Call(Strict):
     input: Search | ReadPage | Read | Recent | Directory | Window
 
 
-CALLS: TypeAdapter[list[Call]] = TypeAdapter(
-    Annotated[list[Call], Field(min_length=1, max_length=3)]
-)
+PendingCalls = Annotated[list[Call], Field(min_length=1, max_length=3)]
+CALLS: TypeAdapter[list[Call]] = TypeAdapter(PendingCalls)
 
 
 def _digest(value: object) -> str:
@@ -478,9 +477,18 @@ def _validate_results(
             raise _reject()
 
 
+def _catalog_only_history(state: dict[str, Any]) -> bool:
+    return len(state["seen"]) == len(state.get("directories", {})) + len(
+        state.get("windows", [])
+    ) and (
+        not state["queries"]
+        or bool(state["calls"] and state["calls"][0]["name"] == "search_articles")
+    )
+
+
 def _scoped_answer(state: dict[str, Any], answer: str) -> str:
     # Only signed tool receipts, never IDs inferred from the model's prose.
-    parts = []
+    parts: list[str] = []
     if state.get("directories"):
         labels = {"category": "分类", "post_tag": "标签"}
         parts.extend(
@@ -751,15 +759,7 @@ def advance(
             if (
                 run.status == "running"
                 and state.get("seen")
-                and not (
-                    terms
-                    and len(state["seen"])
-                    == len(state.get("directories", {})) + len(state.get("windows", []))
-                    and (
-                        not state["queries"]
-                        or (state["calls"] and state["calls"][0]["name"] == "search_articles")
-                    )
-                )
+                and not (terms and _catalog_only_history(state))
                 and not (recent and "recent_count" in state and not state["queries"])
                 and not (run.policy_json or {}).get("managed_search")
             ):
