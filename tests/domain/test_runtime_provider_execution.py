@@ -998,6 +998,14 @@ def test_cancel_before_retry_or_empty_chain(database_url: str, empty: bool) -> N
         assert provider.attempts == ([] if empty else [0])
 
 
+def test_error_evidence_uses_only_measured_latency() -> None:
+    candidate = Candidate("provider", "model", "instance")
+    error = ProviderExecutionError("provider.timeout", "timeout", usage_context={"latency_ms": 99})
+    assert ProviderCallEvidenceCommand.from_error(candidate, error).latency_ms == 0
+    error.latency_ms = 375
+    assert ProviderCallEvidenceCommand.from_error(candidate, error).latency_ms == 375
+
+
 def test_provider_evidence_command_is_frozen() -> None:
     command = ProviderCallEvidenceCommand(
         provider_id="provider",

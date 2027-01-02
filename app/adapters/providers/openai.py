@@ -593,7 +593,16 @@ class OpenAIProviderAdapter:
     def _execute_http(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
         endpoint_path, payload = self._build_http_request(request)
         started_at = time.monotonic()
+        try:
+            return self._execute_http_payload(request, endpoint_path, payload, started_at)
+        except ProviderExecutionError as error:
+            error.latency_ms = max(1, int((time.monotonic() - started_at) * 1000))
+            raise
 
+    def _execute_http_payload(
+        self, request: ProviderExecutionRequest, endpoint_path: str,
+        payload: dict[str, Any], started_at: float,
+    ) -> ProviderExecutionResult:
         try:
             with self._build_client(request.timeout_ms, request.endpoint_variant) as client:
                 response = self._post_provider_request(client, endpoint_path, payload)
