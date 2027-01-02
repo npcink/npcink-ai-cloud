@@ -127,7 +127,7 @@ function projection(profiles: typeof initialProfiles, receipt?: Record<string, u
       image_generation: [],
     },
     profiles,
-    read_only_profiles: [{ profile_id: 'text.ai', selection_mode: 'automatic', candidates: [primaryInstance, fallbackInstance] }],
+    read_only_profiles: [{ profile_id: 'cloud.text-runtime', selection_mode: 'automatic', candidates: [primaryInstance, fallbackInstance] }],
     boundary: {
       public_runtime_accepts_raw_model_instance: false,
       results_write_posture: 'suggestion_only',
@@ -151,10 +151,10 @@ async function installRuntimeProfilesHarness(page: Page, options: {
   const currentProjection = (receipt?: Record<string, unknown>) => {
     const result = projection(structuredClone(profiles), receipt);
     result.available_instances.text.push(...(options.additionalInstances || []));
-    const text = result.profiles.find((profile) => profile.profile_id === 'wp-ai.short-text');
+    const text = result.profiles.find((profile) => profile.profile_id === 'cloud.text-model-source');
     if (text) {
       for (const profile of result.profiles) {
-        if (['wp-ai.editorial', 'wp-ai.classification', 'vision.ai'].includes(profile.profile_id)) {
+        if (profile.profile_id === 'cloud.text-runtime') {
           profile.candidate_instance_ids = [...text.candidate_instance_ids];
         }
       }
@@ -268,27 +268,29 @@ function profileRow(page: Page, profileId: string) {
   return page.locator(`[data-profile-id="${profileId}"]`);
 }
 
-test('default model groups show only text and image generation on PC', async ({ page }, testInfo) => {
+test('default model groups show text, vision and image generation on PC', async ({ page }, testInfo) => {
   const evidence = observeAdminBrowserEvidence(page);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const writes = await installRuntimeProfilesHarness(page, {
     profiles: [
-      { ...initialProfiles[0], profile_id: 'wp-ai.short-text', tasks: ['text_generation'] },
+      { ...initialProfiles[0], profile_id: 'cloud.text-model-source', tasks: ['text_generation'] },
       { ...initialProfiles[0], profile_id: 'wp-ai.image-generation', execution_kind: 'image_generation', tasks: ['image_generation'], candidate_instance_ids: [] },
-      { ...initialProfiles[1], profile_id: 'wp-ai.classification' },
+      { ...initialProfiles[0], profile_id: 'cloud.vision-runtime', execution_kind: 'vision', tasks: ['alt_text_suggest'], candidate_instance_ids: [] },
+      { ...initialProfiles[1], profile_id: 'cloud.text-runtime' },
     ],
   });
   await page.goto('/admin/runtime-profiles');
   const table = page.locator('[data-ui="runtime-profile-table"]');
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-  await expect(table.getByRole('row')).toHaveCount(3);
-  await expect(profileRow(page, 'wp-ai.short-text')).toContainText(/Text model|文本模型/);
+  await expect(table.getByRole('row')).toHaveCount(4);
+  await expect(profileRow(page, 'cloud.vision-runtime')).toContainText(/Vision understanding|视觉理解/);
+  await expect(profileRow(page, 'cloud.text-model-source')).toContainText(/Text model|文本模型/);
   await expect(profileRow(page, 'wp-ai.image-generation')).toContainText(/Unconfigured|未配置/);
   const compatibility = table.getByRole('button', { name: /Show compatibility uses|展开兼容用途/ });
   await expect(compatibility).toContainText('· 1');
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('· 3');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('· 4');
   await expect(table.getByRole('columnheader')).toHaveCount(4);
-  await expect(profileRow(page, 'wp-ai.short-text')).toContainText(/Needs verification|待验证/);
+  await expect(profileRow(page, 'cloud.text-model-source')).toContainText(/Needs verification|待验证/);
   await expect(compatibility).toHaveAttribute('aria-expanded', 'false');
   const screenshotPaths = [];
   for (const width of [1440, 1056]) {
@@ -301,16 +303,16 @@ test('default model groups show only text and image generation on PC', async ({ 
   }
   await compatibility.focus();
   await page.keyboard.press('Enter');
-  await expect(profileRow(page, 'wp-ai.classification')).toBeVisible();
-  await expect(profileRow(page, 'wp-ai.classification')).toContainText(/Editorial notes|编辑建议/);
-  await expect(profileRow(page, 'wp-ai.classification')).toContainText(/readability, grammar and accessibility|可读性、语法和无障碍/);
-  const configure = profileRow(page, 'wp-ai.classification').getByRole('button', { name: /View usage|查看用途/ });
+  await expect(profileRow(page, 'cloud.text-runtime')).toBeVisible();
+  await expect(profileRow(page, 'cloud.text-runtime')).toContainText(/Text runtime|文本执行/);
+  await expect(profileRow(page, 'cloud.text-runtime')).toContainText(/summary, rewrite|摘要、改写/);
+  const configure = profileRow(page, 'cloud.text-runtime').getByRole('button', { name: /View usage|查看用途/ });
   await configure.click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(configure).toBeFocused();
   await page.reload();
-  await expect(profileRow(page, 'wp-ai.classification')).toHaveAttribute('data-selected', 'true');
+  await expect(profileRow(page, 'cloud.text-runtime')).toHaveAttribute('data-selected', 'true');
   expect(writes).toHaveLength(0);
   const networkFailures = evidence.networkFailures.filter((failure) => !(
     failure.startsWith('GET ') && failure.includes('_rsc=') && failure.endsWith(' - net::ERR_ABORTED')
@@ -336,7 +338,7 @@ function candidateRow(page: Page, instanceId: string) {
 test('verification belongs to each slot even when only the fallback is verified', async ({ page }) => {
   const writes = await installRuntimeProfilesHarness(page, {
     profiles: [
-      { ...initialProfiles[0], profile_id: 'wp-ai.short-text', candidate_instance_ids: ['text.primary', 'text.backup'] },
+      { ...initialProfiles[0], profile_id: 'cloud.text-model-source', candidate_instance_ids: ['text.primary', 'text.backup'] },
       { ...initialProfiles[0], profile_id: 'wp-ai.image-generation', execution_kind: 'image_generation', candidate_instance_ids: ['missing.image'] },
     ],
     decorateProjection(result) {
@@ -345,20 +347,19 @@ test('verification belongs to each slot even when only the fallback is verified'
     },
   });
   await page.goto('/admin/runtime-profiles');
-  const slots = profileRow(page, 'wp-ai.short-text').getByRole('cell');
+  const slots = profileRow(page, 'cloud.text-model-source').getByRole('cell');
   await expect(slots.nth(0)).toContainText(/Text · Verification failed|文本 · 验证失败/);
   await expect(slots.nth(1)).toContainText(/Text · Verified|文本 · 已验证/);
   await expect(profileRow(page, 'wp-ai.image-generation')).toContainText(/Image generation · Unknown|生图 · 未知/);
   expect(writes).toHaveLength(0);
 });
 
-test('text model is the single source for text and vision uses', async ({ page }, testInfo) => {
+test('text runtime follows its source while vision keeps its own slots', async ({ page }, testInfo) => {
   await page.addInitScript(() => localStorage.setItem('locale', 'en'));
   const profiles = [
-    { ...initialProfiles[0], profile_id: 'wp-ai.short-text', tasks: ['text_generation'], candidate_instance_ids: ['text.primary'] },
-    { ...initialProfiles[1], profile_id: 'wp-ai.editorial', tasks: [], candidate_instance_ids: ['text.primary'] },
-    { ...initialProfiles[1], profile_id: 'wp-ai.classification', candidate_instance_ids: ['text.primary'] },
-    { ...initialProfiles[0], profile_id: 'vision.ai', execution_kind: 'vision', tasks: ['alt_text_suggest'], candidate_instance_ids: ['text.primary'] },
+    { ...initialProfiles[0], profile_id: 'cloud.text-model-source', tasks: ['text_generation'], candidate_instance_ids: ['text.primary'] },
+    { ...initialProfiles[1], profile_id: 'cloud.text-runtime', tasks: ['smart_ask', 'content_summary', 'content_rewrite', 'article_review'], candidate_instance_ids: ['text.primary'] },
+    { ...initialProfiles[0], profile_id: 'cloud.vision-runtime', execution_kind: 'vision', tasks: ['alt_text_suggest'], candidate_instance_ids: ['text.primary'] },
     { ...initialProfiles[0], profile_id: 'wp-ai.image-generation', execution_kind: 'image_generation', tasks: ['image_generation'], candidate_instance_ids: ['image.primary'] },
   ];
   const writes = await installRuntimeProfilesHarness(page, {
@@ -375,8 +376,8 @@ test('text model is the single source for text and vision uses', async ({ page }
   await page.goto('/admin/runtime-profiles');
   await page.getByRole('button', { name: /Show compatibility uses|展开兼容用途/ }).click();
 
-  await expect(profileRow(page, 'wp-ai.short-text')).toContainText(/Text model|文本模型/);
-  for (const profileId of ['wp-ai.editorial', 'wp-ai.classification', 'vision.ai']) {
+  await expect(profileRow(page, 'cloud.text-model-source')).toContainText(/Text model|文本模型/);
+  for (const profileId of ['cloud.text-runtime']) {
     const row = profileRow(page, profileId);
     await expect(row).toContainText(/Uses the Text model|使用文本模型/);
     await expect(row.getByRole('button', { name: /View usage|查看用途/ })).toBeVisible();
@@ -384,45 +385,47 @@ test('text model is the single source for text and vision uses', async ({ page }
   await expect(profileRow(page, 'wp-ai.image-generation')).not.toContainText(/Uses the Text model|使用文本模型/);
   await expect(page.locator('[data-ui="runtime-profile-sharing"]')).toHaveCount(0);
 
-  await profileRow(page, 'wp-ai.editorial').getByRole('button', { name: /View usage|查看用途/ }).click();
+  await profileRow(page, 'cloud.text-runtime').getByRole('button', { name: /View usage|查看用途/ }).click();
   const inheritedDialog = page.getByRole('dialog', { name: /View usage|查看用途/ });
   await expect(inheritedDialog).toContainText(/Uses the Text model|使用文本模型/);
   await expect(inheritedDialog).toContainText('Text Provider · text-model-v1');
+  await expect(inheritedDialog).toContainText(/Smart Ask|智能提问/);
+  await expect(inheritedDialog).not.toContainText(/Unrecognized task|未识别任务/);
   await expect(inheritedDialog.locator('input[type="radio"]')).toHaveCount(0);
   await expect(inheritedDialog.locator('button.btn-secondary')).toBeVisible();
   await expect(inheritedDialog.getByRole('button', { name: /Save usage|保存用途/ })).toHaveCount(0);
   await expect(inheritedDialog.getByRole('button', { name: /Advanced settings|高级设置/ })).toHaveCount(0);
   await page.keyboard.press('Escape');
 
-  await profileRow(page, 'wp-ai.short-text').getByRole('button', { name: /Configure|配置/ }).click();
+  await profileRow(page, 'cloud.text-model-source').getByRole('button', { name: /Configure|配置/ }).click();
   const dialog = page.getByRole('dialog', { name: /Configure candidate chain|配置候选链/ });
   await expect(dialog.getByRole('checkbox', { name: /Share|共享/ })).toHaveCount(0);
   const verifyVision = dialog.getByRole('button', { name: 'Verify vision capability' });
-  await expect(verifyVision).toHaveCount(1);
+  await expect(verifyVision).toHaveCount(0);
   await expect(dialog.locator('[data-ui="capability-verification-notice"]')).toContainText('plain text and JSON only, not images');
   await expect(dialog.locator('[data-ui="capability-verification-notice"]')).toContainText('up to 2 live requests per model');
   await candidateRow(page, fallbackInstance.instance_id).getByRole('radio').last().check();
-  await expect(verifyVision).toHaveCount(2);
+  await expect(verifyVision).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('shared-slots-1440.png') });
   await dialog.getByRole('button', { name: /Save usage|保存用途/ }).click();
   await expect(dialog).toHaveCount(0);
   expect(writes).toHaveLength(1);
   expect(writes[0].body.profiles).toEqual([{
-    profile_id: 'wp-ai.short-text', candidate_instance_ids: ['text.primary', fallbackInstance.instance_id],
+    profile_id: 'cloud.text-model-source', candidate_instance_ids: ['text.primary', fallbackInstance.instance_id],
     allow_fallback: true, timeout_ms: 30000, max_retries: 1, note: '',
   }]);
-  await expect(profileRow(page, 'vision.ai')).toContainText(fallbackInstance.model_id);
+  await expect(profileRow(page, 'cloud.vision-runtime')).not.toContainText(fallbackInstance.model_id);
   await expect(profileRow(page, 'wp-ai.image-generation')).not.toContainText(fallbackInstance.model_id);
-  const editorialRow = profileRow(page, 'wp-ai.editorial');
-  await expect(editorialRow).toContainText(/Article review|文章检查/);
-  await expect(editorialRow).not.toContainText(/Smart Ask|智能提问/);
+  const runtimeRow = profileRow(page, 'cloud.text-runtime');
+  await expect(runtimeRow).toContainText(/Text runtime|文本执行/);
+  await expect(runtimeRow).toContainText(/Smart Ask|智能提问/);
 
-  await profileRow(page, 'wp-ai.short-text').getByRole('button', { name: /Configure|配置/ }).click();
+  await profileRow(page, 'cloud.text-model-source').getByRole('button', { name: /Configure|配置/ }).click();
   await dialog.getByRole('button', { name: /Clear candidate chain|清空候选链/i }).click();
   await dialog.getByRole('button', { name: /Save usage|保存用途/ }).click();
-  await expect(editorialRow).toContainText(/Unconfigured|未配置/);
-  await expect(editorialRow).toContainText(/Uses the Text model|使用文本模型/);
-  await expect(editorialRow.getByRole('button', { name: /View usage|查看用途/ })).toBeVisible();
+  await expect(runtimeRow).toContainText(/Unconfigured|未配置/);
+  await expect(runtimeRow).toContainText(/Uses the Text model|使用文本模型/);
+  await expect(runtimeRow.getByRole('button', { name: /View usage|查看用途/ })).toBeVisible();
   expect(writes).toHaveLength(2);
 });
 
@@ -536,10 +539,10 @@ test('unavailable media policy stays unknown and cannot overwrite saved settings
   await expect(policy.getByRole('button', { name: /^Retry$|^重试$/i })).toBeVisible();
 });
 
-test('malformed media policy recovers only through GET and the model link opens the text model workbench', async ({ page }) => {
+test('malformed media policy recovers only through GET and the model link opens the independent vision workbench', async ({ page }) => {
   await installRuntimeProfilesHarness(page, { profiles: [...initialProfiles, {
-    ...initialProfiles[0], profile_id: 'vision.ai', execution_kind: 'vision', label: 'Vision understanding',
-  }, { ...initialProfiles[0], profile_id: 'wp-ai.short-text', execution_kind: 'text' }] });
+    ...initialProfiles[0], profile_id: 'cloud.vision-runtime', execution_kind: 'vision', label: 'Vision understanding',
+  }, { ...initialProfiles[0], profile_id: 'cloud.text-model-source', execution_kind: 'text' }] });
   let invalid = true;
   const methods: string[] = [];
   await page.route('**/api/admin/service-settings**', async (route) => {
@@ -559,7 +562,7 @@ test('malformed media policy recovers only through GET and the model link opens 
   expect(methods).toEqual(['GET', 'GET']);
   await editor.getByRole('link', { name: /Configure and verify model|配置并验证模型/i }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
-  await expect(page.getByRole('dialog')).toContainText(/Text model|文本模型/i);
+  await expect(page.getByRole('dialog')).toContainText(/Vision understanding|视觉理解/i);
 });
 
 test('capability history comparison stays compact and preserves counts on PC', async ({ page }, testInfo) => {
@@ -716,7 +719,7 @@ test('enabled models missing from the latest upstream catalog remain visible for
     ...structuredClone(initialProfiles),
     {
       ...structuredClone(initialProfiles[0]),
-      profile_id: 'wp-ai.short-text',
+      profile_id: 'cloud.text-model-source',
       group_id: 'short_text',
       routing_intent: 'content.short_text',
       label: 'Text model',
@@ -729,7 +732,7 @@ test('enabled models missing from the latest upstream catalog remain visible for
       status: 'needs_candidates',
     },
   ];
-  visionProfiles.push({ ...visionProfiles[visionProfiles.length - 1], profile_id: 'vision.ai', execution_kind: 'vision' });
+  visionProfiles.push({ ...visionProfiles[visionProfiles.length - 1], profile_id: 'cloud.vision-runtime', execution_kind: 'vision', candidate_instance_ids: [configuredVisionCandidate.instance_id] });
   const visionProjection = projection(visionProfiles);
   visionProjection.available_instances.text.push(configuredVisionCandidate);
   await page.route('**/api/admin/service-settings**', async (route) => {
@@ -804,7 +807,7 @@ test('enabled models missing from the latest upstream catalog remain visible for
       const payloadProfiles = body.profiles as Array<Record<string, unknown>>;
       const savedProfiles = visionProfiles.map((profile) => ({
         ...profile,
-        ...(payloadProfiles.find((item) => item.profile_id === (profile.profile_id === 'vision.ai' ? 'wp-ai.short-text' : profile.profile_id)) || {}),
+        ...(payloadProfiles.find((item) => item.profile_id === profile.profile_id) || {}),
         profile_id: profile.profile_id,
         revision: 'runtime-profiles-auto-verified',
         status: 'configured',
@@ -823,7 +826,7 @@ test('enabled models missing from the latest upstream catalog remain visible for
         },
       });
       saved = savedProjection;
-      const vision = saved.profiles.find(item => item.profile_id === 'vision.ai')!;
+      const vision = saved.profiles.find(item => item.profile_id === 'cloud.vision-runtime')!;
       Object.assign(vision, { configured_candidate_instance_ids: vision.candidate_instance_ids, candidate_instance_ids: [],
         blocked_candidates: [{ instance_id: configuredVisionCandidate.instance_id, reason: 'capability_unverified' }] });
       await route.fulfill({
@@ -851,7 +854,7 @@ test('enabled models missing from the latest upstream catalog remain visible for
       }
       const instance = saved!.available_instances.text.find(item => item.instance_id === body.instance_id)!;
       Object.assign(instance.capability_evidence, { vision: evidence });
-      Object.assign(saved!.profiles.find(item => item.profile_id === 'vision.ai')!, { candidate_instance_ids: [body.instance_id], blocked_candidates: [] });
+      Object.assign(saved!.profiles.find(item => item.profile_id === 'cloud.vision-runtime')!, { candidate_instance_ids: [body.instance_id], blocked_candidates: [] });
       await route.fulfill({ json: envelope(evidence) });
       return;
     }
@@ -897,7 +900,7 @@ test('enabled models missing from the latest upstream catalog remain visible for
   });
   await page.goto('/admin/runtime-profiles');
 
-  await profileRow(page, 'wp-ai.short-text').getByRole('button', { name: /^Configure$|^配置$/i }).click();
+  await profileRow(page, 'cloud.text-model-source').getByRole('button', { name: /^Configure$|^配置$/i }).click();
   const dialog = page.getByRole('dialog', { name: /Configure candidate chain|配置候选链/i });
   const candidate = candidateRow(page, configuredVisionCandidate.instance_id);
   const retained = dialog.locator('[data-ui="runtime-profile-other-candidates"]');
@@ -949,7 +952,7 @@ test('enabled models missing from the latest upstream catalog remain visible for
   await reopenedDialog.getByRole('button', { name: /Save usage|保存用途/i }).click();
   await expect.poll(() => probeAttempts).toBe(2);
   await expect.poll(() => writes.length).toBe(1);
-  expect((writes[0].profiles as Array<Record<string, unknown>>).find((profile) => profile.profile_id === 'wp-ai.short-text')).toMatchObject({
+  expect((writes[0].profiles as Array<Record<string, unknown>>).find((profile) => profile.profile_id === 'cloud.text-model-source')).toMatchObject({
     candidate_instance_ids: [configuredVisionCandidate.instance_id],
   });
   await expect(reopenedDialog).toHaveCount(0);
@@ -965,7 +968,6 @@ test('enabled models missing from the latest upstream catalog remain visible for
   await expect(verifyVision).toBeEnabled();
   await verifyVision.click();
   await expect(probeAlert).toContainText('provider.budget_exceeded');
-  await expect(candidate).toContainText(/Text verified|文本已验证/);
   await expect(candidate).toContainText(/Vision verification failed|视觉验证失败/);
   await page.screenshot({ path: testInfo.outputPath('vision-budget-1056.png') });
   await verifyVision.click();

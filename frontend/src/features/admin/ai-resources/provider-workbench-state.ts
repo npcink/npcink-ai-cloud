@@ -108,7 +108,7 @@ export function newProviderForm(preset: ProviderModelPreset): ProviderConnection
     sourceRole: 'execution_source',
     capabilityIds: image ? 'text_generation, embedding, image_generation'
       : embedding ? 'text_generation, embedding' : 'text_generation',
-    runtimeProfileIds: embedding ? 'text.ai, embed.default' : 'text.ai',
+    runtimeProfileIds: embedding ? 'cloud.text-runtime, embed.default' : 'cloud.text-runtime',
     modelIds: '',
     modelMetadataOverrides: {},
     imageResponseFormat: '',

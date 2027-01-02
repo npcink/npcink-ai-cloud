@@ -1455,10 +1455,10 @@ function AiResourcesContent() {
   ).includes('image_generation');
   const modelUsages = savedProviderConnection?.model_usage_references || [];
   const usageLabelKeys: Record<string, string> = {
-      'wp-ai.short-text': 'profile_default_text', 'wp-ai.editorial': 'profile_editorial',
-      'wp-ai.classification': 'profile_classification', 'vision.ai': 'profile_vision_understanding',
+      'cloud.text-model-source': 'profile_default_text',
+      'cloud.vision-runtime': 'profile_vision_understanding',
       'wp-ai.image-generation': 'profile_image_generation', 'wp-ai.image-editing': 'profile_image_editing',
-      'text.ai': 'automatic_title',
+      'cloud.text-runtime': 'profile_text_runtime',
   };
   const usageName = (profileId: string) => usageLabelKeys[profileId]
     ? t('admin.runtime_profiles.' + usageLabelKeys[profileId]) : aiText('model_internal_route', 'Internal runtime route');
@@ -1850,7 +1850,7 @@ function AiResourcesContent() {
                     </label>
                     <label className="grid gap-2 text-sm font-medium text-slate-700 dark:text-slate-200">
                       {aiText('field_profiles', 'Runtime configurations')}
-                      <input className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white" value={providerConnectionForm.runtimeProfileIds} onChange={(event) => updateProviderConnectionForm({ runtimeProfileIds: event.target.value })} placeholder="text.ai" />
+                      <input className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white" value={providerConnectionForm.runtimeProfileIds} onChange={(event) => updateProviderConnectionForm({ runtimeProfileIds: event.target.value })} placeholder="cloud.text-runtime" />
                     </label>
                     <p className="text-xs leading-5 text-slate-500 dark:text-slate-400 md:col-span-2">{aiText('advanced_settings_desc', 'These values are kept for runtime metadata and diagnostics. They do not edit prompts, router rules, abilities, or WordPress writes.')}</p>
                   </div>

@@ -30,9 +30,9 @@ const MAX_VISIBLE_CANDIDATES = 80;
 const SUPPORTED_EXECUTION_KINDS = new Set(['text', 'vision', 'image_generation']);
 const SUPERSEDED_CONNECTOR_CONTRACT_FIELD = ['connector', 'contract', 'version'].join('_');
 const MEDIA_RECOGNITION_PROFILE_UNAVAILABLE_ERROR = 'service_settings.media_recognition_profile_unavailable';
-const DEFAULT_TEXT_PROFILE_ID = 'wp-ai.short-text';
-const TEXT_MODEL_USE_PROFILE_IDS = new Set([DEFAULT_TEXT_PROFILE_ID, 'wp-ai.editorial', 'wp-ai.classification', 'text.ai', 'vision.ai']);
-const DEFAULT_MODEL_PROFILE_IDS = [DEFAULT_TEXT_PROFILE_ID, 'wp-ai.image-generation'];
+const DEFAULT_TEXT_PROFILE_ID = 'cloud.text-model-source';
+const TEXT_MODEL_USE_PROFILE_IDS = new Set([DEFAULT_TEXT_PROFILE_ID, 'cloud.text-runtime']);
+const DEFAULT_MODEL_PROFILE_IDS = [DEFAULT_TEXT_PROFILE_ID, 'cloud.vision-runtime', 'wp-ai.image-generation'];
 
 type CapabilityEvidence = {
   state: string;
@@ -130,7 +130,7 @@ type RuntimeProfilesData = {
   profiles: RuntimeProfile[];
   unavailable_models: ModelDiagnostic[];
   read_only_profiles: Array<{
-    profile_id: 'text.ai';
+    profile_id: 'cloud.text-runtime';
     selection_mode: 'automatic';
     candidates: Array<{
       instance_id: string;
@@ -407,11 +407,8 @@ function normalizeRuntimeProfilesData(value: unknown): RuntimeProfilesData {
   const textModel = profiles.find((profile) => profile.profile_id === DEFAULT_TEXT_PROFILE_ID);
   for (const profile of profiles.filter(isTextModelUseDetail)) {
     if (!textModel) continue;
-    // Shared slots, independent vision eligibility. Never accept extra or reordered instances.
     const effective = profile.effective_candidate_instance_ids;
-    const expected = profile.profile_id === 'vision.ai'
-      ? textModel.effective_candidate_instance_ids.filter((id) => effective.includes(id))
-      : textModel.effective_candidate_instance_ids;
+    const expected = textModel.effective_candidate_instance_ids;
     if (profile.candidate_instance_ids.join('\0') !== textModel.candidate_instance_ids.join('\0')
       || effective.join('\0') !== expected.join('\0')) {
       throw new TypeError('Text model usage does not match the configured text model.');
@@ -446,11 +443,11 @@ function normalizeReadOnlyProfiles(value: unknown): RuntimeProfilesData['read_on
   if (value === undefined) return [];
   if (!Array.isArray(value)) throw new TypeError('Read-only runtime profiles must be an array.');
   return value.map((raw) => {
-    if (!raw || raw.profile_id !== 'text.ai' || raw.selection_mode !== 'automatic' || !Array.isArray(raw.candidates)) {
-      throw new TypeError('Read-only runtime profile must describe the automatic text.ai route.');
+    if (!raw || raw.profile_id !== 'cloud.text-runtime' || raw.selection_mode !== 'automatic' || !Array.isArray(raw.candidates)) {
+      throw new TypeError('Read-only runtime profile must describe the automatic cloud.text-runtime route.');
     }
     return {
-      profile_id: 'text.ai',
+      profile_id: 'cloud.text-runtime',
       selection_mode: 'automatic',
       candidates: raw.candidates.map((candidate: Record<string, unknown> | null) => {
         if (!candidate || !candidate.instance_id || !candidate.provider_id || !candidate.model_id) {
@@ -607,10 +604,9 @@ function instanceTone(instance: RuntimeInstance, probe = ''): 'success' | 'warni
 
 function profileLabelKey(profile: RuntimeProfile): string {
   const keys: Record<string, string> = {
-    'wp-ai.short-text': 'profile_default_text',
-    'wp-ai.editorial': 'profile_editorial',
-    'wp-ai.classification': 'profile_classification',
-    'vision.ai': 'profile_vision_understanding',
+    'cloud.text-model-source': 'profile_default_text',
+    'cloud.text-runtime': 'profile_text_runtime',
+    'cloud.vision-runtime': 'profile_vision_understanding',
     'wp-ai.image-generation': 'profile_default_image',
     'wp-ai.image-editing': 'profile_image_editing',
   };
@@ -635,7 +631,7 @@ function isTechnicalProfile(profile: RuntimeProfile): boolean {
 }
 
 function requiredProbe(profile: RuntimeProfile): string {
-  if (profile.profile_id === 'vision.ai') return 'vision';
+  if (profile.profile_id === 'cloud.vision-runtime') return 'vision';
   if (isTextModelUse(profile)) return 'text';
   return ['vision', 'image_generation'].includes(profile.execution_kind) ? profile.execution_kind : '';
 }
@@ -875,7 +871,7 @@ export default function RuntimeProfilesPage() {
   const pausedCount = drafts.length - activeProfiles.length;
   const attentionCount = activeProfiles.filter((profile) => profile.candidate_instance_ids.length > 0 && profileTone(profile, instancesById) === 'error').length;
   const showFallbackColumn = visibleProfiles.some((profile) => profile.candidate_instance_ids.length > 1);
-  const mediaRecognitionProfile = data?.profiles.find((profile) => profile.profile_id === 'vision.ai') || null;
+  const mediaRecognitionProfile = data?.profiles.find((profile) => profile.profile_id === 'cloud.vision-runtime') || null;
   const mediaRecognitionPrimary = mediaRecognitionProfile
     ? instancesById.get(mediaRecognitionProfile.effective_candidate_instance_ids[0] || '')
     : undefined;
@@ -895,7 +891,7 @@ export default function RuntimeProfilesPage() {
       : mediaRecognitionForm.window_start === mediaRecognitionForm.window_end ? (mediaEditingField === 'window_start' ? 'window_start' : 'window_end')
       : !Number.isInteger(mediaRecognitionDailyLimit) || mediaRecognitionDailyLimit < 1 || mediaRecognitionDailyLimit > 10000 ? 'daily_limit' : '';
   const mediaRecognitionValidationError = mediaRecognitionForm.enabled && !mediaRecognitionModelReady
-    ? copy('media_recognition_profile_required', 'Verify vision in Text model before enabling background recognition.')
+    ? copy('media_recognition_profile_required', 'Verify models in Vision understanding before enabling background recognition.')
     : !clockPattern.test(mediaRecognitionForm.window_start)
       ? copy('media_recognition_start_required', 'Enter a start time in HH:mm format.')
       : !clockPattern.test(mediaRecognitionForm.window_end)
@@ -1274,7 +1270,7 @@ export default function RuntimeProfilesPage() {
       setMediaRecognitionErrorCode(errorCode);
       setMediaRecognitionError(
         errorCode === MEDIA_RECOGNITION_PROFILE_UNAVAILABLE_ERROR
-          ? copy('media_recognition_profile_unavailable_error', 'Background recognition requires vision verification. Check the selected models in Text model.')
+          ? copy('media_recognition_profile_unavailable_error', 'Background recognition requires vision verification. Check the selected models in Vision understanding.')
           : resolveUiErrorMessage(cause, copy('media_recognition_save_error', 'Failed to save the media recognition policy.'))
       );
     } finally {
@@ -1369,7 +1365,7 @@ export default function RuntimeProfilesPage() {
       case 'incompatible_use':
         return copy('model_block_incompatible', 'This model or endpoint does not support this use. Select a compatible model.');
       case 'capability_unverified':
-        return copy('text_model_evidence_missing', 'Current verification is missing. Verify this model in Text model.');
+        return copy('text_model_evidence_missing', 'Current verification is missing. Verify the model for this use.');
       case 'not_in_runtime_catalog':
         return copy('model_block_not_synced', 'No synced runtime instance. Check the enabled models and catalog sync.');
       default:
@@ -1472,7 +1468,7 @@ export default function RuntimeProfilesPage() {
         </span>
       ) : null}
       {needsVision && (!block || block.reason === 'capability_unverified') ? (
-        <span className="mt-1 block text-xs text-amber-800 dark:text-amber-300">{copy('vision_pending', 'Vision verification required in Text model')}</span>
+        <span className="mt-1 block text-xs text-amber-800 dark:text-amber-300">{copy('vision_pending', 'Vision verification required')}</span>
       ) : block ? <span data-ui="runtime-profile-model-block" className="mt-1 block text-xs text-amber-800 dark:text-amber-300">
         <strong>{copy('model_not_selectable', 'Not selectable')}</strong>{' · '}
         {diagnosticMessage(block.reason)} {' '}{diagnosticAction(block, inDialog)}
@@ -1489,6 +1485,10 @@ export default function RuntimeProfilesPage() {
 
   function taskLabel(task: string): string {
     const labels: Record<string, string> = {
+      content_summary: copy('task_content_summary', 'Summarize content'),
+      content_rewrite: copy('task_content_rewrite', 'Rewrite content'),
+      article_review: copy('task_article_review', 'Review article'),
+      smart_ask: copy('task_smart_ask', 'Smart Ask'),
       text_generation: copy('task_text_generation', 'Generate text'),
       workspace_readonly: copy('task_workspace_readonly', 'AI Workspace (read-only)'),
       editorial_notes: copy('task_editorial_notes', 'Suggest editorial improvements'),
@@ -1509,7 +1509,7 @@ export default function RuntimeProfilesPage() {
               <span>{mediaRecognitionError}</span>
               <div className="flex flex-wrap items-center gap-2">
                 {mediaRecognitionErrorCode === MEDIA_RECOGNITION_PROFILE_UNAVAILABLE_ERROR ? (
-                  <Link className="font-semibold text-blue-700 hover:underline dark:text-blue-300" href="/admin/runtime-profiles?profile=wp-ai.short-text" onClick={(event) => { const profile = drafts.find((item) => item.profile_id === DEFAULT_TEXT_PROFILE_ID); if (profile) { event.preventDefault(); setMediaRecognitionExpanded(false); openProfile(profile); } }}>
+                  <Link className="font-semibold text-blue-700 hover:underline dark:text-blue-300" href="/admin/runtime-profiles?profile=cloud.vision-runtime" onClick={(event) => { const profile = drafts.find((item) => item.profile_id === 'cloud.vision-runtime'); if (profile) { event.preventDefault(); setMediaRecognitionExpanded(false); openProfile(profile); } }}>
                     {copy('media_recognition_configure_profile', 'Configure and verify model')}
                   </Link>
                 ) : null}
@@ -1520,7 +1520,7 @@ export default function RuntimeProfilesPage() {
             </div>
           ) : null}
 
-    {mediaRecognitionBlocked && !mediaRecognitionDirty && !mediaRecognitionError && !mediaRecognitionExpanded ? <p role="alert" className="mt-2 text-sm text-amber-800 dark:text-amber-200">{copy('media_recognition_profile_required', 'Verify vision in Text model before enabling background recognition.')}</p> : null}
+    {mediaRecognitionBlocked && !mediaRecognitionDirty && !mediaRecognitionError && !mediaRecognitionExpanded ? <p role="alert" className="mt-2 text-sm text-amber-800 dark:text-amber-200">{copy('media_recognition_profile_required', 'Verify models in Vision understanding before enabling background recognition.')}</p> : null}
           {mediaRecognitionValidationError && mediaRecognitionDirty && (!mediaRecognitionExpanded || (mediaRecognitionForm.enabled && !mediaRecognitionModelReady) || mediaEditingField !== mediaValidationField) ? (
             <p className="mt-3 text-sm text-rose-700 dark:text-rose-300" role="alert">
               {mediaRecognitionValidationError}
@@ -1742,7 +1742,7 @@ export default function RuntimeProfilesPage() {
         onClose={() => setMediaRecognitionExpanded(false)}
         onSubmit={() => void saveMediaRecognitionPolicy()}
       >
-          <p className="text-sm text-slate-600 dark:text-slate-300">{copy('media_recognition_description', 'Background recognition uses the Text model candidate chain. Configure only its schedule and daily limit here.')}</p>
+          <p className="text-sm text-slate-600 dark:text-slate-300">{copy('media_recognition_description', 'Background recognition uses the vision configuration. Set the schedule and daily limit here.')}</p>
           {mediaRecognitionFeedback}
           <div className="mt-3">
           {mediaRecognitionLoaded ? (
@@ -1770,8 +1770,8 @@ export default function RuntimeProfilesPage() {
                       </div>
                     : copy('model_unassigned', 'Not assigned')}
                 detail={<div className="flex flex-wrap items-center gap-2">
-                  <span>{copy('media_recognition_model_inherited', 'Uses the Text model for image understanding.')}</span>
-                  <Link className="font-semibold text-blue-700 hover:underline dark:text-blue-300" href="/admin/runtime-profiles?profile=wp-ai.short-text" onClick={(event) => { const profile = drafts.find((item) => item.profile_id === DEFAULT_TEXT_PROFILE_ID); if (profile) { event.preventDefault(); setMediaRecognitionExpanded(false); openProfile(profile); } }}>
+                  <span>{copy('media_recognition_model_inherited', 'Uses the Vision understanding configuration.')}</span>
+                  <Link className="font-semibold text-blue-700 hover:underline dark:text-blue-300" href="/admin/runtime-profiles?profile=cloud.vision-runtime" onClick={(event) => { const profile = drafts.find((item) => item.profile_id === 'cloud.vision-runtime'); if (profile) { event.preventDefault(); setMediaRecognitionExpanded(false); openProfile(profile); } }}>
                     {copy('media_recognition_configure_profile', 'Configure and verify model')}
                   </Link>
                 </div>}
@@ -1796,7 +1796,7 @@ export default function RuntimeProfilesPage() {
                   </button>
                   {!mediaRecognitionModelReady ? (
                     <span className="text-amber-700 dark:text-amber-300">
-                      {copy('media_recognition_profile_required', 'Verify vision in Text model before enabling background recognition.')}
+                      {copy('media_recognition_profile_required', 'Verify models in Vision understanding before enabling background recognition.')}
                     </span>
                   ) : null}
                 </div>}
@@ -2032,7 +2032,7 @@ export default function RuntimeProfilesPage() {
               ) : null}
               {requiresCapabilityVerification(editingProfile) ? (
                 <p data-ui="capability-verification-notice" className="shrink-0 text-xs text-slate-500 dark:text-slate-400">
-                  {editingProbe === 'text'
+                  {editingProbe === 'text' || editingProbe === 'vision'
                     ? copy('text_model_probe_notice', 'Text verification checks plain text and JSON only, not images. Vision checks two shapes separately. Each verification sends up to 2 live requests per model and may incur charges. Saving runs no tests.')
                     : copy('verification_cost_notice', 'Verification sends a real test request to this supplier and may incur a charge. Verify selected models before saving; saving does not start a test.')}
                 </p>
@@ -2067,14 +2067,14 @@ export default function RuntimeProfilesPage() {
                         const primary = editingProfile.candidate_instance_ids[0] === instance.instance_id;
                         const fallback = editingProfile.candidate_instance_ids[1] === instance.instance_id;
                         const evidence = capabilityEvidence(instance, editingProbe);
-                        const showVision = editingProfile.profile_id === DEFAULT_TEXT_PROFILE_ID && editingProfile.availability_state === 'active' && (primary || fallback) && mediaRecognitionProfile?.availability_state === 'active';
+                        const showVision = editingProbe === 'vision' && editingProfile.availability_state === 'active' && (primary || fallback) && mediaRecognitionProfile?.availability_state === 'active';
                         const vision = showVision ? capabilityEvidence(instance, 'vision') : null;
                         const imageRepair = instance.image_host_repair?.instance_id === instance.instance_id ? instance.image_host_repair : null;
                         const verificationFailed = requiresCapabilityVerification(editingProfile)
                           && evidence?.state !== 'verified'
                           && Boolean(evidence?.error_code);
                         const tone = imageRepair ? 'warning' : verificationFailed ? 'error' : instanceTone(instance, editingProbe);
-                        const selectionBlocked = editingProbe === 'text' ? instanceTone(instance) === 'error' : tone === 'error';
+                        const selectionBlocked = editingProbe === 'text' || editingProbe === 'vision' ? instanceTone(instance) === 'error' : tone === 'error';
                         const showRecentCalls = editingProfile.execution_kind === 'text'
                           && tone === 'warning'
                           && (instance.health_status === 'degraded' || modelHealthUnconfirmed(instance));
@@ -2150,12 +2150,12 @@ export default function RuntimeProfilesPage() {
                                   {copy('image_host_approve', 'Approve this exact host')}
                                 </button>
                               ) : !(editingProfile.profile_id === 'wp-ai.image-editing' && editingProfile.availability_state === 'paused')
-                                && requiresCapabilityVerification(editingProfile)
+                                && !showVision && requiresCapabilityVerification(editingProfile)
                                 && (imageRepair || capabilityEvidence(instance, editingProbe)?.state !== 'verified') ? (
                                 <button
                                   type="button"
                                   className="btn btn-secondary btn-sm min-w-16 whitespace-nowrap"
-                                  disabled={Boolean(probingInstanceId) || ((editingProbe === 'text' || editingProfile.profile_id === 'wp-ai.image-generation') && !primary && !fallback)}
+                                  disabled={Boolean(probingInstanceId) || ((editingProbe === 'text' || editingProbe === 'vision' || editingProfile.profile_id === 'wp-ai.image-generation') && !primary && !fallback)}
                                   onClick={() => void verifyInstance(instance, editingProbe, editingProbe === 'text' ? 120_000 : editingProfile.timeout_ms)}
                                 >
                                   {probingInstanceId === instance.instance_id && !probingVision ? copy('verifying', '验证中...') : copy(`verify_${editingProfile.profile_id === 'wp-ai.image-editing' ? 'image_editing' : editingProbe}`, 'Verify capability')}

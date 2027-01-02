@@ -3795,6 +3795,22 @@ def test_text_and_vision_use_independent_candidate_sources(tmp_path: Path) -> No
     assert profiles[source]["candidate_instance_ids"] == [text_instance]
     assert profiles[VISION_RUNTIME_PROFILE_ID]["candidate_instance_ids"] == [vision_instance]
 
+    # Expired/failed vision evidence must not inherit the still-verified text slot.
+    with get_session(database_url) as session:
+        for row in session.scalars(select(CatalogCapabilityEvidence).where(
+            CatalogCapabilityEvidence.instance_id == vision_instance,
+            CatalogCapabilityEvidence.capability == "vision",
+        )):
+            row.state = "failed"
+        session.commit()
+    projection = client.get(path, headers=build_internal_headers()).json()["data"]
+    profiles = {item["profile_id"]: item for item in projection["profiles"]}
+    assert profiles[source]["candidate_instance_ids"] == [text_instance]
+    assert profiles[VISION_RUNTIME_PROFILE_ID]["candidate_instance_ids"] == []
+    blocked = profiles[VISION_RUNTIME_PROFILE_ID]["blocked_candidates"]
+    assert blocked[0]["reason"] == "capability_unverified"
+    assert not provider.requests
+
 
 @pytest.mark.parametrize("error_code", ["provider.invalid_request", None])
 def test_failed_capability_probe_returns_valid_error_envelope(
@@ -4958,9 +4974,10 @@ def test_text_only_evidence_allows_text_but_blocks_vision(
         "candidate_instance_ids"
     ] == ["openai-wp-ai-vision-test"]
     assert provider.requests == []
-    assert next(item for item in saved if item["profile_id"] == VISION_RUNTIME_PROFILE_ID)[
-        "candidate_instance_ids"
-    ] == ["openai-wp-ai-vision-test"]
+    vision = next(item for item in saved if item["profile_id"] == VISION_RUNTIME_PROFILE_ID)
+    assert vision["configured_candidate_instance_ids"] == ["openai-wp-ai-vision-test"]
+    assert vision["candidate_instance_ids"] == []
+    assert vision["blocked_candidates"][0]["reason"] == "capability_unverified"
     with pytest.raises(RoutingNoCandidatesError):
         RoutingService(database_url).resolve(
             profile_id=VISION_RUNTIME_PROFILE_ID, execution_kind="vision"
